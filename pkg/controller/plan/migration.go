@@ -1182,6 +1182,11 @@ func (r *Migration) execute(vm *plan.VMStatus) (err error) {
 				}
 			}
 
+			if !ready {
+				r.Log.Info("PreTransferActions hook isn't ready yet")
+				return
+			}
+
 			csiPVCs, csiErr := r.kubevirt.CsiImportPVCs(vm)
 			if csiErr != nil {
 				if !errors.As(csiErr, &web.ProviderNotReadyError{}) {
@@ -1246,11 +1251,6 @@ func (r *Migration) execute(vm *plan.VMStatus) (err error) {
 						return
 					}
 				}
-			}
-
-			if !ready {
-				r.Log.Info("PreTransferActions hook isn't ready yet")
-				return
 			}
 			// Create DataVolumes unless this is a cold migration using storage offload
 			if r.Plan.IsWarm() || !r.builder.SupportsVolumePopulators() {
