@@ -101,6 +101,84 @@ func TestMapDisksOrdersBySCSIThenSATAThenIDE(t *testing.T) {
 	}
 }
 
+func TestMapDisksUsesSATAInCompatibilityMode(t *testing.T) {
+	vm := newOrderingTestVM()
+	pvcs := []*core.PersistentVolumeClaim{
+		pvcFor("pvc-scsi-0", "disk-scsi-0", false),
+		pvcFor("pvc-sata", "disk-sata", false),
+	}
+	builder := &Builder{Context: &plancontext.Context{
+		Log: liblogging.WithName("test"),
+		Plan: &api.Plan{
+			Spec: api.PlanSpec{
+				SkipGuestConversion:  true,
+				UseCompatibilityMode: true,
+			},
+		},
+	}}
+	object := &cnv.VirtualMachineSpec{Template: &cnv.VirtualMachineInstanceTemplateSpec{}}
+	builder.mapDisks(vm, pvcs, object)
+
+	disks := object.Template.Spec.Domain.Devices.Disks
+	if len(disks) != 2 {
+		t.Fatalf("expected 2 disks, got %d", len(disks))
+	}
+	for i, disk := range disks {
+		if disk.Disk == nil || disk.Disk.Bus != cnv.DiskBusSATA {
+			t.Errorf("disk[%d] %q: expected sata bus, got %+v", i, disk.Name, disk.DiskDevice)
+		}
+	}
+}
+
+// TestMapMemoryGuest verifies how mapMemory handles Domain.Memory.Guest when
+// the destination VM is built from a KubeVirt common template that ships a
+// default guest memory. Without an instance type it must override that default
+// with the source VM's memory, otherwise the migrated VM keeps the (larger)
+// template default and its guest-visible memory is inflated (MTV-7338). With an
+// instance type the instance type supplies the memory, so mapMemory leaves it
+// untouched. KubeVirt derives Resources.Requests.Memory from Guest, so
+// mapMemory never sets it.
+func TestMapMemoryGuest(t *testing.T) {
+	const sourceMiB = 2048
+	templateDefault := int64(8 * 1024 * 1024 * 1024) // 8Gi shipped by the template
+
+	tests := []struct {
+		name             string
+		usesInstanceType bool
+		wantBytes        int64
+	}{
+		{name: "overrides template default", usesInstanceType: false, wantBytes: int64(sourceMiB) * 1024 * 1024},
+		{name: "instance type leaves memory untouched", usesInstanceType: true, wantBytes: templateDefault},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			vm := &model.VM{}
+			vm.MemorySizeMiB = sourceMiB
+
+			builder := &Builder{Context: &plancontext.Context{Log: liblogging.WithName("test")}}
+			object := &cnv.VirtualMachineSpec{
+				Template: &cnv.VirtualMachineInstanceTemplateSpec{
+					Spec: cnv.VirtualMachineInstanceSpec{
+						Domain: cnv.DomainSpec{
+							Memory: &cnv.Memory{Guest: resource.NewQuantity(templateDefault, resource.BinarySI)},
+						},
+					},
+				},
+			}
+
+			builder.mapMemory(vm, object, tt.usesInstanceType)
+
+			if object.Template.Spec.Domain.Memory == nil || object.Template.Spec.Domain.Memory.Guest == nil {
+				t.Fatalf("expected Domain.Memory.Guest to be set, got nil")
+			}
+			if got := object.Template.Spec.Domain.Memory.Guest.Value(); got != tt.wantBytes {
+				t.Errorf("Domain.Memory.Guest = %d, want %d", got, tt.wantBytes)
+			}
+		})
+	}
+}
+
 // TestBuildDomainXMLMatchesMapDisksOrder verifies the domain XML disk
 // ordering -- and thus the /mnt/disks/disk{i} indices it embeds -- matches
 // the order Builder.mapDisks() gives the same VM and PVCs, which is what
