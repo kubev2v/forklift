@@ -272,20 +272,8 @@ func (r *DiskAdapter) GetUpdates(ctx *Context) (updates []Updater, err error) {
 				}
 				return
 			}
-			prevCapacity := m.Capacity
-			prevRCT := m.RCTEnabled
+			// The stored record is the base; uncollected fields keep stored values.
 			applyDiskTo(disk, m)
-			if ctx.client.LightMode {
-				// LightMode omits Get-VHD, so Capacity and RCTEnabled arrive
-				// as zero-values. Preserve the previous DB data, the full
-				// refresh (every 10th cycle) overwrites with real data.
-				if m.Capacity == 0 && prevCapacity > 0 {
-					m.Capacity = prevCapacity
-				}
-				if !m.RCTEnabled && prevRCT {
-					m.RCTEnabled = prevRCT
-				}
-			}
 			err = tx.Update(m)
 			return
 		}
@@ -355,7 +343,6 @@ func (r *VMAdapter) GetUpdates(ctx *Context) (updates []Updater, err error) {
 	if err != nil {
 		return
 	}
-	skipped := ctx.client.SkippedNodes()
 	for i := range vmList {
 		vm := &vmList[i]
 		updater := func(tx *libmodel.Tx) (err error) {
@@ -364,61 +351,14 @@ func (r *VMAdapter) GetUpdates(ctx *Context) (updates []Updater, err error) {
 			}
 			if err = tx.Get(m); err != nil {
 				if errors.Is(err, libmodel.NotFound) {
+					// New record: uncollected aspects keep zero values.
 					applyVMTo(vm, m)
 					err = tx.Insert(m)
 				}
 				return
 			}
-			existingGuestNetworks := m.GuestNetworks
-			existingGuestOS := m.GuestOS
-			prevDisks := m.Disks
-			prevTpm := m.TpmEnabled
-			prevSecureBoot := m.SecureBoot
-			prevNICs := m.NICs
-			prevCheckpoint := m.HasCheckpoint
+			// The stored record is the base; apply only what was collected.
 			applyVMTo(vm, m)
-			// Preserve stored details when the VM's host node is in
-			// circuit-breaker cooldown (details could not be refreshed).
-			if skipped[strings.ToUpper(vm.OwnerNode)] {
-				m.GuestNetworks = existingGuestNetworks
-				m.GuestOS = existingGuestOS
-				m.TpmEnabled = prevTpm
-				m.SecureBoot = prevSecureBoot
-				m.HasCheckpoint = prevCheckpoint
-				m.NICs = prevNICs
-				m.Disks = prevDisks
-			}
-			if ctx.client.LightMode {
-				// LightMode hardcodes Security={TpmEnabled:false,SecureBoot:false}
-				// and omits Get-VHD (Capacity=0, RCTEnabled=false). Preserve the
-				// previous DB values so these fields aren't zeroed on light cycles.
-				// the full refresh (every 10th cycle) overwrites with real data.
-				if len(m.GuestNetworks) == 0 && len(existingGuestNetworks) > 0 {
-					m.GuestNetworks = existingGuestNetworks
-				}
-				if m.GuestOS == "" && existingGuestOS != "" {
-					m.GuestOS = existingGuestOS
-				}
-				if !m.TpmEnabled && prevTpm {
-					m.TpmEnabled = prevTpm
-				}
-				if !m.SecureBoot && prevSecureBoot {
-					m.SecureBoot = prevSecureBoot
-				}
-				for j := range m.Disks {
-					for _, prev := range prevDisks {
-						if m.Disks[j].ID == prev.ID {
-							if m.Disks[j].Capacity == 0 && prev.Capacity > 0 {
-								m.Disks[j].Capacity = prev.Capacity
-							}
-							if !m.Disks[j].RCTEnabled && prev.RCTEnabled {
-								m.Disks[j].RCTEnabled = prev.RCTEnabled
-							}
-							break
-						}
-					}
-				}
-			}
 			err = tx.Update(m)
 			return
 		}
@@ -632,8 +572,10 @@ func applyHostTo(r *types.Host, m *model.Host) {
 	m.MemoryBytes = r.MemoryMB * 1024 * 1024
 }
 
-// Apply VM to (update) the model.
+// Apply VM to (update) the model; the *Collected flags report which aspects
+// this cycle collected, and uncollected aspects keep their stored values.
 func applyVMTo(r *types.VM, m *model.VM) {
+	// Base fields always refresh from the domain list.
 	m.ID = r.UUID
 	m.Name = r.Name
 	m.UUID = r.UUID
@@ -641,20 +583,39 @@ func applyVMTo(r *types.VM, m *model.VM) {
 	m.CpuCount = int32(r.CpuCount)
 	m.MemoryMB = int32(r.MemoryMB)
 	m.Firmware = r.Firmware
-	m.GuestOS = r.GuestOS
-	m.TpmEnabled = r.TpmEnabled
-	m.SecureBoot = r.SecureBoot
-	m.HasCheckpoint = r.HasCheckpoint
 	m.Host = r.OwnerNode
 	m.IsClusterRole = r.IsClusterRole
-	addVMDisks(r, m)
-	addVMNICs(r, m)
-	addVMGuestNetworks(r, m)
+	if r.CheckpointCollected {
+		m.HasCheckpoint = r.HasCheckpoint
+	}
+	if r.NICsCollected {
+		addVMNICs(r, m)
+	}
+	if r.DisksCollected {
+		addVMDisks(r, m)
+	}
+	if r.SecurityCollected {
+		m.TpmEnabled = r.TpmEnabled
+		m.SecureBoot = r.SecureBoot
+	}
+	// KVP only reports while the VM runs; empty means "not available", not "gone".
+	if r.GuestOS != "" {
+		m.GuestOS = r.GuestOS
+	}
+	if len(r.GuestNetworks) > 0 {
+		addVMGuestNetworks(r, m)
+	}
 	addVMConcerns(r, m)
 	SortNICsByGuestNetworkOrder(m)
 }
 
+// Capacity/RCTEnabled are per-disk reads the light script skips; without
+// them each disk keeps the stored values of the disk matched by ID.
 func addVMDisks(r *types.VM, m *model.VM) {
+	stored := make(map[string]model.Disk, len(m.Disks))
+	for _, d := range m.Disks {
+		stored[d.ID] = d
+	}
 	m.Disks = nil
 	for _, d := range r.Disks {
 		diskName := d.ID
@@ -664,7 +625,7 @@ func addVMDisks(r *types.VM, m *model.VM) {
 				diskName = parts[len(parts)-1]
 			}
 		}
-		m.Disks = append(m.Disks, model.Disk{
+		disk := model.Disk{
 			Base: model.Base{
 				ID:   d.ID,
 				Name: diskName,
@@ -678,7 +639,14 @@ func addVMDisks(r *types.VM, m *model.VM) {
 			Capacity:   d.Capacity,
 			Format:     d.Format,
 			RCTEnabled: d.RCTEnabled,
-		})
+		}
+		if !d.VHDCollected {
+			if s, found := stored[d.ID]; found {
+				disk.Capacity = s.Capacity
+				disk.RCTEnabled = s.RCTEnabled
+			}
+		}
+		m.Disks = append(m.Disks, disk)
 	}
 }
 
@@ -736,7 +704,8 @@ func addVMConcerns(r *types.VM, m *model.VM) {
 	}
 }
 
-// Apply Disk to (update) the model.
+// Apply Disk to (update) the model; Capacity/RCTEnabled apply only when
+// this cycle read them from the disk file, else stored values keep.
 func applyDiskTo(r *types.Disk, m *model.Disk) {
 	diskName := r.ID
 	if r.WindowsPath != "" {
@@ -749,12 +718,14 @@ func applyDiskTo(r *types.Disk, m *model.Disk) {
 	m.Name = diskName
 	m.WindowsPath = r.WindowsPath
 	m.SMBPath = r.SMBPath
-	m.Capacity = r.Capacity
 	m.Format = r.Format
-	m.RCTEnabled = r.RCTEnabled
 	m.Datastore = model.Ref{
 		Kind: "Storage",
 		ID:   hvutil.StorageIDDefault,
+	}
+	if r.VHDCollected {
+		m.Capacity = r.Capacity
+		m.RCTEnabled = r.RCTEnabled
 	}
 }
 
