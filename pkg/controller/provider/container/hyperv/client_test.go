@@ -218,6 +218,7 @@ func TestApplyBatchDetails(t *testing.T) {
 			HasCheckpoint: true,
 			Disks: []struct {
 				Path           string `json:"Path"`
+				Root           string `json:"Root"`
 				Capacity       int64  `json:"Capacity"`
 				RCTEnabled     bool   `json:"RCTEnabled"`
 				ControllerType int    `json:"CT"`
@@ -249,6 +250,7 @@ func TestApplyBatchDetails(t *testing.T) {
 		"vm-win-02": {
 			Disks: []struct {
 				Path           string `json:"Path"`
+				Root           string `json:"Root"`
 				Capacity       int64  `json:"Capacity"`
 				RCTEnabled     bool   `json:"RCTEnabled"`
 				ControllerType int    `json:"CT"`
@@ -264,7 +266,7 @@ func TestApplyBatchDetails(t *testing.T) {
 
 	client := &Client{}
 	allIndices := []int{0, 1}
-	client.applyBatchDetails(vms, allIndices, batchMap, nil)
+	client.applyBatchDetails(vms, allIndices, batchMap, true, nil)
 
 	// Verify vm-linux-01
 	if !vms[0].HasCheckpoint {
@@ -329,6 +331,7 @@ func TestApplyBatchDetails_DiskPathNormalization(t *testing.T) {
 		"test-vm": {
 			Disks: []struct {
 				Path           string `json:"Path"`
+				Root           string `json:"Root"`
 				Capacity       int64  `json:"Capacity"`
 				RCTEnabled     bool   `json:"RCTEnabled"`
 				ControllerType int    `json:"CT"`
@@ -342,7 +345,7 @@ func TestApplyBatchDetails_DiskPathNormalization(t *testing.T) {
 	}
 
 	client := &Client{}
-	client.applyBatchDetails(vms, []int{0}, batchMap, nil)
+	client.applyBatchDetails(vms, []int{0}, batchMap, true, nil)
 
 	if vms[0].Disks[0].Capacity != 5368709120 {
 		t.Errorf("Expected capacity 5368709120, got %d (path normalization failed)", vms[0].Disks[0].Capacity)
@@ -362,6 +365,7 @@ func TestApplyBatchDetails_ClusterModeBuildDisksAndNICs(t *testing.T) {
 		"vm-cluster-01": {
 			Disks: []struct {
 				Path           string `json:"Path"`
+				Root           string `json:"Root"`
 				Capacity       int64  `json:"Capacity"`
 				RCTEnabled     bool   `json:"RCTEnabled"`
 				ControllerType int    `json:"CT"`
@@ -383,13 +387,27 @@ func TestApplyBatchDetails_ClusterModeBuildDisksAndNICs(t *testing.T) {
 	}
 
 	client := &Client{Log: testLogger()}
-	client.applyBatchDetails(vms, []int{0}, batchMap, networks)
+	client.applyBatchDetails(vms, []int{0}, batchMap, true, networks)
 
+	for _, collected := range []bool{
+		vms[0].DisksCollected, vms[0].NICsCollected, vms[0].CheckpointCollected,
+		vms[0].SecurityCollected,
+	} {
+		if !collected {
+			t.Error("Expected every aspect collected for VM found in batch")
+		}
+	}
+	if !vms[0].Disks[0].VHDCollected {
+		t.Error("Expected the batch-read capacity to mark the disk VHDCollected")
+	}
 	if len(vms[0].Disks) != 2 {
 		t.Fatalf("Expected 2 disks, got %d", len(vms[0].Disks))
 	}
-	if vms[0].Disks[0].ID != "uuid-01-disk-0" {
-		t.Errorf("Expected disk ID 'uuid-01-disk-0', got '%s'", vms[0].Disks[0].ID)
+	if !strings.HasPrefix(vms[0].Disks[0].ID, "uuid-01-disk-") {
+		t.Errorf("Expected path-derived disk ID with 'uuid-01-disk-' prefix, got '%s'", vms[0].Disks[0].ID)
+	}
+	if vms[0].Disks[0].ID == vms[0].Disks[1].ID {
+		t.Errorf("Distinct paths must produce distinct disk IDs, got '%s' twice", vms[0].Disks[0].ID)
 	}
 	if vms[0].Disks[0].Capacity != 42949672960 {
 		t.Errorf("Expected capacity 42949672960, got %d", vms[0].Disks[0].Capacity)
@@ -426,10 +444,224 @@ func TestApplyBatchDetails_EmptyBatch(t *testing.T) {
 	batchMap := map[string]*batchVMDetail{}
 
 	client := &Client{}
-	client.applyBatchDetails(vms, []int{0}, batchMap, nil)
+	client.applyBatchDetails(vms, []int{0}, batchMap, true, nil)
 
 	if vms[0].Disks[0].Capacity != 0 {
 		t.Error("Expected no change for VM not in batch")
+	}
+	for _, collected := range []bool{
+		vms[0].DisksCollected, vms[0].NICsCollected, vms[0].CheckpointCollected,
+		vms[0].SecurityCollected,
+	} {
+		if collected {
+			t.Error("Expected no aspect collected for VM missing from a successful batch")
+		}
+	}
+}
+
+// A UEFI VM whose security read fails must leave SecurityCollected=false;
+// every aspect the fallback did collect must still be reported and applied.
+func TestFallbackPerVMDetails_SecurityFailureUncollected(t *testing.T) {
+	drv := &mockDriver{}
+	drv.runOnNodeFn = func(command, _ string) (string, error) {
+		switch {
+		case strings.Contains(command, "Get-VMHardDiskDrive"):
+			return `[{"Path":"C:\\vms\\os.vhdx","Root":"C:\\vms\\os.vhdx","ControllerType":0,"ControllerNumber":0,"ControllerLocation":0}]`, nil
+		case strings.Contains(command, "Get-VMNetworkAdapter"):
+			return `[{"Name":"NIC 1","MacAddress":"00155D000100","SwitchName":"S","VlanId":0}]`, nil
+		case strings.Contains(command, "Get-VMSecurity"):
+			return "", fmt.Errorf("winrm: transient failure")
+		case strings.Contains(command, "Get-VMSnapshot"):
+			return "False", nil
+		}
+		return "0", nil
+	}
+	vms := []types.VM{{Name: "vm-1", UUID: "uuid-1", Firmware: "uefi", PowerState: "Off"}}
+
+	(&Client{Log: testLogger(), driver: drv}).fallbackPerVMDetails(vms, []int{0}, nil)
+
+	if vms[0].SecurityCollected {
+		t.Fatal("a failed security read must leave security uncollected")
+	}
+	for _, collected := range []bool{
+		vms[0].DisksCollected, vms[0].NICsCollected, vms[0].CheckpointCollected,
+	} {
+		if !collected {
+			t.Fatal("the successfully collected aspects must be reported as collected")
+		}
+	}
+	if len(vms[0].Disks) == 0 || len(vms[0].NICs) == 0 {
+		t.Fatal("disks and NICs should still be populated on the failed cycle")
+	}
+}
+
+// A UEFI VM whose security read succeeds must be reported collected so
+// applyVMTo applies the fresh TPM/secure-boot values.
+func TestFallbackPerVMDetails_UEFISecuritySuccess(t *testing.T) {
+	drv := &mockDriver{}
+	drv.runOnNodeFn = func(command, _ string) (string, error) {
+		switch {
+		case strings.Contains(command, "Get-VMSecurity"):
+			return `{"TpmEnabled":true,"SecureBoot":true}`, nil
+		}
+		return "", nil
+	}
+	vms := []types.VM{{Name: "vm-1", UUID: "uuid-1", Firmware: "uefi", PowerState: "Off"}}
+
+	(&Client{Log: testLogger(), driver: drv}).fallbackPerVMDetails(vms, []int{0}, nil)
+
+	if !vms[0].SecurityCollected {
+		t.Fatal("a successful security read must report security collected")
+	}
+	if !vms[0].TpmEnabled || !vms[0].SecureBoot {
+		t.Error("collected security values must be stored on the VM")
+	}
+}
+
+// Disk IDs derive from the VHD path: removing another disk must not shift a
+// surviving disk's ID (and with it the stored capacity/RCT it merges with).
+func TestDiskID_StableAcrossRemovalAndReorder(t *testing.T) {
+	before := []string{
+		`C:\VMs\vm-1\os.vhdx`,
+		`C:\VMs\vm-1\data.vhdx`,
+	}
+	// First disk removed, survivor now at index 0.
+	afterRemoval := []string{before[1]}
+	if diskID("uuid-1", "", before[1]) != diskID("uuid-1", "", afterRemoval[0]) {
+		t.Errorf("disk ID must not depend on list position: %s vs %s",
+			diskID("uuid-1", "", before[1]), diskID("uuid-1", "", afterRemoval[0]))
+	}
+	// Case differences in the path must not fork the identity.
+	if diskID("uuid-1", "", before[0]) != diskID("uuid-1", "", `c:\vms\VM-1\OS.VHDX`) {
+		t.Errorf("disk ID must be case-insensitive: %s vs %s",
+			diskID("uuid-1", "", before[0]), diskID("uuid-1", "", `c:\vms\VM-1\OS.VHDX`))
+	}
+	// Distinct paths that a lossy sanitization would conflate.
+	if diskID("uuid-1", "", `C:\a\b.vhdx`) == diskID("uuid-1", "", `C:\a-b.vhdx`) {
+		t.Error("distinct paths must not collide on the same disk ID")
+	}
+}
+
+// Warm-migration checkpoints stack and swap the active path to an .avhdx
+// delta; the ID must stay anchored to the chain root so lookups against
+// inventory (PVC AnnDiskSource, recorded deltas) keep matching.
+func TestDiskID_AnchoredToChainRoot(t *testing.T) {
+	base := `C:\ClusterStorage\vol1\vm-1\disk.vhdx`
+	delta := `C:\ClusterStorage\vol1\vm-1\vm-1_A9C4E6F3-83D1-4BE7-8C6D-2F0A1B3C5D4E.avhdx`
+	if diskID("uuid-1", base, delta) != diskID("uuid-1", "", base) {
+		t.Errorf("checkpointed disk must keep the root-anchored ID: %s vs %s",
+			diskID("uuid-1", base, delta), diskID("uuid-1", "", base))
+	}
+	if diskID("uuid-1", base, delta) == diskID("uuid-1", "", delta) {
+		t.Error("ID must not follow the active delta path")
+	}
+	// Sibling differencing disks share a parent VHD; the guard peels only
+	// checkpoint layers (.avhdx), so each keeps its own path as identity.
+	if diskID("uuid-1", `C:\s\child-a.vhdx`, `C:\s\child-a.vhdx`) == diskID("uuid-1", `C:\s\child-b.vhdx`, `C:\s\child-b.vhdx`) {
+		t.Error("sibling differencing disks must not share an ID")
+	}
+}
+
+// The batch wire data carries the active path and the chain root:
+// identity derives from the root, access paths from the active disk.
+func TestApplyBatchDetails_DiskIDAnchoredToRoot(t *testing.T) {
+	base := `C:\ClusterStorage\vol1\vm-1\disk.vhdx`
+	delta := `C:\ClusterStorage\vol1\vm-1\vm-1_A9C4E6F3.avhdx`
+	vms := []types.VM{{Name: "vm-1", UUID: "uuid-1"}}
+	batchMap := map[string]*batchVMDetail{
+		"vm-1": {
+			Disks: []struct {
+				Path           string `json:"Path"`
+				Root           string `json:"Root"`
+				Capacity       int64  `json:"Capacity"`
+				RCTEnabled     bool   `json:"RCTEnabled"`
+				ControllerType int    `json:"CT"`
+				ControllerNum  int    `json:"CN"`
+				ControllerLoc  int    `json:"CL"`
+			}{
+				{Path: delta, Root: base, Capacity: 10737418240},
+			},
+		},
+	}
+
+	(&Client{Log: testLogger()}).applyBatchDetails(vms, []int{0}, batchMap, true, nil)
+
+	if got, want := vms[0].Disks[0].ID, diskID("uuid-1", "", base); got != want {
+		t.Errorf("disk ID = %s, want root-anchored %s", got, want)
+	}
+	if vms[0].Disks[0].WindowsPath != delta {
+		t.Errorf("access path = %q, want the active %q", vms[0].Disks[0].WindowsPath, delta)
+	}
+}
+
+// Full and light batches carry the same Root anchor (the light script walks
+// the chain too), so alternating cycles cannot rotate the ID of a
+// checkpointed disk.
+func TestApplyBatchDetails_RootAnchorStableAcrossFullAndLight(t *testing.T) {
+	base := `C:\ClusterStorage\vol1\vm-1\disk.vhdx`
+	delta := `C:\ClusterStorage\vol1\vm-1\vm-1_A9C4E6F3.avhdx`
+	batch := func(path, root string) map[string]*batchVMDetail {
+		return map[string]*batchVMDetail{
+			"vm-1": {Disks: []struct {
+				Path           string `json:"Path"`
+				Root           string `json:"Root"`
+				Capacity       int64  `json:"Capacity"`
+				RCTEnabled     bool   `json:"RCTEnabled"`
+				ControllerType int    `json:"CT"`
+				ControllerNum  int    `json:"CN"`
+				ControllerLoc  int    `json:"CL"`
+			}{{Path: path, Root: root}}},
+		}
+	}
+	apply := func(batchMap map[string]*batchVMDetail) string {
+		vms := []types.VM{{Name: "vm-1", UUID: "uuid-1"}}
+		(&Client{Log: testLogger()}).applyBatchDetails(vms, []int{0}, batchMap, true, nil)
+		return vms[0].Disks[0].ID
+	}
+
+	// Full cycle, no checkpoint: the disk's own base is the anchor.
+	id := apply(batch(base, base))
+	// Checkpoint stacked — light and full cycles both report the active
+	// delta with the same root anchor (the light script's walk adds Root).
+	if got := apply(batch(delta, base)); got != id {
+		t.Errorf("cycle after checkpoint stacking rotated the disk ID: %s vs %s", got, id)
+	}
+}
+
+// A batch that returns fewer disks must report what the surviving disk
+// collected under its unchanged identity.
+func TestApplyBatchDetails_DiskRemovalKeepsSurvivorID(t *testing.T) {
+	buildBatch := func(paths ...string) map[string]*batchVMDetail {
+		disks := make([]struct {
+			Path           string `json:"Path"`
+			Root           string `json:"Root"`
+			Capacity       int64  `json:"Capacity"`
+			RCTEnabled     bool   `json:"RCTEnabled"`
+			ControllerType int    `json:"CT"`
+			ControllerNum  int    `json:"CN"`
+			ControllerLoc  int    `json:"CL"`
+		}, len(paths))
+		for i, p := range paths {
+			disks[i].Path = p
+			disks[i].Capacity = int64(1000 + i)
+		}
+		return map[string]*batchVMDetail{
+			"vm-1": {Disks: disks},
+		}
+	}
+
+	vms := []types.VM{{Name: "vm-1", UUID: "uuid-1"}}
+	(&Client{Log: testLogger()}).applyBatchDetails(vms, []int{0}, buildBatch(`C:\VMs\vm-1\os.vhdx`, `C:\VMs\vm-1\data.vhdx`), true, nil)
+	survivorID := vms[0].Disks[1].ID
+
+	vms = []types.VM{{Name: "vm-1", UUID: "uuid-1"}}
+	(&Client{Log: testLogger()}).applyBatchDetails(vms, []int{0}, buildBatch(`C:\VMs\vm-1\data.vhdx`), true, nil)
+	if len(vms[0].Disks) != 1 {
+		t.Fatalf("Expected 1 disk after removal, got %d", len(vms[0].Disks))
+	}
+	if vms[0].Disks[0].ID != survivorID {
+		t.Errorf("Surviving disk ID changed after removal: %s vs %s",
+			vms[0].Disks[0].ID, survivorID)
 	}
 }
 
@@ -884,9 +1116,12 @@ func TestCollectBatchVMDetails_MergedScript(t *testing.T) {
 	}
 	client := &Client{driver: md, Log: testLogger()}
 
-	result, err := client.collectBatchVMDetails("node-a")
+	result, vhdCollected, err := client.collectBatchVMDetails("node-a")
 	if err != nil {
 		t.Fatalf("collectBatchVMDetails error: %v", err)
+	}
+	if !vhdCollected {
+		t.Error("real hardware values were read, expected vhdCollected=true")
 	}
 	vm, found := result["vm-01"]
 	if !found {
@@ -908,8 +1143,10 @@ func TestCollectBatchVMDetails_MergedScript(t *testing.T) {
 
 func TestCollectBatchVMDetails_FallbackToSplit(t *testing.T) {
 	// If the merged script fails, fall back to split HW+Guest calls.
+	// vm-02 exists only in the guest result: the hardware script skipped it,
+	// so it must not be resurrected as a guest-only entry.
 	hwJSON := `{"vm-01":{"Security":{"TpmEnabled":true,"SecureBoot":true},"HasCheckpoint":false,"Disks":[{"Path":"C:\\disk.vhdx","Capacity":1000,"RCTEnabled":true}]}}`
-	guestJSON := `{"vm-01":{"GuestOS":"RHEL 9","GuestNetworks":[{"MAC":"00155D010101","IPs":["10.0.0.1"],"Subnets":["255.255.255.0"],"DHCP":false,"GW":["10.0.0.1"],"DNS":["8.8.8.8"]}]}}`
+	guestJSON := `{"vm-01":{"GuestOS":"RHEL 9","GuestNetworks":[{"MAC":"00155D010101","IPs":["10.0.0.1"],"Subnets":["255.255.255.0"],"DHCP":false,"GW":["10.0.0.1"],"DNS":["8.8.8.8"]}]},"vm-02":{"GuestOS":"Microsoft Windows Server 2022"}}`
 	callNum := 0
 	md := &mockDriver{
 		runOnNodeFn: func(command, computerName string) (string, error) {
@@ -925,9 +1162,15 @@ func TestCollectBatchVMDetails_FallbackToSplit(t *testing.T) {
 	}
 	client := &Client{driver: md, Log: testLogger()}
 
-	result, err := client.collectBatchVMDetails("node-a")
+	result, vhdCollected, err := client.collectBatchVMDetails("node-a")
 	if err != nil {
 		t.Fatalf("collectBatchVMDetails error: %v", err)
+	}
+	if !vhdCollected {
+		t.Error("real hardware values were read, expected vhdCollected=true")
+	}
+	if result["vm-02"] != nil {
+		t.Fatal("a VM absent from the hardware result must not be resurrected as guest-only")
 	}
 	vm := result["vm-01"]
 	if !vm.Security.TpmEnabled {
@@ -957,15 +1200,42 @@ func TestCollectBatchVMDetails_SplitFallback_GuestFailure(t *testing.T) {
 	}
 	client := &Client{driver: md, Log: testLogger()}
 
-	result, err := client.collectBatchVMDetails("")
+	result, vhdCollected, err := client.collectBatchVMDetails("")
 	if err != nil {
 		t.Fatalf("Expected no error when guest fails: %v", err)
+	}
+	if !vhdCollected {
+		t.Error("the split hardware script reads real capacity/RCT, expected vhdCollected=true")
 	}
 	if result["vm-01"] == nil {
 		t.Fatal("Expected hardware data even though guest failed")
 	}
 	if !result["vm-01"].HasCheckpoint {
 		t.Error("Expected HasCheckpoint=true from hardware data")
+	}
+}
+
+// The light script's security/capacity are placeholders: the cycle must
+// report them as not collected.
+func TestCollectBatchVMDetails_LightModeReportsPlaceholders(t *testing.T) {
+	var ran string
+	md := &mockDriver{
+		runOnNodeFn: func(command, computerName string) (string, error) {
+			ran = command
+			return "{}", nil
+		},
+	}
+	client := &Client{driver: md, Log: testLogger(), LightMode: true}
+
+	_, vhdCollected, err := client.collectBatchVMDetails("")
+	if err != nil {
+		t.Fatalf("collectBatchVMDetails error: %v", err)
+	}
+	if !strings.Contains(ran, "Capacity=0") {
+		t.Errorf("LightMode must run the light script (Capacity=0 marker), got %q", ran)
+	}
+	if vhdCollected {
+		t.Error("light placeholders are not collected values, expected vhdCollected=false")
 	}
 }
 
@@ -1385,34 +1655,30 @@ func TestRefreshDispatch_FirstRefreshUsesSerial(t *testing.T) {
 }
 
 func TestDiskAdapter_PreservesCapacityInLightMode(t *testing.T) {
-	// Verify that applyDiskTo followed by preservation logic retains capacity.
+	// LightMode skips the per-disk capacity/RCT read: applyDiskTo keeps
+	// the stored Capacity/RCT when the cycle reports them uncollected.
 	existing := &model.Disk{
 		Base:       model.Base{ID: "disk-1"},
 		Capacity:   107374182400, // 100 GiB from full refresh
 		RCTEnabled: true,
 	}
 	incoming := &types.Disk{
-		ID:          "disk-1",
-		WindowsPath: `C:\VMs\disk.vhdx`,
-		Capacity:    0,     // LightMode: no Get-VHD
-		RCTEnabled:  false, // LightMode: not checked
+		ID:           "disk-1",
+		WindowsPath:  `C:\VMs\disk-1.vhdx`,
+		Capacity:     0,     // light placeholder
+		RCTEnabled:   false, // light placeholder
+		VHDCollected: false,
 	}
-	// Simulate what DiskAdapter.GetUpdates does in the preservation path
-	prevCapacity := existing.Capacity
-	prevRCT := existing.RCTEnabled
 	applyDiskTo(incoming, existing)
-	if existing.Capacity == 0 && prevCapacity > 0 {
-		existing.Capacity = prevCapacity
-	}
-	if !existing.RCTEnabled && prevRCT {
-		existing.RCTEnabled = prevRCT
-	}
 
 	if existing.Capacity != 107374182400 {
 		t.Errorf("Capacity should be preserved, got %d", existing.Capacity)
 	}
 	if !existing.RCTEnabled {
 		t.Error("RCTEnabled should be preserved")
+	}
+	if existing.WindowsPath != incoming.WindowsPath {
+		t.Error("WindowsPath should be refreshed")
 	}
 }
 
@@ -1423,30 +1689,20 @@ func TestDiskAdapter_OverwritesWhenFullRefresh(t *testing.T) {
 		RCTEnabled: true,
 	}
 	incoming := &types.Disk{
-		ID:          "disk-1",
-		WindowsPath: `C:\VMs\disk.vhdx`,
-		Capacity:    214748364800, // New capacity from Get-VHD
-		RCTEnabled:  false,        // Changed
+		ID:           "disk-1",
+		WindowsPath:  `C:\VMs\disk-1.vhdx`,
+		Capacity:     214748364800, // New capacity from Get-VHD
+		RCTEnabled:   false,        // Changed
+		VHDCollected: true,
 	}
-	prevCapacity := existing.Capacity
-	prevRCT := existing.RCTEnabled
 	applyDiskTo(incoming, existing)
-	if existing.Capacity == 0 && prevCapacity > 0 {
-		existing.Capacity = prevCapacity
-	}
-	if !existing.RCTEnabled && prevRCT {
-		existing.RCTEnabled = prevRCT
-	}
 
-	// Full refresh provides real values, should overwrite
+	// Full refresh provides real values and is authoritative.
 	if existing.Capacity != 214748364800 {
 		t.Errorf("Capacity should be updated to new value, got %d", existing.Capacity)
 	}
-	// RCTEnabled changed from true to false — but our preservation logic
-	// keeps the old value. This is acceptable: RCT doesn't toggle during
-	// operation, and the initial full refresh already captured it.
-	if !existing.RCTEnabled {
-		t.Error("RCTEnabled preservation should keep previous true value")
+	if existing.RCTEnabled {
+		t.Error("RCTEnabled should be updated to the collected value")
 	}
 }
 

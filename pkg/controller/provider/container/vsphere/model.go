@@ -1162,12 +1162,47 @@ func SortNICsByGuestNetworkOrder(vm *model.VM) {
 	})
 }
 
+// vmCollected reports which aspects of the VM the current update collected;
+// uncollected aspects keep their stored values.
+type vmCollected struct {
+	guest bool // guest data, reported by the guest tools only while they run
+}
+
+// collectedForVM reports which aspects of the VM the update collected.
+// vCenter retains some tools-reported values (host name, guest id, guest
+// disks) after the tools stop, so the collection signal is the tools
+// running status — carried by the update, or the stored record when the
+// update doesn't carry it.
+func (v *VmAdapter) collectedForVM(u types.ObjectUpdate) vmCollected {
+	status := v.model.ToolsRunningStatus
+	for _, p := range u.ChangeSet {
+		// A property collector assignment with no value carries no signal;
+		// Sprint(nil) would close the gate with a bogus status.
+		if p.Op == Assign && p.Name == fToolsRunningStatus && p.Val != nil {
+			status = fmt.Sprint(p.Val)
+		}
+	}
+	// No status signal anywhere means a fresh record: collected guest data
+	// applies. A status reporting the tools stopped is what closes the gate.
+	return vmCollected{guest: status == "" || toolsReporting(status)}
+}
+
+// toolsReporting reports whether the guest tools are reporting; the
+// executing-scripts status covers the startup window during which the
+// tools already report data.
+func toolsReporting(status string) bool {
+	return status == string(types.VirtualMachineToolsRunningStatusGuestToolsRunning) ||
+		status == string(types.VirtualMachineToolsRunningStatusGuestToolsExecutingScripts)
+}
+
 // Apply the update to the model.
 func (v *VmAdapter) Apply(u types.ObjectUpdate) {
 	// ctkPerDisk map - CBT enabled disks, we need this here to update the model.Disks
 	// which on initial state is ready only after the ctkPerDisk update
 	ctkPerDisk := map[string]bool{}
 	v.Base.Apply(&v.model.Base, u)
+	// The stored record is the base; apply only what the update collected.
+	c := v.collectedForVM(u)
 	for _, p := range u.ChangeSet {
 		switch p.Op {
 		case Assign:
@@ -1258,17 +1293,23 @@ func (v *VmAdapter) Apply(u types.ObjectUpdate) {
 					v.model.GuestName = s
 				}
 			case fGuestNameFromVmwareTools:
-				if s, cast := p.Val.(string); cast {
-					v.model.GuestNameFromVmwareTools = s
+				if c.guest {
+					if s, cast := p.Val.(string); cast {
+						v.model.GuestNameFromVmwareTools = s
+					}
 				}
 			case fHostName:
-				if s, cast := p.Val.(string); cast {
-					v.model.HostName = s
+				if c.guest {
+					if s, cast := p.Val.(string); cast {
+						v.model.HostName = s
+					}
 				}
 			case fToolsStatus:
 				v.model.ToolsStatus = fmt.Sprint(p.Val)
 			case fToolsRunningStatus:
-				v.model.ToolsRunningStatus = fmt.Sprint(p.Val)
+				if p.Val != nil {
+					v.model.ToolsRunningStatus = fmt.Sprint(p.Val)
+				}
 			case fToolsVersionStatus:
 				v.model.ToolsVersionStatus = fmt.Sprint(p.Val)
 			case fTpmPresent:
@@ -1276,12 +1317,8 @@ func (v *VmAdapter) Apply(u types.ObjectUpdate) {
 					v.model.TpmEnabled = b
 				}
 			case fGuestID:
-				if s, cast := p.Val.(string); cast {
-					// When the VM isn't powered on, the guest tools don't report
-					// the guest id. Only set the guest id if it's being reported,
-					// so that the stored value isn't erased when the VM
-					// is powered down.
-					if s != "" {
+				if c.guest {
+					if s, cast := p.Val.(string); cast {
 						v.model.GuestID = s
 					}
 				}
@@ -1292,8 +1329,10 @@ func (v *VmAdapter) Apply(u types.ObjectUpdate) {
 			case fRuntimeHost:
 				v.model.Host = v.Ref(p.Val).ID
 			case fVmIpAddress:
-				if s, cast := p.Val.(string); cast {
-					v.model.IpAddress = s
+				if c.guest {
+					if s, cast := p.Val.(string); cast {
+						v.model.IpAddress = s
+					}
 				}
 			case fFtInfo:
 				if _, cast := p.Val.(types.FaultToleranceConfigInfo); cast {
@@ -1334,8 +1373,10 @@ func (v *VmAdapter) Apply(u types.ObjectUpdate) {
 								v.model.DiskEnableUuid = boolVal
 							}
 						} else if opt.Key == "guestinfo.appInfo" {
-							if s, cast := opt.Value.(string); cast {
-								v.model.GuestApps = parseGuestApps(s)
+							if c.guest {
+								if s, cast := opt.Value.(string); cast {
+									v.model.GuestApps = parseGuestApps(s)
+								}
 							}
 						} else if hasDiskPrefix(opt.Key) && strings.HasSuffix(strings.ToLower(opt.Key), "."+strings.ToLower(CtkEnabledKey)) {
 							if s, cast := opt.Value.(string); cast {
@@ -1391,61 +1432,61 @@ func (v *VmAdapter) Apply(u types.ObjectUpdate) {
 					v.model.NestedHVEnabled = b
 				}
 			case fGuestDisk:
-				if disks, cast := p.Val.(types.ArrayOfGuestDiskInfo); cast {
-					var diskMountPoints []model.DiskMountPoint
-					for _, info := range disks.GuestDiskInfo {
-						// Default to 0 so the policy can flag missing mappings
-						guestDiskKey := int32(0)
-						if len(info.Mappings) > 0 {
-							// VMware guarantees at least one mapping when non-empty
-							guestDiskKey = info.Mappings[0].Key
-						}
-						diskMountPoint := model.DiskMountPoint{
-							DiskPath:       info.DiskPath,
-							Capacity:       &info.Capacity,
-							FreeSpace:      &info.FreeSpace,
-							FilesystemType: info.FilesystemType,
-							Key:            guestDiskKey,
-						}
-
-						// Check for m.model.Disks with the same key (disk keys are expected to be unique)
-						for i, disk := range v.model.Disks {
-							if disk.Key == diskMountPoint.Key {
-								// Update the Disk's WinDriveLetter using the new DiskMountPoint's DiskPath
-								v.model.Disks[i].WinDriveLetter = extractWindowsDriveLetter(diskMountPoint.DiskPath)
-								break
+				if c.guest {
+					if disks, cast := p.Val.(types.ArrayOfGuestDiskInfo); cast {
+						var diskMountPoints []model.DiskMountPoint
+						for _, info := range disks.GuestDiskInfo {
+							// Default to 0 so the policy can flag missing mappings
+							guestDiskKey := int32(0)
+							if len(info.Mappings) > 0 {
+								// VMware guarantees at least one mapping when non-empty
+								guestDiskKey = info.Mappings[0].Key
 							}
-						}
-						diskMountPoints = append(diskMountPoints, diskMountPoint)
-					}
-					v.model.GuestDisks = diskMountPoints
-				}
-			case fGuestNet:
-				if nics, cast := p.Val.(types.ArrayOfGuestNicInfo); cast {
-					guestNetworksList := []model.GuestNetwork{}
-					for index, info := range nics.GuestNicInfo {
-						if info.IpConfig == nil {
-							continue
-						}
-						for _, ip := range info.IpConfig.IpAddress {
-							var dnsList []string
-							if info.DnsConfig != nil {
-								dnsList = info.DnsConfig.IpAddress
-							}
-							guestNetworksList = append(guestNetworksList, model.GuestNetwork{
-								MAC:            strings.ToLower(info.MacAddress),
-								IP:             ip.IpAddress,
-								Origin:         ip.Origin,
-								PrefixLength:   ip.PrefixLength,
-								DNS:            dnsList,
-								Device:         strconv.Itoa(index),
-								DeviceConfigId: info.DeviceConfigId,
-								Network:        info.Network,
+							diskMountPoints = append(diskMountPoints, model.DiskMountPoint{
+								DiskPath:       info.DiskPath,
+								Capacity:       &info.Capacity,
+								FreeSpace:      &info.FreeSpace,
+								FilesystemType: info.FilesystemType,
+								Key:            guestDiskKey,
 							})
 						}
+						v.model.GuestDisks = diskMountPoints
+						// Drive letters derive from guest disk info: a disk
+						// without a mapping in the collected report is cleared.
+						for i, disk := range v.model.Disks {
+							winDriveLetter := ""
+							if info := v.getDiskGuestInfo(disk.Key); info != nil {
+								winDriveLetter = extractWindowsDriveLetter(info.DiskPath)
+							}
+							v.model.Disks[i].WinDriveLetter = winDriveLetter
+						}
 					}
-					// when the vm goes down, we get an update with empty values - the following check keeps the previously reported data.
-					if len(guestNetworksList) > 0 {
+				}
+			case fGuestNet:
+				if c.guest {
+					if nics, cast := p.Val.(types.ArrayOfGuestNicInfo); cast {
+						guestNetworksList := []model.GuestNetwork{}
+						for index, info := range nics.GuestNicInfo {
+							if info.IpConfig == nil {
+								continue
+							}
+							for _, ip := range info.IpConfig.IpAddress {
+								var dnsList []string
+								if info.DnsConfig != nil {
+									dnsList = info.DnsConfig.IpAddress
+								}
+								guestNetworksList = append(guestNetworksList, model.GuestNetwork{
+									MAC:            strings.ToLower(info.MacAddress),
+									IP:             ip.IpAddress,
+									Origin:         ip.Origin,
+									PrefixLength:   ip.PrefixLength,
+									DNS:            dnsList,
+									Device:         strconv.Itoa(index),
+									DeviceConfigId: info.DeviceConfigId,
+									Network:        info.Network,
+								})
+							}
+						}
 						v.model.GuestNetworks = guestNetworksList
 
 						if len(v.model.NICs) > 0 {
@@ -1454,28 +1495,27 @@ func (v *VmAdapter) Apply(u types.ObjectUpdate) {
 					}
 				}
 			case fGuestIpStack:
-				if ipas, cast := p.Val.(types.ArrayOfGuestStackInfo); cast {
-					guestIpStackList := []model.GuestIpStack{}
-					for _, ipa := range ipas.GuestStackInfo {
-						routes := ipa.IpRouteConfig.IpRoute
-						for _, route := range routes {
-							var dnsList []string
-							if ipa.DnsConfig != nil {
-								dnsList = ipa.DnsConfig.IpAddress
-							}
-							if len(route.Gateway.IpAddress) > 0 {
-								guestIpStackList = append(guestIpStackList, model.GuestIpStack{
-									Device:       route.Gateway.Device,
-									Gateway:      route.Gateway.IpAddress,
-									Network:      route.Network,
-									PrefixLength: route.PrefixLength,
-									DNS:          dnsList,
-								})
+				if c.guest {
+					if ipas, cast := p.Val.(types.ArrayOfGuestStackInfo); cast {
+						guestIpStackList := []model.GuestIpStack{}
+						for _, ipa := range ipas.GuestStackInfo {
+							routes := ipa.IpRouteConfig.IpRoute
+							for _, route := range routes {
+								var dnsList []string
+								if ipa.DnsConfig != nil {
+									dnsList = ipa.DnsConfig.IpAddress
+								}
+								if len(route.Gateway.IpAddress) > 0 {
+									guestIpStackList = append(guestIpStackList, model.GuestIpStack{
+										Device:       route.Gateway.Device,
+										Gateway:      route.Gateway.IpAddress,
+										Network:      route.Network,
+										PrefixLength: route.PrefixLength,
+										DNS:          dnsList,
+									})
+								}
 							}
 						}
-					}
-					// when the vm goes down, we get an update with empty values - the following check keeps the previously reported data.
-					if len(guestIpStackList) > 0 {
 						v.model.GuestIpStacks = guestIpStackList
 					}
 				}
@@ -1890,6 +1930,13 @@ func (v *VmAdapter) getDiskGuestInfo(deviceKey int32) *model.DiskMountPoint {
 
 // Update virtual disk devices.
 func (v *VmAdapter) updateDisks(devArray *types.ArrayOfVirtualDevice) {
+	// Per-disk CBT and the drive letter come from other properties, not
+	// devices: a device-only update keeps them, matched by device key
+	// (stable while attached; a bus address is only an attachment slot).
+	stored := make(map[int32]model.Disk, len(v.model.Disks))
+	for _, d := range v.model.Disks {
+		stored[d.Key] = d
+	}
 	disks := []model.Disk{}
 	for _, dev := range devArray.VirtualDevice {
 		switch dev.(type) {
@@ -2009,6 +2056,17 @@ func (v *VmAdapter) updateDisks(devArray *types.ArrayOfVirtualDevice) {
 					DeviceName:     backing.DeviceName,
 				}
 				disks = append(disks, withBusAddress(md, busNumber))
+			}
+		}
+	}
+
+	for i := range disks {
+		if d, ok := stored[disks[i].Key]; ok {
+			disks[i].ChangeTrackingEnabled = d.ChangeTrackingEnabled
+			// Guest disk info is only reported while the VM runs: with
+			// none for this disk, keep the stored drive letter.
+			if v.getDiskGuestInfo(disks[i].Key) == nil {
+				disks[i].WinDriveLetter = d.WinDriveLetter
 			}
 		}
 	}
