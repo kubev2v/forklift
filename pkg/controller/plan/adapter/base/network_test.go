@@ -1,11 +1,17 @@
 package base
 
 import (
+	"context"
 	"testing"
 
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
 	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/ref"
 	"github.com/kubev2v/forklift/pkg/settings"
+	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	k8sclient "sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
 func TestValidatePodNetworkDuplicates_NilNetworkMap(t *testing.T) {
@@ -629,4 +635,76 @@ func TestValidateNetworkDuplicates_SingleRowReuses(t *testing.T) {
 	if foundNadDup {
 		t.Error("2 NICs sharing 1 NAD should reuse, not flag duplicate (MTV-7174)")
 	}
+}
+
+type noKindMatchClient struct {
+	k8sclient.Client
+}
+
+func (c *noKindMatchClient) Get(ctx context.Context, key k8sclient.ObjectKey, obj k8sclient.Object, opts ...k8sclient.GetOption) error {
+	return &meta.NoKindMatchError{
+		GroupKind:        schema.GroupKind{Group: "config.openshift.io", Kind: "Network"},
+		SearchedVersions: []string{"v1"},
+	}
+}
+
+func newClusterNetwork(cidrs ...string) *unstructured.Unstructured {
+	entries := make([]interface{}, 0, len(cidrs))
+	for _, cidr := range cidrs {
+		entries = append(entries, map[string]interface{}{"cidr": cidr})
+	}
+	u := &unstructured.Unstructured{}
+	u.SetGroupVersionKind(schema.GroupVersionKind{
+		Group:   "config.openshift.io",
+		Version: "v1",
+		Kind:    "Network",
+	})
+	u.SetName("cluster")
+	_ = unstructured.SetNestedSlice(u.Object, entries, "status", "clusterNetwork")
+	return u
+}
+
+func TestPodNetworkHasIPv6(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("vanilla Kubernetes without OpenShift Network CRD returns false without error", func(t *testing.T) {
+		cl := &noKindMatchClient{Client: fake.NewClientBuilder().Build()}
+		hasIPv6, err := PodNetworkHasIPv6(ctx, cl)
+		if err != nil {
+			t.Fatalf("expected nil error on non-OpenShift cluster, got: %v", err)
+		}
+		if hasIPv6 {
+			t.Error("expected hasIPv6=false on non-OpenShift cluster")
+		}
+	})
+
+	t.Run("OpenShift IPv4-only clusterNetwork returns false", func(t *testing.T) {
+		cl := fake.NewClientBuilder().WithObjects(newClusterNetwork("10.128.0.0/14")).Build()
+		hasIPv6, err := PodNetworkHasIPv6(ctx, cl)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if hasIPv6 {
+			t.Error("expected hasIPv6=false for IPv4-only clusterNetwork")
+		}
+	})
+
+	t.Run("OpenShift dual-stack clusterNetwork returns true", func(t *testing.T) {
+		cl := fake.NewClientBuilder().WithObjects(newClusterNetwork("10.128.0.0/14", "fd01::/48")).Build()
+		hasIPv6, err := PodNetworkHasIPv6(ctx, cl)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !hasIPv6 {
+			t.Error("expected hasIPv6=true for dual-stack clusterNetwork")
+		}
+	})
+
+	t.Run("OpenShift cluster with missing Network/cluster returns error", func(t *testing.T) {
+		cl := fake.NewClientBuilder().Build()
+		_, err := PodNetworkHasIPv6(ctx, cl)
+		if err == nil {
+			t.Fatal("expected error when Network/cluster is NotFound, got nil")
+		}
+	})
 }
