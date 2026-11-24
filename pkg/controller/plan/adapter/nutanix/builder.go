@@ -1299,8 +1299,174 @@ func (r *Builder) SupportsVolumePopulators() bool {
 	return false
 }
 
-func (r *Builder) PopulatorVolumes(_ ref.Ref, _ map[string]string, _ string) ([]*core.PersistentVolumeClaim, error) {
-	return nil, planbase.VolumePopulatorNotSupportedError
+// PopulatorVolumes builds one target PVC per non-CDROM disk, each backed by a
+// NutanixNfsVolumePopulator CR that a populator pod fulfils by streaming the
+// vmdisk over NFS. Mirrors the vSphere xcopy populator flow but needs no
+// storage-vendor credentials or offload plugin -- the NFS read is generic.
+func (r *Builder) PopulatorVolumes(vmRef ref.Ref, annotations map[string]string, secretName string) (pvcs []*core.PersistentVolumeClaim, err error) {
+	vm := &model.VM{}
+	if err = r.Source.Inventory.Find(vm, vmRef); err != nil {
+		return nil, liberr.Wrap(err, "vm", vmRef.String())
+	}
+
+	storageMap := map[string]api.DestinationStorage{}
+	for _, mapped := range r.Map.Storage.Spec.Map {
+		storageMap[mapped.Source.ID] = mapped.Destination
+	}
+
+	// NFS is served by the VM's owning Prism Element cluster, not Prism
+	// Central. Cluster.ExternalIP is that cluster's VIP.
+	cluster := &model.Cluster{}
+	if err = r.Source.Inventory.Find(cluster, ref.Ref{ID: vm.Cluster}); err != nil {
+		return nil, liberr.Wrap(err, "cluster", vm.Cluster)
+	}
+	if cluster.ExternalIP == "" {
+		return nil, liberr.New("cluster has no external IP for NFS transfer", "cluster", vm.Cluster)
+	}
+
+	// The catalog image lookup goes through Prism Central's proxy when the
+	// provider is Prism Central, so it needs to know which endpoint type the
+	// provider points at.
+	client := &Client{Context: r.Context}
+	if err = client.connect(); err != nil {
+		return nil, err
+	}
+	element, err := client.isPrismElement()
+	if err != nil {
+		return nil, err
+	}
+	imageListURL := catalogImageListURL(r.Source.Provider.Spec.URL, cluster, element)
+
+	namespace := r.Plan.Spec.TargetNamespace
+	diskIndex := 0
+	for _, disk := range dataDisks(vm) {
+		destination, mapped := storageMap[disk.StorageContainerUUID]
+		if !mapped {
+			return nil, liberr.New(
+				"no storage mapping for disk storage container",
+				"vm", vmRef.String(),
+				"disk", disk.UUID,
+				"storageContainer", disk.StorageContainerUUID)
+		}
+		if disk.StorageContainerName == "" {
+			return nil, liberr.New(
+				"storage container has no name for NFS export",
+				"vm", vmRef.String(),
+				"disk", disk.UUID,
+				"storageContainer", disk.StorageContainerUUID)
+		}
+
+		pvcAnnotations := map[string]string{}
+		for k, v := range annotations {
+			pvcAnnotations[k] = v
+		}
+		// Tasks are keyed by disk.UUID (see Tasks()); AnnDiskSource is what
+		// GetPopulatorTaskName / ResolvePersistentVolumeClaimIdentifier read.
+		pvcAnnotations[planbase.AnnDiskSource] = disk.UUID
+
+		storageClass := destination.StorageClass
+		accessModes, volumeMode, err := utils.GetVolumeAndAccessMode(r.Destination.Client, storageClass)
+		if err != nil {
+			return nil, liberr.Wrap(err, "storageClass", storageClass)
+		}
+
+		capacity := disk.DiskSizeBytes
+		if volumeMode != nil && *volumeMode == core.PersistentVolumeFilesystem {
+			capacity, err = utils.CalculateSpaceWithCDIOverhead(
+				r.Destination.Client, storageClass, disk.DiskSizeBytes)
+			if err != nil {
+				return nil, liberr.Wrap(err, "storageClass", storageClass)
+			}
+		}
+
+		// Include the migration UID so a retried migration gets fresh CRs/PVCs
+		// instead of colliding (AlreadyExists) with a stale one from a prior
+		// attempt that points at an image a previous Finalize already deleted.
+		// Hashed to stay within the 63-char name limit; stable within a
+		// migration so re-reconciles are idempotent.
+		sum := sha256.Sum256([]byte(fmt.Sprintf("%s-%s-%s", r.Migration.UID, vmRef.ID, disk.UUID)))
+		name := fmt.Sprintf("nnvp-%x", sum[:12])
+		labels := map[string]string{
+			"migration": string(r.Migration.UID),
+			"plan":      string(r.Plan.GetUID()),
+			"vmID":      vmRef.ID,
+			// Keys populator-machinery MAX_POPULATOR_INFLIGHT per PE so
+			// NFS does not start every disk's populate pod at once.
+			api.LabelSourceHost: cluster.ID,
+		}
+
+		pvc := &core.PersistentVolumeClaim{
+			ObjectMeta: meta.ObjectMeta{
+				Namespace:   namespace,
+				Name:        name,
+				Labels:      labels,
+				Annotations: pvcAnnotations,
+			},
+			Spec: core.PersistentVolumeClaimSpec{
+				AccessModes:      accessModes,
+				StorageClassName: &storageClass,
+				VolumeMode:       volumeMode,
+				Resources: core.VolumeResourceRequirements{
+					Requests: core.ResourceList{
+						core.ResourceStorage: *resource.NewQuantity(capacity, resource.BinarySI),
+					},
+				},
+				DataSourceRef: &core.TypedObjectReference{
+					APIGroup: &api.SchemeGroupVersion.Group,
+					Kind:     api.NutanixNfsVolumePopulatorKind,
+					Name:     name,
+				},
+			},
+		}
+
+		// Read the immutable catalog-image clone PreTransferActions created,
+		// not the live source vmdisk -- so a concurrent power-on of the source
+		// VM can't tear the copy. The clone's backing vmdisk UUID and container
+		// come from the PE v2 image API (v3/v4 don't expose them).
+		imageName := migrationImageName(string(r.Migration.UID), vmRef, disk.UUID)
+		vmDiskID, imgContainerUUID, rerr := r.resolveCatalogImage(client, imageListURL, imageName)
+		if rerr != nil {
+			return nil, rerr
+		}
+		export := disk.StorageContainerName
+		if imgContainerUUID != "" && imgContainerUUID != disk.StorageContainerUUID {
+			sc := &model.StorageContainer{}
+			if ferr := r.Source.Inventory.Find(sc, ref.Ref{ID: imgContainerUUID}); ferr == nil && sc.Name != "" {
+				export = sc.Name
+			} else {
+				return nil, liberr.New(
+					"catalog image landed on an unknown container",
+					"image", imageName, "container", imgContainerUUID)
+			}
+		}
+
+		populator := &api.NutanixNfsVolumePopulator{
+			ObjectMeta: meta.ObjectMeta{
+				Namespace: namespace,
+				Name:      name,
+				Labels:    labels,
+			},
+			Spec: api.NutanixNfsVolumePopulatorSpec{
+				ServerIP:      cluster.ExternalIP,
+				Export:        export,
+				SourcePath:    path.Join(".acropolis", "vmdisk", vmDiskID),
+				DiskSizeBytes: disk.DiskSizeBytes,
+				// The populator machinery wires this secret into the copy pod
+				// (EnvFrom + cacert); kubevirt.PopulatorVolumes created it. The
+				// copy binary itself doesn't need credentials (NFS is
+				// unauthenticated), but the machinery requires a valid name.
+				SecretName: secretName,
+			},
+		}
+
+		if err = r.ensurePopulatorPVCAndCR(pvc, populator); err != nil {
+			return nil, err
+		}
+		pvcs = append(pvcs, pvc)
+		diskIndex++
+	}
+
+	return pvcs, nil
 }
 
 func (r *Builder) PopulatorTransferredBytes(_ *core.PersistentVolumeClaim) (int64, error) {
