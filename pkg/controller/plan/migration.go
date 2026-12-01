@@ -1453,13 +1453,10 @@ func (r *Migration) execute(vm *plan.VMStatus) (err error) {
 
 			switch pod.Status.Phase {
 			case core.PodSucceeded:
-				// The VM was started only so the first-boot scripts could run;
-				// now apply the requested final power state (e.g. auto + source off).
-				// On failure, stay in this phase with the succeeded pod retained so the
-				// next reconcile retries the patch. Do not set a step error: it would be
-				// reflected into vm.Error and fail the migration on a transient error.
+				// Restore the configured power state after Windows first boot.
+				// Retry restoration without failing the migration for a transient API error.
 				if ierr := r.kubevirt.RestoreFinalRunStrategy(vm); ierr != nil {
-					r.Log.Error(ierr, "Failed to restore final run strategy after wait-for-reboot; will retry.", "vm", vm.String())
+					r.Log.Error(ierr, "Failed to restore final run strategy; will retry.", "vm", vm.String())
 					return
 				}
 				_ = r.kubevirt.DeleteWaitForRebootPod(vm)

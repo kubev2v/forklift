@@ -5858,7 +5858,7 @@ func (r *KubeVirt) IsCopyOffload(pvcs []*core.PersistentVolumeClaim) bool {
 	return false
 }
 
-// targetPowerState returns the VM-level target power state, falling back to the plan-level setting.
+// targetPowerState returns the VM target power state, or the plan's if unset.
 func (r *KubeVirt) targetPowerState(vm *plan.VMStatus) plan.TargetPowerState {
 	if vm.TargetPowerState != "" {
 		return vm.TargetPowerState
@@ -5866,9 +5866,8 @@ func (r *KubeVirt) targetPowerState(vm *plan.VMStatus) plan.TargetPowerState {
 	return r.Plan.Spec.TargetPowerState
 }
 
-// determineRunStrategy determines the run strategy used when the target VM is created.
-// Windows guests are started (Always) when wait-for-reboot is enabled so the virt-v2v
-// first-boot scripts can run; RestoreFinalRunStrategy applies the final state afterwards.
+// determineRunStrategy returns the run strategy used to create the target VM.
+// Windows VMs start first when wait-for-reboot is enabled.
 func (r *KubeVirt) determineRunStrategy(vm *plan.VMStatus) cnv.VirtualMachineRunStrategy {
 	targetPowerState := r.targetPowerState(vm)
 
@@ -5885,8 +5884,7 @@ func (r *KubeVirt) determineRunStrategy(vm *plan.VMStatus) cnv.VirtualMachineRun
 	return r.finalRunStrategy(vm)
 }
 
-// finalRunStrategy returns the run strategy matching the requested final power state
-// of the target VM (on, off, or auto = match the source VM).
+// finalRunStrategy returns the run strategy for the final target power state.
 func (r *KubeVirt) finalRunStrategy(vm *plan.VMStatus) cnv.VirtualMachineRunStrategy {
 	switch r.targetPowerState(vm) {
 	case plan.TargetPowerStateOn:
@@ -5904,12 +5902,15 @@ func (r *KubeVirt) finalRunStrategy(vm *plan.VMStatus) cnv.VirtualMachineRunStra
 	}
 }
 
-// RestoreFinalRunStrategy halts the target VM when its final power state should be off.
-// It is used after the Windows wait-for-reboot step, where the VM was created with
-// RunStrategyAlways only to let the first-boot scripts run. It is a no-op when the
-// final state is running, the VM is already halted, or the target VM does not exist.
+// RestoreFinalRunStrategy halts the target VM after Windows first boot when its
+// final power state is off.
 func (r *KubeVirt) RestoreFinalRunStrategy(vm *plan.VMStatus) (err error) {
 	if r.finalRunStrategy(vm) != cnv.RunStrategyHalted {
+		return
+	}
+	// Keep the VM running unless the source was confirmed to be off.
+	if r.targetPowerState(vm) != plan.TargetPowerStateOff &&
+		vm.RestorePowerState != plan.VMPowerStateOff {
 		return
 	}
 	list := &cnv.VirtualMachineList{}
@@ -5944,7 +5945,7 @@ func (r *KubeVirt) RestoreFinalRunStrategy(vm *plan.VMStatus) (err error) {
 			return
 		}
 		r.Log.Info(
-			"Set target VM runStrategy to Halted to match the final power state.",
+			"Halted target VM to match the final power state.",
 			"vm", path.Join(object.Namespace, object.Name),
 			"source", vm.String())
 	}

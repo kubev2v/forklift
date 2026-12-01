@@ -713,6 +713,23 @@ var _ = ginkgo.Describe("kubevirt tests", func() {
 			Expect(runStrategy()).To(Equal(cnv.RunStrategyHalted))
 		})
 
+		ginkgo.It("should keep the VM running when target power state is 'auto' and source state is unknown", func() {
+			setup(true)
+			kubevirt.Plan.Spec.TargetPowerState = plan.TargetPowerStateAuto
+			vm.RestorePowerState = plan.VMPowerStateUnknown
+
+			Expect(kubevirt.RestoreFinalRunStrategy(vm)).To(Succeed())
+			Expect(runStrategy()).To(Equal(cnv.RunStrategyAlways))
+		})
+
+		ginkgo.It("should keep the VM running when target power state is unset and source state was not recorded", func() {
+			setup(true)
+			kubevirt.Plan.Spec.TargetPowerState = ""
+
+			Expect(kubevirt.RestoreFinalRunStrategy(vm)).To(Succeed())
+			Expect(runStrategy()).To(Equal(cnv.RunStrategyAlways))
+		})
+
 		ginkgo.It("should not fail when the target VM does not exist", func() {
 			setup(false)
 			kubevirt.Plan.Spec.TargetPowerState = plan.TargetPowerStateAuto
