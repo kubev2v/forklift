@@ -15,8 +15,6 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
-
-	"github.com/kubev2v/forklift/pkg/nbd-container/runner"
 )
 
 func TestAnnounceRequiresClientCert(t *testing.T) {
@@ -25,12 +23,13 @@ func TestAnnounceRequiresClientCert(t *testing.T) {
 	writeLeaf(t, certsDir, "server", caCert, caKey, x509.ExtKeyUsageServerAuth, "localhost")
 	clientTLS := clientCert(t, certsDir, caCert, caKey)
 
-	exports := []runner.Export{{WWID: "wwn-abc", Port: 10891, Device: "/dev/sdb"}}
-	srv, err := New("127.0.0.1:0", certsDir, exports)
+	exports := []Export{{WWID: "wwn-abc", Port: 10891, Device: "/dev/sdb"}}
+	srv, err := New("127.0.0.1:0", certsDir)
 	if err != nil {
 		t.Fatal(err)
 	}
 
+	srv.SetReady(exports[0], true)
 	// Listen on an ephemeral port and serve in the background.
 	ln, err := tls.Listen("tcp", "127.0.0.1:0", srv.http.TLSConfig)
 	if err != nil {
@@ -54,7 +53,7 @@ func TestAnnounceRequiresClientCert(t *testing.T) {
 		t.Fatalf("request with client cert failed: %v", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	var got []runner.Export
+	var got []Export
 	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
 		t.Fatalf("decoding response: %v", err)
 	}

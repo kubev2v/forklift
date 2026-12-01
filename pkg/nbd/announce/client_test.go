@@ -7,8 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/kubev2v/forklift/pkg/nbd-container/runner"
 )
 
 // The client talks to the real server over a real handshake, because what is
@@ -16,7 +14,7 @@ import (
 // name the certificate is verified against.
 func TestClientDisks(t *testing.T) {
 	t.Run("the exports the server announces come back whole", func(t *testing.T) {
-		exports := []runner.Export{
+		exports := []Export{
 			{WWID: "wwn-abc", Port: 10809, Device: "/dev/sdb"},
 			{WWID: "wwn-def", Port: 10810, Device: "/dev/sdc"},
 		}
@@ -39,7 +37,7 @@ func TestClientDisks(t *testing.T) {
 	})
 
 	// The orchestrator answers with an empty list while it is still starting
-	// containers, so this is the normal early reply and not an error.
+	// nbdkit, so this is the normal early reply and not an error.
 	t.Run("a server announcing nothing yet is not an error", func(t *testing.T) {
 		dir := t.TempDir()
 		addr := serveAnnounce(t, dir, nil)
@@ -153,7 +151,7 @@ func TestNewClientRejectsUnusableMaterial(t *testing.T) {
 // serveAnnounce writes a full set of TLS material into dir and starts a server
 // announcing exports. The server certificate is issued for ServerName, which is
 // what a real appliance's is.
-func serveAnnounce(t *testing.T, dir string, exports []runner.Export) (addr string) {
+func serveAnnounce(t *testing.T, dir string, exports []Export) (addr string) {
 	t.Helper()
 	ca, caKey := writeCA(t, dir)
 	writeLeaf(t, dir, "server", ca, caKey, x509.ExtKeyUsageServerAuth, ServerName)
@@ -162,11 +160,14 @@ func serveAnnounce(t *testing.T, dir string, exports []runner.Export) (addr stri
 }
 
 // serve starts a server on the material already in dir, on an ephemeral port.
-func serve(t *testing.T, dir string, exports []runner.Export) (addr string) {
+func serve(t *testing.T, dir string, exports []Export) (addr string) {
 	t.Helper()
-	server, err := New("127.0.0.1:0", dir, exports)
+	server, err := New("127.0.0.1:0", dir)
 	if err != nil {
 		t.Fatalf("New: %v", err)
+	}
+	for _, e := range exports {
+		server.SetReady(e, true)
 	}
 	listener, err := tls.Listen("tcp", "127.0.0.1:0", server.http.TLSConfig)
 	if err != nil {
