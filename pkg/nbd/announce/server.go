@@ -7,31 +7,36 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"time"
-
-	"github.com/kubev2v/forklift/pkg/nbd-container/runner"
 )
 
 // Server announces the current set of exports over HTTPS with mutual TLS.
 type Server struct {
 	http *http.Server
 
-	mu      sync.RWMutex
-	exports []runner.Export
+	mu     sync.RWMutex
+	byPort map[int]Export
 }
 
 // New builds an HTTPS server that presents ServerCert/ServerKey from certsDir
-// and requires a client certificate signed by CACert (mutual TLS), matching
-// the nbdkit containers.
-func New(addr, certsDir string, exports []runner.Export) (*Server, error) {
-	cert, err := tls.LoadX509KeyPair(
-		filepath.Join(certsDir, ServerCert),
-		filepath.Join(certsDir, ServerKey),
-	)
+// and requires a client certificate signed by CACert.
+func New(addr, certsDir string) (*Server, error) {
+	certPEM, err := os.ReadFile(filepath.Join(certsDir, ServerCert))
+	if err != nil {
+		return nil, fmt.Errorf("reading server certificate: %w", err)
+	}
+	key, err := os.ReadFile(filepath.Join(certsDir, ServerKey))
+	if err != nil {
+		return nil, fmt.Errorf("reading server key: %w", err)
+	}
+	cert, err := tls.X509KeyPair(certPEM, key)
 	if err != nil {
 		return nil, fmt.Errorf("loading server keypair: %w", err)
 	}
@@ -40,12 +45,16 @@ func New(addr, certsDir string, exports []runner.Export) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading %s: %w", CACert, err)
 	}
+	// Activation compares the running process's directory with the expected generation.
+	if name := filepath.Base(certsDir); strings.HasPrefix(name, "certs-") && Generation(caPEM, certPEM) != name {
+		return nil, fmt.Errorf("credentials do not match published generation %s", name)
+	}
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(caPEM) {
 		return nil, fmt.Errorf("%s contained no valid certificates", CACert)
 	}
 
-	s := &Server{exports: exports}
+	s := &Server{byPort: make(map[int]Export)}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /disks", s.handleDisks)
@@ -69,20 +78,24 @@ func New(addr, certsDir string, exports []runner.Export) (*Server, error) {
 	return s, nil
 }
 
-// SetExports replaces the announced set (useful if discovery is ever re-run).
-func (s *Server) SetExports(exports []runner.Export) {
+// SetReady publishes or withdraws the export at its assigned port.
+func (s *Server) SetReady(e Export, ready bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.exports = exports
+	if ready {
+		s.byPort[e.Port] = e
+	} else {
+		delete(s.byPort, e.Port)
+	}
 }
 
 func (s *Server) handleDisks(w http.ResponseWriter, _ *http.Request) {
 	s.mu.RLock()
-	exports := s.exports
-	s.mu.RUnlock()
-	if exports == nil {
-		exports = []runner.Export{}
+	exports := make([]Export, 0, len(s.byPort))
+	for _, port := range slices.Sorted(maps.Keys(s.byPort)) {
+		exports = append(exports, s.byPort[port])
 	}
+	s.mu.RUnlock()
 
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(exports); err != nil {
