@@ -23,9 +23,9 @@ func testCluster() *model.Cluster {
 	return cluster
 }
 
-func TestCatalogImageListURL_PrismElementUsesClusterVIP(t *testing.T) {
+func TestCatalogImageListURL_PrismElementUsesProviderURL(t *testing.T) {
 	got := catalogImageListURL("https://pe.example.com:9440", testCluster(), true)
-	want := "https://10.0.0.50:9440/PrismGateway/services/rest/v2.0/images/?count=4096"
+	want := "https://pe.example.com:9440/PrismGateway/services/rest/v2.0/images/?count=4096"
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
