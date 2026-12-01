@@ -8,6 +8,7 @@ import (
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
 	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/ref"
 	planbase "github.com/kubev2v/forklift/pkg/controller/plan/adapter/base"
+	liberr "github.com/kubev2v/forklift/pkg/lib/error"
 	"github.com/kubev2v/forklift/pkg/provider/ec2/controller/inventory"
 	"github.com/kubev2v/forklift/pkg/provider/ec2/inventory/model"
 	"github.com/kubev2v/forklift/pkg/settings"
@@ -58,24 +59,9 @@ func (r *Builder) VirtualMachine(vmRef ref.Ref, object *cnv.VirtualMachineSpec, 
 		return err
 	}
 
-	name := inventory.GetInstanceName(awsInstance)
-
-	instanceType := string(awsInstance.InstanceType)
-	if instanceType == "" {
-		instanceType = "m5.large"
-		r.log.Info("InstanceType not found, using default", "vm", name, "default", instanceType)
-	}
-
-	vcpus, memoryMiB := r.mapInstanceType(instanceType)
-
 	object.Template = &cnv.VirtualMachineInstanceTemplateSpec{
 		Spec: cnv.VirtualMachineInstanceSpec{
 			Domain: cnv.DomainSpec{
-				Resources: cnv.ResourceRequirements{
-					Requests: core.ResourceList{
-						core.ResourceMemory: resource.MustParse(fmt.Sprintf("%dMi", memoryMiB)),
-					},
-				},
 				Devices: cnv.Devices{
 					Disks:      []cnv.Disk{},
 					Interfaces: []cnv.Interface{},
@@ -87,8 +73,29 @@ func (r *Builder) VirtualMachine(vmRef ref.Ref, object *cnv.VirtualMachineSpec, 
 		},
 	}
 
-	// Map CPU with topology (sockets/cores) and nested virt for metal instances
-	r.mapCPU(vmRef, vcpus, instanceType, object)
+	// An instance type owns CPU and memory. Nested-virt features live on domain.cpu
+	// and would be rejected alongside the instance type.
+	if usesInstanceType {
+		// sourceDefault is false so only an explicit plan or VM setting is seen.
+		// Disabling nested virt requires domain.cpu features, which conflict with an instance type.
+		if enableNestedVirt := r.NestedVirtualizationSetting(vmRef, false); enableNestedVirt != nil && !*enableNestedVirt {
+			return liberr.New("cannot disable nested virtualization when an instance type is set; set that CPU policy on the instance type")
+		}
+	} else {
+		name := inventory.GetInstanceName(awsInstance)
+		instanceType := string(awsInstance.InstanceType)
+		if instanceType == "" {
+			instanceType = "m5.large"
+			r.log.Info("InstanceType not found, using default", "vm", name, "default", instanceType)
+		}
+		vcpus, memoryMiB := r.mapInstanceType(instanceType)
+		object.Template.Spec.Domain.Resources = cnv.ResourceRequirements{
+			Requests: core.ResourceList{
+				core.ResourceMemory: resource.MustParse(fmt.Sprintf("%dMi", memoryMiB)),
+			},
+		}
+		r.mapCPU(vmRef, vcpus, instanceType, object)
+	}
 
 	// Map firmware (BIOS/EFI) and serial number
 	r.mapFirmware(awsInstance, object)

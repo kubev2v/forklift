@@ -54,8 +54,14 @@ type VM struct {
 	// +optional
 	RootDisk string `json:"rootDisk,omitempty"`
 	// Selected InstanceType that will override the VM properties.
+	// Namespaced VirtualMachineInstancetype is tried first, then VirtualMachineClusterInstancetype.
+	// When set, CPU, memory, and resource requests are left unset so the instance type supplies them.
 	// +optional
 	InstanceType string `json:"instanceType,omitempty"`
+	// Preference that overrides OS detection and common templates.
+	// Namespaced VirtualMachinePreference is tried first, then VirtualMachineClusterPreference.
+	// +optional
+	Preference string `json:"preference,omitempty"`
 	// PVCNameTemplate is a template for generating PVC names for VM disks.
 	// Generated names must be valid DNS-1123 labels (lowercase alphanumerics, '-' allowed, max 63 chars).
 	// It follows Go template syntax and has access to provider-specific variables.

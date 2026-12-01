@@ -2675,8 +2675,10 @@ spec:
                           The managed object ID.
                       type: string
                     instanceType:
-                      description: Selected InstanceType that will override the VM
-                        properties.
+                      description: |-
+                        Selected InstanceType that will override the VM properties.
+                        Namespaced VirtualMachineInstancetype is tried first, then VirtualMachineClusterInstancetype.
+                        When set, CPU, memory, and resource requests are left unset so the instance type supplies them.
                       type: string
                     luks:
                       description: Disk decryption LUKS keys
@@ -2767,6 +2769,11 @@ spec:
                         Examples:
                           "net-{{.NetworkIndex}}"
                           "{{if eq .NetworkType "Pod"}}pod{{else}}multus-{{.NetworkIndex}}{{end}}"
+                      type: string
+                    preference:
+                      description: |-
+                        Preference that overrides OS detection and common templates.
+                        Namespaced VirtualMachinePreference is tried first, then VirtualMachineClusterPreference.
                       type: string
                     pvcNameTemplate:
                       description: "PVCNameTemplate is a template for generating PVC
@@ -3357,8 +3364,10 @@ spec:
                               The managed object ID.
                           type: string
                         instanceType:
-                          description: Selected InstanceType that will override the
-                            VM properties.
+                          description: |-
+                            Selected InstanceType that will override the VM properties.
+                            Namespaced VirtualMachineInstancetype is tried first, then VirtualMachineClusterInstancetype.
+                            When set, CPU, memory, and resource requests are left unset so the instance type supplies them.
                           type: string
                         luks:
                           description: Disk decryption LUKS keys
@@ -3612,6 +3621,11 @@ spec:
                             - progress
                             type: object
                           type: array
+                        preference:
+                          description: |-
+                            Preference that overrides OS detection and common templates.
+                            Namespaced VirtualMachinePreference is tried first, then VirtualMachineClusterPreference.
+                          type: string
                         pvcNameTemplate:
                           description: "PVCNameTemplate is a template for generating
                             PVC names for VM disks.\nGenerated names must be valid

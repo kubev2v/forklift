@@ -64,8 +64,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 	cnv "kubevirt.io/api/core/v1"
-	instancetypeapi "kubevirt.io/api/instancetype"
-	instancetype "kubevirt.io/api/instancetype/v1beta1"
 	cdi "kubevirt.io/containerized-data-importer-api/pkg/apis/core/v1beta1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -3450,19 +3448,30 @@ func (r *KubeVirt) virtualMachine(vm *plan.VMStatus, sortVolumesByLibvirt bool) 
 	}
 
 	var ok bool
-	object, err = r.vmPreference(vm)
-	if err != nil {
-		r.Log.Info("Building VirtualMachine without a VirtualMachinePreference.",
-			"vm",
-			vm.String(),
-			"err",
-			err)
-		object, ok = r.vmTemplate(vm)
-		if !ok {
-			r.Log.Info("Building VirtualMachine without template.",
+	if vm.Preference != "" {
+		object = r.emptyVm(vm)
+		var kind string
+		kind, err = planbase.LookupPreference(r.Destination, r.Plan.Spec.TargetNamespace, vm.Preference)
+		if err != nil {
+			err = liberr.Wrap(err, "preference", vm.Preference, "vm", vm.String())
+			return
+		}
+		object.Spec.Preference = &cnv.PreferenceMatcher{Name: vm.Preference, Kind: kind}
+	} else {
+		object, err = r.vmPreference(vm)
+		if err != nil {
+			r.Log.Info("Building VirtualMachine without a VirtualMachinePreference.",
 				"vm",
-				vm.String())
-			object = r.emptyVm(vm)
+				vm.String(),
+				"err",
+				err)
+			object, ok = r.vmTemplate(vm)
+			if !ok {
+				r.Log.Info("Building VirtualMachine without template.",
+					"vm",
+					vm.String())
+				object = r.emptyVm(vm)
+			}
 		}
 	}
 
@@ -3631,55 +3640,28 @@ func (r *KubeVirt) setVmLabels(object *cnv.VirtualMachine) (err error) {
 	return
 }
 
-// Attempt to find a suitable instance type
+// Attempt to find a suitable instance type.
+// Namespaced VirtualMachineInstancetype is tried first, then cluster-scoped.
 func (r *KubeVirt) getInstanceType(vm *plan.VMStatus, instanceTypeName string) (kind string, err error) {
-	kind, err = r.getVirtualMachineInstanceType(instanceTypeName)
-	if err != nil {
-		if k8serr.IsNotFound(err) {
-			r.Log.Info("could not find a namespaced instance type for destination VM. trying cluster wide",
-				"vm",
-				vm.String())
-		} else {
-			r.Log.Error(err, "could not fetch a namespaced instance type for destination VM. trying cluster wide",
-				"vm",
-				vm.String())
-		}
-		kind, err = r.getVirtualMachineClusterInstanceType(vm, instanceTypeName)
-	}
-
-	return
-}
-
-func (r *KubeVirt) getVirtualMachineInstanceType(instanceTypeName string) (kind string, err error) {
-	virtualMachineInstancetype := &instancetype.VirtualMachineInstancetype{}
-	err = r.Destination.Get(
-		context.TODO(),
-		client.ObjectKey{Name: instanceTypeName, Namespace: r.Plan.Spec.TargetNamespace},
-		virtualMachineInstancetype)
-	if err != nil {
-		return
-	}
-
-	return instancetypeapi.SingularResourceName, nil
-}
-
-func (r *KubeVirt) getVirtualMachineClusterInstanceType(vm *plan.VMStatus, instanceTypeName string) (kind string, err error) {
-	virtualMachineClusterInstancetype := &instancetype.VirtualMachineClusterInstancetype{}
-	err = r.Destination.Get(
-		context.TODO(),
-		client.ObjectKey{Name: instanceTypeName},
-		virtualMachineClusterInstancetype)
+	kind, err = planbase.LookupInstancetype(r.Destination, r.Plan.Spec.TargetNamespace, instanceTypeName)
 	if err != nil {
 		if k8serr.IsNotFound(err) {
 			r.Log.Info("could not find instance type for destination VM.",
 				"vm",
 				vm.String(),
+				"name",
+				instanceTypeName,
 				"error",
 				err)
+		} else {
+			r.Log.Error(err, "could not fetch instance type for destination VM.",
+				"vm",
+				vm.String(),
+				"name",
+				instanceTypeName)
 		}
-		return
 	}
-	return instancetypeapi.ClusterSingularResourceName, nil
+	return
 }
 
 func (r *KubeVirt) getOsMapConfig(providerType api.ProviderType) (configMap *core.ConfigMap, err error) {
@@ -3706,51 +3688,27 @@ func (r *KubeVirt) getOsMapConfig(providerType api.ProviderType) (configMap *cor
 }
 
 func (r *KubeVirt) getPreference(vm *plan.VMStatus, preferenceName string) (name, kind string, err error) {
-	name, kind, err = r.getVirtualMachinePreference(preferenceName)
-	if err != nil {
-		if k8serr.IsNotFound(err) {
-			r.Log.Info("could not find a local instance type preference for destination VM. trying cluster wide",
-				"vm",
-				vm.String())
-		} else {
-			r.Log.Error(err, "could not fetch a local instance type preference for destination VM. trying cluster wide",
-				"vm",
-				vm.String())
-		}
-		name, kind, err = r.getVirtualMachineClusterPreference(vm, preferenceName)
-	}
-	return
-}
-
-func (r *KubeVirt) getVirtualMachinePreference(preferenceName string) (name, kind string, err error) {
-	virtualMachinePreference := &instancetype.VirtualMachinePreference{}
-	err = r.Destination.Get(
-		context.TODO(),
-		client.ObjectKey{Name: preferenceName, Namespace: r.Plan.Spec.TargetNamespace},
-		virtualMachinePreference)
-	if err != nil {
-		return
-	}
-	return preferenceName, instancetypeapi.SingularPreferenceResourceName, nil
-}
-
-func (r *KubeVirt) getVirtualMachineClusterPreference(vm *plan.VMStatus, preferenceName string) (name, kind string, err error) {
-	virtualMachineClusterPreference := &instancetype.VirtualMachineClusterPreference{}
-	err = r.Destination.Get(
-		context.TODO(),
-		client.ObjectKey{Name: preferenceName},
-		virtualMachineClusterPreference)
+	kind, err = planbase.LookupPreference(r.Destination, r.Plan.Spec.TargetNamespace, preferenceName)
 	if err != nil {
 		if k8serr.IsNotFound(err) {
 			r.Log.Info("could not find instance type preference for destination VM.",
 				"vm",
 				vm.String(),
+				"name",
+				preferenceName,
 				"error",
 				err)
+		} else {
+			r.Log.Error(err, "could not fetch instance type preference for destination VM.",
+				"vm",
+				vm.String(),
+				"name",
+				preferenceName)
 		}
 		return
 	}
-	return preferenceName, instancetypeapi.ClusterSingularPreferenceResourceName, nil
+	name = preferenceName
+	return
 }
 
 // Attempt to find a suitable template and extract a VirtualMachine definition from it.
