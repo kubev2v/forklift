@@ -35,7 +35,7 @@ import (
 	libitr "github.com/kubev2v/forklift/pkg/lib/itinerary"
 	libref "github.com/kubev2v/forklift/pkg/lib/ref"
 	"github.com/kubev2v/forklift/pkg/lib/util"
-	"github.com/kubev2v/forklift/pkg/nbd-container/announce"
+	"github.com/kubev2v/forklift/pkg/nbd/announce"
 	"github.com/kubev2v/forklift/pkg/settings"
 	"github.com/kubev2v/forklift/pkg/storage/resolver"
 	"github.com/kubev2v/forklift/pkg/templateutil"

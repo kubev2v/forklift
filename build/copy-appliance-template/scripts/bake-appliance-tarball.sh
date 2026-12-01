@@ -27,61 +27,43 @@ if [[ "${ID}" == fedora ]]; then
   )
 fi
 "${dnf_install[@]}" \
-  open-vm-tools \
-  podman \
-  containernetworking-plugins
+  nbdkit-server \
+  nbdkit-basic-plugins \
+  open-vm-tools
 
-# Installroot podman needs vfs (no kernel overlay in the guest appliance) and a
-# policy path that survives under /opt/copy-appliance-template/appliance-root.
-conf="${root}/etc/containers"
-sed -i 's/^driver = "overlay"/driver = "vfs"/' "${conf}/storage.conf"
-cat > "${conf}/containers.conf" <<EOF
-[engine]
-signature_policy = "/opt/copy-appliance-template/appliance-root/etc/containers/policy.json"
-
-[engine.runtimes]
-crun = ["/opt/copy-appliance-template/appliance-root/usr/bin/crun"]
-EOF
 [[ -f "${root}/etc/vmware-tools/tools.conf" ]] || \
   cp "${root}/etc/vmware-tools/tools.conf.example" "${root}/etc/vmware-tools/tools.conf"
 
-# Podman calls installroot crun by absolute path without LD_LIBRARY_PATH.
-mv "${root}/usr/bin/crun" "${root}/usr/bin/crun.bin"
-cat > "${root}/usr/bin/crun" <<'EOF'
-#!/bin/bash
-set -euo pipefail
-root=/opt/copy-appliance-template/appliance-root
-exec env LD_LIBRARY_PATH="${root}/usr/lib64:${root}/usr/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
-  "${root}/usr/bin/crun.bin" "$@"
-EOF
-chmod 755 "${root}/usr/bin/crun"
-
 mkdir -p \
-  "${staging}/etc/containers" \
   "${staging}/etc/systemd/system/multi-user.target.wants" \
   "${staging}/etc/systemd/system/timers.target.wants" \
   "${staging}/etc/NetworkManager/system-connections" \
-  "${staging}/usr/local/bin" \
-  "${staging}/usr/bin"
+  "${staging}/usr/local/bin"
+
+# Run nbdkit with the loader and shared libraries from the same RPM installroot.
+cat > "${staging}/usr/local/bin/nbdkit" <<'EOF'
+#!/bin/sh
+root=/opt/copy-appliance-template/appliance-root
+exec "$root/usr/lib64/ld-linux-x86-64.so.2" --library-path "$root/usr/lib64" "$root/usr/sbin/nbdkit" "$@"
+EOF
+chmod 755 "${staging}/usr/local/bin/nbdkit"
+
+# nbdkit resolves the short plugin name "file" relative to its compiled-in guest path.
+plugin=/usr/lib64/nbdkit/plugins/nbdkit-file-plugin.so
+test -f "${root}${plugin}"
+mkdir -p "$(dirname "${staging}${plugin}")"
+ln -s /opt/copy-appliance-template/appliance-root${plugin} "${staging}${plugin}"
 
 cp /usr/share/copy-appliance-template/systemd/*.service /usr/share/copy-appliance-template/systemd/*.timer \
   "${staging}/etc/systemd/system/"
 install -m755 \
+  /usr/local/bin/nbd-orchestrator \
   /usr/local/bin/copy-appliance-template-publish-guestinfo.sh \
-  /usr/local/bin/copy-appliance-template-podman.sh \
   "${staging}/usr/local/bin/"
-ln -sfn copy-appliance-template-podman.sh "${staging}/usr/local/bin/copy-appliance-template-podman"
-ln -sfn /usr/local/bin/copy-appliance-template-podman.sh "${staging}/usr/local/bin/podman"
-ln -sfn /usr/local/bin/copy-appliance-template-podman.sh "${staging}/usr/bin/podman"
-
-# Host /etc sees the same configs the installroot binaries use.
-for f in policy.json storage.conf registries.conf; do
-  ln -sfn /opt/copy-appliance-template/appliance-root/etc/containers/${f} \
-    "${staging}/etc/containers/${f}"
-done
 ln -sfn /opt/copy-appliance-template/appliance-root/etc/vmware-tools "${staging}/etc/vmware-tools"
 
 want="${staging}/etc/systemd/system/multi-user.target.wants"
+ln -sfn ../nbd-orchestrator.service "${want}/nbd-orchestrator.service"
 ln -sfn ../copy-appliance-template-vgauthd.service "${want}/copy-appliance-template-vgauthd.service"
 ln -sfn ../copy-appliance-template-vmtoolsd.service "${want}/copy-appliance-template-vmtoolsd.service"
 ln -sfn ../copy-appliance-template-guestinfo-sync.timer \

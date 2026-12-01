@@ -179,7 +179,7 @@ func (r *ExportRunner) execute(ctx context.Context) (reQ time.Duration, err erro
 				"appliance", r.context.Appliance.Name)
 			return
 		}
-		orch, ready, loginErr := NewOrchestrator(ctx, r.context, SSHFileTransferTimeout)
+		orch, ready, loginErr := NewOrchestrator(ctx, r.context)
 		if loginErr != nil {
 			err = loginErr
 			return
@@ -194,16 +194,13 @@ func (r *ExportRunner) execute(ctx context.Context) (reQ time.Duration, err erro
 		defer func() {
 			_ = orch.Close()
 		}()
-		err = orch.Restart()
-		if err != nil {
-			if !IsExitError(err) {
-				r.context.Log.Info(
-					"Lost the connection to the appliance while restarting the supervisor.",
-					"address", address,
-					"error", err.Error())
-				err = nil
-				reQ = base.SlowReQ
-			}
+		done, restartErr := orch.Restart()
+		if restartErr != nil {
+			err = restartErr
+			return
+		}
+		if !done {
+			reQ = base.SlowReQ
 			return
 		}
 		r.NextPhase()
@@ -225,7 +222,7 @@ func (r *ExportRunner) execute(ctx context.Context) (reQ time.Duration, err erro
 			})
 			return
 		}
-		// Waiting on the guest to enumerate its disks and bring up a container
+		// Waiting on the guest to enumerate its disks and start an exporter
 		// for each, which is tens of seconds. Polling that at the task cadence
 		// buys nothing but vCenter logins.
 		reQ = base.LongReQ

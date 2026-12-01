@@ -19,10 +19,11 @@ import (
 // Device is a discovered block device eligible for export.
 type Device struct {
 	// WWID is a stable identifier for the disk (SCSI/NVMe WWN, or a serial-based
-	// fallback). Used to label the container so re-runs are idempotent.
+	// fallback). Without a stable identifier, discovery returns Path instead.
 	WWID string
-	Path string // e.g. /dev/sdb
-	Size uint64 // bytes
+	Path string      // e.g. /dev/sdb
+	Size uint64      // bytes
+	Node os.FileInfo // device node at discovery, before looking up the WWID
 	// ScsiAddr is the H:C:T:L address used to order exports deterministically.
 	ScsiAddr string
 }
@@ -36,10 +37,10 @@ type lsblkNode struct {
 	Children   []lsblkNode `json:"children"`
 }
 
-// Discover runs lsblk + udevadm and returns disks that can be exported over NBD.
-func Discover(ctx context.Context) ([]Device, error) {
-	out, err := exec.CommandContext(ctx, "lsblk", "-J", "-b",
-		"-o", "NAME,TYPE,RO,SIZE,MOUNTPOINT").Output()
+// Discover returns eligible disks, optionally limiting lsblk to the given device paths.
+func Discover(ctx context.Context, paths ...string) ([]Device, error) {
+	args := []string{"-J", "-b", "-p", "-o", "NAME,TYPE,RO,SIZE,MOUNTPOINT"}
+	out, err := exec.CommandContext(ctx, "lsblk", append(args, paths...)...).Output()
 	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) && len(bytes.TrimSpace(ee.Stderr)) > 0 {
@@ -61,17 +62,26 @@ func Discover(ctx context.Context) ([]Device, error) {
 		if disk.Type != "disk" || disk.RO {
 			continue
 		}
-		if strings.HasPrefix(disk.Name, "zram") ||
-			strings.HasPrefix(disk.Name, "loop") ||
-			strings.HasPrefix(disk.Name, "sr") {
+		name := filepath.Base(disk.Name)
+		if strings.HasPrefix(name, "zram") ||
+			strings.HasPrefix(name, "loop") ||
+			strings.HasPrefix(name, "sr") {
 			continue
 		}
 		if mountedAnywhere(disk) {
 			continue
 		}
 
-		path := "/dev/" + disk.Name
+		path := disk.Name
+		node, err := os.Stat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
 		devices = append(devices, Device{
+			Node:     node,
 			WWID:     deviceID(ctx, path),
 			Path:     path,
 			Size:     disk.Size,
