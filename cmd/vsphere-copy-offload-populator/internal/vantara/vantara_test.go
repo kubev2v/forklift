@@ -247,8 +247,8 @@ func TestGetNaaID(t *testing.T) {
 	}
 }
 
-// TestMap tests LUN mapping
-func TestMap(t *testing.T) {
+// TestMapTarget tests mapping all offload host groups.
+func TestMapTarget(t *testing.T) {
 	mock := &mockVantaraClient{
 		getLdevResp: &LdevResponse{
 			LdevId: 100,
@@ -269,7 +269,7 @@ func TestMap(t *testing.T) {
 		"hostGroupIds": []string{"CL1-A,1", "CL2-B,2"},
 	}
 
-	result, err := cloner.Map("xcopy-ig", lun, context)
+	result, err := cloner.MapTarget(lun, context)
 	if err != nil {
 		t.Fatalf("Map() failed: %v", err)
 	}
@@ -414,9 +414,8 @@ func TestMapTargetExistingPaths(t *testing.T) {
 				},
 			}
 			cloner := VantaraCloner{
-				client:         mock,
-				initiatorGroup: "xcopy-ig",
-				log:            logger.New("vantara"),
+				client: mock,
+				log:    logger.New("vantara"),
 			}
 			context := populator.MappingContext{
 				"hostGroupIds": []string{"CL1-C,32", "CL2-C,32"},
@@ -442,7 +441,7 @@ func TestMapErrors(t *testing.T) {
 		lun := populator.LUN{LDeviceID: "100", NAA: "naa.60060E8012345678"}
 		context := populator.MappingContext{"hostGroupIds": []string{"CL1-C,32"}}
 
-		result, err := cloner.Map("xcopy-ig", lun, context)
+		result, err := cloner.MapTarget(lun, context)
 		if err != nil {
 			t.Fatalf("Map() failed: %v", err)
 		}
@@ -484,14 +483,14 @@ func TestMapInvalidHostGroupId(t *testing.T) {
 		"hostGroupIds": []string{"invalid-format"},
 	}
 
-	_, err := cloner.Map("xcopy-ig", lun, context)
+	_, err := cloner.MapTarget(lun, context)
 	if err == nil {
 		t.Error("Expected error for invalid hostGroupId format, got nil")
 	}
 }
 
-// TestUnMap tests LUN unmapping
-func TestUnMap(t *testing.T) {
+// TestUnmapTarget tests unmapping all offload host groups.
+func TestUnmapTarget(t *testing.T) {
 	mock := &mockVantaraClient{
 		getLdevResp: &LdevResponse{
 			LdevId: 100,
@@ -516,7 +515,7 @@ func TestUnMap(t *testing.T) {
 		"hostGroupIds": []string{"CL1-A,1", "CL2-B,2"},
 	}
 
-	err := cloner.UnMap("xcopy-ig", lun, context)
+	err := cloner.UnmapTarget(lun, context)
 	if err != nil {
 		t.Fatalf("UnMap() failed: %v", err)
 	}
@@ -539,7 +538,7 @@ func TestUnMap(t *testing.T) {
 	}
 }
 
-func TestUnMapContinuesAfterErrors(t *testing.T) {
+func TestUnmapTargetContinuesAfterErrors(t *testing.T) {
 	firstErr := errors.New("first path failed")
 	secondErr := errors.New("second path failed")
 	firstCall := deletePathCall{"100", "CL1-C", "32", "0"}
@@ -589,7 +588,7 @@ func TestUnMapContinuesAfterErrors(t *testing.T) {
 				deletePathErrors: tt.pathErrors,
 			}
 			cloner := VantaraCloner{client: mock, log: logger.New("vantara")}
-			err := cloner.UnMap("xcopy-ig", populator.LUN{LDeviceID: "100"}, populator.MappingContext{"hostGroupIds": tt.groups})
+			err := cloner.UnmapTarget(populator.LUN{LDeviceID: "100"}, populator.MappingContext{"hostGroupIds": tt.groups})
 			if !reflect.DeepEqual(mock.deletePathCalls, tt.wantCalls) {
 				t.Errorf("Expected DeletePath calls %+v, got %+v", tt.wantCalls, mock.deletePathCalls)
 			}
@@ -618,6 +617,85 @@ func TestUnMapOriginalHostGroup(t *testing.T) {
 	expected := []deletePathCall{{"100", "CL1-C", "59", "1"}}
 	if !reflect.DeepEqual(mock.deletePathCalls, expected) {
 		t.Errorf("Expected DeletePath calls %+v, got %+v", expected, mock.deletePathCalls)
+	}
+}
+
+func TestExplicitHostGroupIgnoresOffloadContext(t *testing.T) {
+	for _, ctx := range []populator.MappingContext{
+		nil,
+		{"hostGroupIds": []string{"CL1-C,32", "CL2-C,32"}},
+		{"hostGroupIds": "wrong type"},
+	} {
+		mock := &mockVantaraClient{getLdevResp: &LdevResponse{NaaId: "60060E8012345678"}}
+		cloner := VantaraCloner{client: mock, log: logger.New("vantara")}
+		lun := populator.LUN{LDeviceID: "100"}
+		if _, err := cloner.Map("CL1-C,59", lun, ctx); err != nil {
+			t.Fatalf("Map with context %v failed: %v", ctx, err)
+		}
+		mock.getLdevResp.Ports = []PortMapping{{PortId: "CL1-C", HostGroupNumber: 59, Lun: 1}}
+		if err := cloner.UnMap("CL1-C,59", lun, ctx); err != nil {
+			t.Fatalf("UnMap with context %v failed: %v", ctx, err)
+		}
+		if want := []addPathCall{{"100", "CL1-C", "59"}}; !reflect.DeepEqual(mock.addPathCalls, want) {
+			t.Errorf("Expected only explicit mapping %+v, got %+v", want, mock.addPathCalls)
+		}
+		if want := []deletePathCall{{"100", "CL1-C", "59", "1"}}; !reflect.DeepEqual(mock.deletePathCalls, want) {
+			t.Errorf("Expected only explicit unmapping %+v, got %+v", want, mock.deletePathCalls)
+		}
+	}
+}
+
+func TestExplicitHostGroupRejectsInvalidIDs(t *testing.T) {
+	for _, id := range []string{"", "xcopy-hostsystem-host-123", ",59", " ,59", "CL1-C,", "CL1-C,no", "CL1-C,-1", "CL1-C,59,1"} {
+		t.Run(id, func(t *testing.T) {
+			mock := &mockVantaraClient{}
+			cloner := VantaraCloner{client: mock, log: logger.New("vantara")}
+			ctx := populator.MappingContext{"hostGroupIds": []string{"CL1-C,32"}}
+			lun := populator.LUN{LDeviceID: "100"}
+			if _, err := cloner.Map(id, lun, ctx); err == nil {
+				t.Error("Expected invalid ID to fail instead of mapping offload groups")
+			}
+			if err := cloner.UnMap(id, lun, ctx); err == nil {
+				t.Error("Expected invalid ID to fail instead of unmapping offload groups")
+			}
+			if mock.getLdevCallCount != 0 || len(mock.addPathCalls) != 0 || len(mock.deletePathCalls) != 0 {
+				t.Error("Invalid explicit IDs must be rejected before contacting the array")
+			}
+		})
+	}
+}
+
+func TestOffloadMappingRejectsInvalidContext(t *testing.T) {
+	for _, ctx := range []populator.MappingContext{
+		nil,
+		{},
+		{"hostGroupIds": "wrong type"},
+		{"hostGroupIds": []string{}},
+	} {
+		mock := &mockVantaraClient{}
+		cloner := VantaraCloner{client: mock, log: logger.New("vantara")}
+		lun := populator.LUN{LDeviceID: "100"}
+		if _, err := cloner.MapTarget(lun, ctx); err == nil {
+			t.Errorf("Expected MapTarget to reject context %v", ctx)
+		}
+		if err := cloner.UnmapTarget(lun, ctx); err == nil {
+			t.Errorf("Expected UnmapTarget to reject context %v", ctx)
+		}
+		if mock.getLdevCallCount != 0 {
+			t.Error("Invalid offload context must be rejected before contacting the array")
+		}
+	}
+}
+
+func TestMapTargetValidatesAllGroupsBeforeMapping(t *testing.T) {
+	mock := &mockVantaraClient{}
+	cloner := VantaraCloner{client: mock, log: logger.New("vantara")}
+	ctx := populator.MappingContext{"hostGroupIds": []string{"CL1-C,32", "CL2-C,no"}}
+	if _, err := cloner.MapTarget(populator.LUN{LDeviceID: "100"}, ctx); err == nil {
+		t.Fatal("Expected invalid second host group to fail")
+	}
+	if mock.getLdevCallCount != 0 || len(mock.addPathCalls) != 0 {
+		t.Error("All IDs must be validated before mapping any group")
 	}
 }
 
