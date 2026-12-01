@@ -798,7 +798,6 @@ func (c *controller) syncPvc(ctx context.Context, key, pvcNamespace, pvcName str
 							err = c.updateProgress(pod, pvc, crInstance)
 							if err != nil {
 								klog.V(5).Info("Failed to update progress", err)
-								continue
 							}
 
 							pod, err = c.podLister.Pods(populatorNamespace).Get(pod.Name)
