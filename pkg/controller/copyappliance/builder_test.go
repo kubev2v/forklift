@@ -33,8 +33,6 @@ type fakeInventory struct {
 	template    model.VM
 	folders     map[string]model.Folder
 	datacenters map[string]model.Datacenter
-	hosts       map[string]model.Host
-	clusters    map[string]model.Cluster
 	// There is deliberately no network or datastore map. Placement resolves
 	// neither — the network and the datastore are the copy appliance template's spec
 	// — and Get rejects the attempt, so a regression to taking either from the
@@ -65,10 +63,6 @@ func (r *fakeInventory) Get(resource interface{}, id string) error {
 		return lookup(r.folders, id, out, "folder")
 	case *model.Datacenter:
 		return lookup(r.datacenters, id, out, "datacenter")
-	case *model.Host:
-		return lookup(r.hosts, id, out, "host")
-	case *model.Cluster:
-		return lookup(r.clusters, id, out, "cluster")
 	}
 	return fmt.Errorf("unexpected Get for %T", resource)
 }
@@ -88,12 +82,7 @@ var testRef = ref.Ref{ID: "vm-101", Name: "web-01"}
 
 const testMigrationUID = types.UID("6f1e2a3b-4c5d-6e7f-8091-a2b3c4d5e6f7")
 
-// testInventory is a source VM and the provider's copy appliance template, each on a
-// clustered host with one disk and in a folder of its own. Keeping the two
-// apart is what makes it visible that the datacenter and the resource pool are
-// the template's and only the attached disks are the source VM's. Every path
-// is what PathBuilder would produce for that topology, hidden
-// vm/host/network/datastore folders included.
+// testInventory contains a source VM and a template in separate folders, each with one disk.
 func testInventory() *fakeInventory {
 	resource := func(id, path string) model.Resource {
 		return model.Resource{ID: id, Path: path}
@@ -159,15 +148,6 @@ func testInventory() *fakeInventory {
 		datacenters: map[string]model.Datacenter{
 			"dc-1": {Resource: resource("dc-1", "/DC0")},
 		},
-		hosts: map[string]model.Host{
-			"host-1": {
-				Resource: resource("host-1", "/DC0/host/Cluster0/esx1.example.com"),
-				Cluster:  "cluster-1",
-			},
-		},
-		clusters: map[string]model.Cluster{
-			"cluster-1": {Resource: resource("cluster-1", "/DC0/host/Cluster0")},
-		},
 	}
 }
 
@@ -198,9 +178,7 @@ func TestPlacementFollowsTheTemplate(t *testing.T) {
 		{"Template", spec.Template, "/DC0/vm/templates/vcenter-copy-appliance-template"},
 		{"Folder", spec.Folder, "/DC0/vm/templates"},
 		{"Datacenter", spec.Datacenter, "/DC0"},
-		// The appliance is not placed on the template's host; the host is
-		// only how its compute resource, and so the pool below, is found.
-		{"ResourcePool", spec.ResourcePool, "/DC0/host/Cluster0/Resources"},
+		{"ResourcePool", spec.ResourcePool, ""},
 		// The appliance's own home, not where the disks it serves live.
 		{"Datastore", spec.Datastore, "templates"},
 	}
@@ -290,27 +268,16 @@ func TestPlacementDatacenterInAFolder(t *testing.T) {
 	}
 }
 
-// A host outside a cluster is collected as a Cluster with the ComputeResource
-// variant, so it has a root resource pool like any other.
-func TestPlacementStandaloneHost(t *testing.T) {
-	inventory := testInventory()
-	inventory.hosts["host-1"] = model.Host{
-		Resource: model.Resource{ID: "host-1", Path: "/DC0/host/esx1.example.com/esx1.example.com"},
-		Cluster:  "cr-1",
-	}
-	inventory.clusters["cr-1"] = model.Cluster{
-		Resource: model.Resource{
-			ID:      "cr-1",
-			Variant: vspheremodel.ComputeResource,
-			Path:    "/DC0/host/esx1.example.com",
-		},
-	}
+func TestPlacementCopiesResourcePoolOverride(t *testing.T) {
+	const pool = "/DC0/host/Cluster0/Resources/child"
+	provider := testProvider()
+	provider.Spec.Settings = map[string]string{api.CopyApplianceResourcePool: pool}
 	spec := api.CopyApplianceSpec{}
-	if err := (&Builder{Provider: testProvider(), Inventory: inventory}).placement(testCopyApplianceTemplate(), &spec); err != nil {
+	if err := (&Builder{Provider: provider, Inventory: testInventory()}).placement(testCopyApplianceTemplate(), &spec); err != nil {
 		t.Fatalf("placement: %v", err)
 	}
-	if spec.ResourcePool != "/DC0/host/esx1.example.com/Resources" {
-		t.Errorf("ResourcePool = %q, want the compute resource's root pool", spec.ResourcePool)
+	if spec.ResourcePool != pool {
+		t.Errorf("ResourcePool = %q, want %q", spec.ResourcePool, pool)
 	}
 }
 
@@ -337,11 +304,6 @@ func TestPlacementErrors(t *testing.T) {
 			name:  "template in a vApp rather than a folder",
 			setup: func(i *fakeInventory) { i.templateParent("VirtualApp", "vapp-1") },
 			want:  "not in an inventory folder",
-		},
-		{
-			name:  "no host",
-			setup: func(i *fakeInventory) { i.template.Host = "" },
-			want:  "not found",
 		},
 		{
 			name: "folder with no datacenter",
@@ -446,7 +408,7 @@ func testProvider() *api.Provider {
 }
 
 // withSettings installs appliance settings for the duration of a test.
-func withSettings(t *testing.T, applied settings.CopyAppliance) {
+func withSettings(t testing.TB, applied settings.CopyAppliance) {
 	t.Helper()
 	previous := Settings.CopyAppliance
 	Settings.CopyAppliance = applied
@@ -455,8 +417,7 @@ func withSettings(t *testing.T, applied settings.CopyAppliance) {
 
 func testSettings() settings.CopyAppliance {
 	return settings.CopyAppliance{
-		SSHUser:        "root",
-		ContainerImage: "quay.io/kubev2v/nbd-container:latest",
+		SSHUser: "root",
 	}
 }
 
@@ -496,9 +457,6 @@ func TestBuild(t *testing.T) {
 	if spec.Provider.Namespace != "forklift" || spec.Provider.Name != "vcenter" {
 		t.Errorf("Provider = %v, want forklift/vcenter", spec.Provider)
 	}
-	if spec.ContainerImage != testSettings().ContainerImage {
-		t.Errorf("ContainerImage = %q, want it from settings", spec.ContainerImage)
-	}
 	// The copy appliance template build injects the matching public key; the private
 	// half and the certificates live with the provider.
 	if spec.Secret.Namespace != "forklift" || spec.Secret.Name != "copy-appliance-ssh-keys-vcenter-private" {
@@ -519,47 +477,6 @@ func TestBuild(t *testing.T) {
 	}
 	if spec.Folder != "/DC0/vm/templates" || spec.Datastore != "templates" {
 		t.Errorf("placement = (%q, %q), want the template's", spec.Folder, spec.Datastore)
-	}
-}
-
-// Without an image the appliance is cloned, configured, and then has nothing
-// to serve exports with.
-func TestBuildRejectsAnUnconfiguredContainerImage(t *testing.T) {
-	applied := testSettings()
-	applied.ContainerImage = ""
-	withSettings(t, applied)
-	inventory := testInventory()
-
-	_, err := (&Builder{Provider: testProvider(), Inventory: inventory}).Appliance(testCopyApplianceTemplate(), testRef, testMigrationUID)
-	if err == nil {
-		t.Fatal("build succeeded without a container image")
-	}
-	if !strings.Contains(err.Error(), settings.CopyApplianceContainerImage) {
-		t.Errorf("error = %q, want it to name %s", err, settings.CopyApplianceContainerImage)
-	}
-}
-
-// The setup pod reads the image with no credential and no cluster-local
-// resolution, so a reference naming no registry would be pulled from Docker
-// Hub. Rejected here, it is reported on the provider rather than as a pod that
-// failed part way through a deploy.
-func TestBuildRejectsAnImageThatIsNotAPullSpec(t *testing.T) {
-	for _, image := range []string{"nbd-container:latest", "kubev2v/nbd-container:latest"} {
-		t.Run(image, func(t *testing.T) {
-			applied := testSettings()
-			applied.ContainerImage = image
-			withSettings(t, applied)
-
-			_, err := (&Builder{Provider: testProvider(), Inventory: testInventory()}).
-				Appliance(testCopyApplianceTemplate(), testRef, testMigrationUID)
-
-			if err == nil {
-				t.Fatalf("build succeeded with %q as the container image", image)
-			}
-			if !strings.Contains(err.Error(), settings.CopyApplianceContainerImage) {
-				t.Errorf("error = %q, want it to name %s", err, settings.CopyApplianceContainerImage)
-			}
-		})
 	}
 }
 

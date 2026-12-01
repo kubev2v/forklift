@@ -10,7 +10,6 @@ import (
 
 func TestCopyApplianceEnabledForPlan(t *testing.T) {
 	Settings.Features.CopyAppliance = true
-	Settings.ContainerImage = "copy-appliance:latest"
 	Settings.VddkImage = ""
 
 	vsphere, openshift := api.VSphere, api.OpenShift
@@ -36,6 +35,13 @@ func TestCopyApplianceEnabledForPlan(t *testing.T) {
 	if !Settings.EnabledForPlan(p) {
 		t.Fatal("expected copy appliance path for vSphere cold migration with copyApplianceTemplate enabled")
 	}
+	p.Map.Storage = &api.StorageMap{Spec: api.StorageMapSpec{Map: []api.StoragePair{{
+		OffloadPlugin: &api.OffloadPlugin{VSphereXcopyPluginConfig: &api.VSphereXcopyPluginConfig{}},
+	}}}}
+	if Settings.EnabledForPlan(p) {
+		t.Fatal("expected offload to take priority over the copy appliance")
+	}
+	p.Map.Storage = nil
 
 	source.Spec.Settings = map[string]string{api.VDDK: "quay.io/example/vddk:latest"}
 	if Settings.EnabledForPlan(p) {
