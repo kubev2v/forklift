@@ -1488,7 +1488,7 @@ type v2Image struct {
 // catalogImageListURL returns the Prism Element v2 image list endpoint used
 // by resolveCatalogImage.
 //
-// Prism Element providers query the cluster VIP directly; the provider
+// Prism Element providers query the provider URL directly; the provider
 // credentials are Prism Element credentials.
 //
 // Prism Central providers must not send their (Prism Central) credentials to
