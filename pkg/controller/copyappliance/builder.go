@@ -10,7 +10,6 @@ import (
 	"github.com/kubev2v/forklift/pkg/controller/provider/web"
 	model "github.com/kubev2v/forklift/pkg/controller/provider/web/vsphere"
 	liberr "github.com/kubev2v/forklift/pkg/lib/error"
-	"github.com/kubev2v/forklift/pkg/settings"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -63,20 +62,6 @@ func (r *Builder) build(copyApplianceTemplate *api.CopyApplianceTemplate) (*api.
 			"copy appliances are only supported for vSphere providers; %s is %s",
 			provider.Name, provider.Type()))
 	}
-	if Settings.ContainerImage == "" {
-		return nil, liberr.New(
-			"the copy appliance container image is not configured; set " +
-				settings.CopyApplianceContainerImage)
-	}
-	// The setup pod reads the image with no credential and no cluster-local
-	// resolution, so rejecting it here reports the misconfiguration on the
-	// provider rather than as a pod that failed part way through a deploy.
-	if !isPullSpec(Settings.ContainerImage) {
-		return nil, liberr.New(
-			"the copy appliance container image must be a fully qualified pull spec; set "+
-				settings.CopyApplianceContainerImage,
-			"image", Settings.ContainerImage)
-	}
 	if provider.Status.CopyApplianceSSHPrivateSecret == "" {
 		return nil, liberr.New(
 			"provider has no copyApplianceTemplate SSH private secret yet",
@@ -92,7 +77,6 @@ func (r *Builder) build(copyApplianceTemplate *api.CopyApplianceTemplate) (*api.
 			Namespace: provider.Namespace,
 			Name:      provider.Status.CopyApplianceSSHPrivateSecret,
 		},
-		ContainerImage: Settings.ContainerImage,
 	}
 	if err := r.placement(copyApplianceTemplate, &spec); err != nil {
 		return nil, err
@@ -103,13 +87,12 @@ func (r *Builder) build(copyApplianceTemplate *api.CopyApplianceTemplate) (*api.
 	}, nil
 }
 
-// placement copies folder/datastore/template from the copyApplianceTemplate and resolves
-// datacenter + resource pool from inventory (by template moref; templates are
-// not listed by path).
+// placement copies the template placement and provider pool override, and resolves the template's datacenter.
 func (r *Builder) placement(copyApplianceTemplate *api.CopyApplianceTemplate, spec *api.CopyApplianceSpec) error {
 	spec.Folder = copyApplianceTemplate.Spec.Folder
 	spec.Datastore = copyApplianceTemplate.Spec.Datastore
 	spec.Template = path.Join(copyApplianceTemplate.Spec.Folder, copyApplianceTemplate.Spec.TemplateName)
+	spec.ResourcePool = r.Provider.Setting(api.CopyApplianceResourcePool)
 
 	moRef := copyApplianceTemplate.Status.Template.Moref
 	if moRef == "" {
@@ -139,20 +122,6 @@ func (r *Builder) placement(copyApplianceTemplate *api.CopyApplianceTemplate, sp
 		return err
 	}
 	spec.Datacenter = datacenter.Path
-
-	host := &model.Host{}
-	if err := r.Inventory.Get(host, vm.Host); err != nil {
-		return err
-	}
-	cluster := &model.Cluster{}
-	if err := r.Inventory.Get(cluster, host.Cluster); err != nil {
-		return err
-	}
-	if pool := r.Provider.Setting(api.CopyApplianceResourcePool); pool != "" {
-		spec.ResourcePool = pool
-	} else {
-		spec.ResourcePool = cluster.Path + "/" + rootResourcePool
-	}
 	return nil
 }
 

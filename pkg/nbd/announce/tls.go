@@ -1,5 +1,18 @@
 package announce
 
+import (
+	"crypto/sha256"
+	"fmt"
+)
+
+// Generation identifies the CA and serving certificate loaded by a service invocation.
+func Generation(ca, cert []byte) string {
+	h := sha256.New()
+	_, _ = h.Write(ca)
+	_, _ = h.Write(cert)
+	return fmt.Sprintf("certs-%x", h.Sum(nil))
+}
+
 // Mutual-TLS material file names. The appliance secret uses these as data keys
 // so that what is in the secret is what lands under the appliance certs dir.
 const (

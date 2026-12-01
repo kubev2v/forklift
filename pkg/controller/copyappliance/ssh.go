@@ -7,7 +7,6 @@ import (
 	"io"
 	"net"
 	"syscall"
-	"time"
 
 	liberr "github.com/kubev2v/forklift/pkg/lib/error"
 	"golang.org/x/crypto/ssh"
@@ -16,7 +15,6 @@ import (
 
 type SSHClient struct {
 	Client     *ssh.Client
-	conn       net.Conn
 	User       string
 	Address    string
 	Port       string
@@ -70,37 +68,59 @@ func (r *SSHClient) Connect(ctx context.Context) (ready bool, err error) {
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
 	}
 	addr := net.JoinHostPort(r.Address, r.Port)
+	ctx, cancel := context.WithTimeout(ctx, sshTimeout)
+	defer cancel()
 	dialer := &net.Dialer{}
 	netConn, dialErr := dialer.DialContext(ctx, "tcp", addr)
 	if dialErr != nil {
 		// Nothing is listening yet, or nothing answered. The guest reports its
 		// address as soon as it has one, which is before sshd is accepting
 		// connections.
-		return false, nil //nolint:nilerr // dial failure means not ready yet
+		if connectionLost(dialErr) || errors.Is(dialErr, syscall.ECONNREFUSED) || errors.Is(dialErr, syscall.EHOSTUNREACH) || errors.Is(dialErr, syscall.ENETUNREACH) {
+			return false, nil
+		}
+		return false, liberr.Wrap(dialErr)
 	}
-	if deadline, ok := ctx.Deadline(); ok {
-		// Getting connected is not finished until the handshake is, and an
-		// appliance that accepts the socket and then says nothing would
-		// otherwise hold it open for as long as the far side cares to. Cleared
-		// again below, so that what the caller runs over the login is bounded
-		// by SetTimeout and by nothing else.
-		_ = netConn.SetDeadline(deadline)
+	// The same deadline bounds the handshake and all commands in this pass.
+	deadline, _ := ctx.Deadline()
+	err = netConn.SetDeadline(deadline)
+	if err != nil {
+		_ = netConn.Close()
+		return false, liberr.Wrap(err)
 	}
 	cc, chans, reqs, err := ssh.NewClientConn(netConn, addr, config)
 	if err != nil {
 		_ = netConn.Close()
-		if isStarting(err) {
+		if connectionLost(err) {
 			err = nil
 			return
 		}
 		err = liberr.Wrap(err, "address", addr, "user", config.User)
 		return
 	}
-	_ = netConn.SetDeadline(time.Time{})
-	r.conn = netConn
 	r.Client = ssh.NewClient(cc, chans, reqs)
 	ready = true
 	return
+}
+
+// disconnected distinguishes a lost SSH transport from a server refusing a session or command.
+func (r *SSHClient) disconnected(err error) bool {
+	if connectionLost(err) {
+		return true
+	}
+	var missing *ssh.ExitMissingError
+	if !errors.As(err, &missing) {
+		return false
+	}
+	// A closed channel without an exit status can also occur on a live transport.
+	_, _, probeErr := r.Client.SendRequest("keepalive@openssh.com", true, nil)
+	return probeErr != nil
+}
+
+func connectionLost(err error) bool {
+	var timeout net.Error
+	return isStarting(err) || errors.Is(err, syscall.EPIPE) || errors.Is(err, net.ErrClosed) ||
+		(errors.As(err, &timeout) && timeout.Timeout())
 }
 
 // RunCommand runs one command over the login. The command's output is carried
@@ -178,13 +198,6 @@ func (r *SSHClient) RunWithStdin(command string, in io.Reader) (err error) {
 	return
 }
 
-// SetTimeout bounds everything run over the login from here on. A caller that
-// means to move real data has to ask for enough for all of it.
-func (r *SSHClient) SetTimeout(timeout time.Duration) (err error) {
-	err = r.conn.SetDeadline(time.Now().Add(timeout))
-	return
-}
-
 // Close the login. One that was never connected, or has already been closed, is
 // not an error.
 func (r *SSHClient) Close() (err error) {
@@ -193,7 +206,6 @@ func (r *SSHClient) Close() (err error) {
 	}
 	err = r.Client.Close()
 	r.Client = nil
-	r.conn = nil
 	if err != nil {
 		err = liberr.Wrap(err)
 	}

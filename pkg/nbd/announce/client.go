@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"time"
-
-	"github.com/kubev2v/forklift/pkg/nbd-container/runner"
 )
 
 // ServerName is the logical name the announce server's certificate is issued
@@ -58,7 +56,7 @@ func NewClient(ca, certificate, key []byte) (*Client, error) {
 }
 
 // Disks returns the exports the announce server at addr (host:port) publishes.
-func (r *Client) Disks(ctx context.Context, addr string) ([]runner.Export, error) {
+func (r *Client) Disks(ctx context.Context, addr string) ([]Export, error) {
 	url := "https://" + addr + "/disks"
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -75,7 +73,7 @@ func (r *Client) Disks(ctx context.Context, addr string) ([]runner.Export, error
 		return nil, fmt.Errorf("%s: %s", url, response.Status)
 	}
 
-	var exports []runner.Export
+	var exports []Export
 	if err := json.NewDecoder(response.Body).Decode(&exports); err != nil {
 		return nil, fmt.Errorf("decoding the export list from %s: %w", url, err)
 	}

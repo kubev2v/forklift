@@ -19,25 +19,20 @@ import (
 	libcnd "github.com/kubev2v/forklift/pkg/lib/condition"
 	liberr "github.com/kubev2v/forklift/pkg/lib/error"
 	"github.com/kubev2v/forklift/pkg/lib/logging"
-	"github.com/kubev2v/forklift/pkg/nbd-container/announce"
+	"github.com/kubev2v/forklift/pkg/nbd/announce"
 	v1 "k8s.io/api/core/v1"
 	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	k8sutil "sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 )
 
-// copyApplianceCheckDeadline is how long an appliance has to come up before the check
-// gives up on it. Generous: a clone, a boot, a login and a container pull.
+// A check fails if the clone is not ready within 30 minutes of its creation.
 const copyApplianceCheckDeadline = 30 * time.Minute
 
-// applianceCheck proves, once per provider, that a copy appliance can be
-// deployed from the provider's copy appliance template — the clone, the boot, the
-// guest network, the login, the orchestrator install and the export endpoint —
-// so that a migration is not the first thing to find out that it cannot.
-//
-// The verdict is recorded on CopyApplianceChecked and the provider is held
-// on CopyApplianceCheckNotReady until that verdict is a pass. Persisting the
-// conditions is the caller's Reconcile. Built for a single pass and discarded.
+// applianceCheck verifies that a zero-disk clone can start the native NBD service
+// and answer the authenticated export request. The provider remains blocked until
+// the check passes. A change to the template MoRef, disk hash, configuration
+// hash, or provider resource pool override requires a new check.
 type applianceCheck struct {
 	client     client.Client
 	appliances copyappliance.Ensurer
@@ -98,16 +93,17 @@ func (c *applianceCheck) Run(ctx context.Context) (err error) {
 		return
 	}
 
-	// Items the verdict is keyed on: rebuild the template or change the image
-	// and the last verdict says nothing about what is there now.
+	pool := c.provider.Setting(api.CopyApplianceResourcePool)
 	items := []string{
 		copyApplianceTemplate.Status.Template.Moref,
 		copyApplianceTemplate.Status.Template.DiskHash,
 		copyApplianceTemplate.Status.Template.ConfigHash,
-		Settings.ContainerImage,
+		"resourcePool=" + pool,
 	}
-	describe := fmt.Sprintf("template %s (disk %s, config %s), appliance image %s",
-		items[0], items[1], items[2], items[3])
+	describe := fmt.Sprintf("template %s (disk %s, config %s)", items[0], items[1], items[2])
+	if pool != "" {
+		describe += ", resource pool " + pool
+	}
 
 	appliance, err := c.appliances.Find(ctx,
 		c.provider.Namespace,
@@ -132,6 +128,9 @@ func (c *applianceCheck) Run(ctx context.Context) (err error) {
 	switch {
 	case appliance == nil:
 		err = c.deploy(ctx, copyApplianceTemplate)
+	case appliance.Spec.ResourcePool != pool:
+		c.block(CopyApplianceCheckPending, "Replacing the check appliance after a resource pool change.")
+		err = c.teardown(ctx, appliance)
 	case copyappliance.IsDeployReady(appliance) ||
 		// Check appliances have no AttachDisks, so deploy ends at Released.
 		appliance.Status.Phase == api.PhaseReleased &&
