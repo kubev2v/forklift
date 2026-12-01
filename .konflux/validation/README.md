@@ -1,1 +1,1 @@
-This is just a placeholder directory as validation container does not need RPM prefetch
+Validation container needs a standalone go.mod because it isn't described as dependency in main go.mod and could be overriden by dep update.
