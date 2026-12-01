@@ -32,8 +32,6 @@ func testReconciler(t *testing.T, objs ...runtime.Object) *Reconciler {
 	}
 }
 
-// testClient is a cluster holding the given objects, which the runners reach
-// the setup pods through.
 func testClient(t *testing.T, objs ...runtime.Object) client.Client {
 	t.Helper()
 	return fake.NewClientBuilder().
@@ -42,8 +40,6 @@ func testClient(t *testing.T, objs ...runtime.Object) client.Client {
 		Build()
 }
 
-// testScheme knows the forklift kinds plus the core kinds the setup pod is
-// made of.
 func testScheme(t *testing.T) *runtime.Scheme {
 	t.Helper()
 	scheme := runtime.NewScheme()
@@ -66,14 +62,13 @@ func testAppliance() *api.CopyAppliance {
 			UID:       types.UID("11111111-2222-3333-4444-555555555555"),
 		},
 		Spec: api.CopyApplianceSpec{
-			Provider:       core.ObjectReference{Namespace: "forklift", Name: "vsphere"},
-			Secret:         core.ObjectReference{Namespace: "forklift", Name: "appliance-secret"},
-			ContainerImage: "quay.io/kubev2v/nbd-container:latest",
-			Datacenter:     "DC0",
-			Datastore:      "datastore1",
-			ResourcePool:   "/DC0/host/cluster/Resources",
-			Folder:         "/DC0/vm",
-			Template:       "/DC0/vm/appliance-template",
+			Provider:     core.ObjectReference{Namespace: "forklift", Name: "vsphere"},
+			Secret:       core.ObjectReference{Namespace: "forklift", Name: "appliance-secret"},
+			Datacenter:   "DC0",
+			Datastore:    "datastore1",
+			ResourcePool: "/DC0/host/cluster/Resources",
+			Folder:       "/DC0/vm",
+			Template:     "/DC0/vm/appliance-template",
 			AttachDisks: []api.AttachedDisk{
 				{VMDKPath: "[datastore13] vm-a/disk-0.vmdk", Serial: "wwn-abc", DiskKey: 2000},
 				{VMDKPath: "[datastore13] vm-b/disk-0.vmdk", Serial: "wwn-def", DiskKey: 2001},

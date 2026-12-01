@@ -30,7 +30,6 @@ func withCopyApplianceTemplateSettings(t *testing.T) {
 	t.Cleanup(func() { settings.Settings = previous })
 	Settings.Features.CopyAppliance = true
 	Settings.BaseDiskContainerImage = "registry.example/rhel:9"
-	Settings.ContainerImage = "copy-appliance:latest"
 }
 
 // checkProvider is a vSphere provider. It carries no conditions: they are set
@@ -126,6 +125,7 @@ func testCheckOn(t *testing.T, cl client.Client, provider *api.Provider) *applia
 				GenerateName: "forklift-copy-check-",
 				Labels:       labeler.CheckLabels(provider),
 			},
+			Spec: api.CopyApplianceSpec{ResourcePool: provider.Setting(api.CopyApplianceResourcePool)},
 		}, nil
 	}
 	return check
@@ -222,6 +222,7 @@ func TestCopyApplianceTemplateApplianceCheck(t *testing.T) {
 
 	tests := []struct {
 		name string
+		pool string
 		// recorded is a verdict left by an earlier pass.
 		recorded *libcnd.Condition
 		// objects beyond the provider and its template.
@@ -292,7 +293,7 @@ func TestCopyApplianceTemplateApplianceCheck(t *testing.T) {
 			name: "a recorded pass for the same inputs deploys nothing",
 			recorded: &libcnd.Condition{
 				Reason: CopyApplianceCheckPassed,
-				Items:  []string{"vm-900", "disk-1", "config-1", "copy-appliance:latest"},
+				Items:  []string{"vm-900", "disk-1", "config-1", "resourcePool="},
 			},
 			wantRecorded:  CopyApplianceCheckPassed,
 			wantAppliance: "gone",
@@ -302,7 +303,7 @@ func TestCopyApplianceTemplateApplianceCheck(t *testing.T) {
 			recorded: &libcnd.Condition{
 				Reason:  CopyApplianceCheckFailed,
 				Message: "the guest never reported an address",
-				Items:   []string{"vm-900", "disk-1", "config-1", "copy-appliance:latest"},
+				Items:   []string{"vm-900", "disk-1", "config-1", "resourcePool="},
 			},
 			wantBlockedBy: CopyApplianceCheckFailed,
 			wantRecorded:  CopyApplianceCheckFailed,
@@ -310,10 +311,26 @@ func TestCopyApplianceTemplateApplianceCheck(t *testing.T) {
 			wantAppliance: "gone",
 		},
 		{
+			name:          "a check for the previous pool cannot pass for the new override",
+			pool:          "/DC0/host/cluster/Resources/child",
+			objects:       []client.Object{readyCheckAppliance()},
+			wantBlockedBy: CopyApplianceCheckPending,
+			wantAppliance: "terminating",
+		},
+		{
+			name: "removing a failed resource pool override starts a fresh check",
+			recorded: &libcnd.Condition{
+				Reason: CopyApplianceCheckFailed,
+				Items:  []string{"vm-900", "disk-1", "config-1", "resourcePool=/DC0/host/old"},
+			},
+			wantBlockedBy: CopyApplianceCheckPending,
+			wantAppliance: "present",
+		},
+		{
 			name: "a rebuilt template invalidates the recorded pass",
 			recorded: &libcnd.Condition{
 				Reason: CopyApplianceCheckPassed,
-				Items:  []string{"vm-800", "disk-0", "config-1", "copy-appliance:latest"},
+				Items:  []string{"vm-800", "disk-0", "config-1", "resourcePool="},
 			},
 			wantBlockedBy: CopyApplianceCheckPending,
 			wantMessage:   "started",
@@ -337,6 +354,7 @@ func TestCopyApplianceTemplateApplianceCheck(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			withCopyApplianceTemplateSettings(t)
 			provider := checkProvider()
+			provider.Spec.Settings[api.CopyApplianceResourcePool] = tt.pool
 			if tt.recorded != nil {
 				recorded := *tt.recorded
 				recorded.Type = CopyApplianceChecked
@@ -472,7 +490,7 @@ func TestCopyApplianceTemplateCheckDoesNotDeleteWhatIsNotThere(t *testing.T) {
 		Reason:   CopyApplianceCheckPassed,
 		Category: Advisory,
 		Durable:  true,
-		Items:    []string{"vm-900", "disk-1", "config-1", "copy-appliance:latest"},
+		Items:    []string{"vm-900", "disk-1", "config-1", "resourcePool="},
 	})
 
 	deletes := 0
@@ -581,8 +599,8 @@ func TestCopyApplianceTemplateCheckReportsAnApplianceReadFailure(t *testing.T) {
 func TestCopyApplianceTemplateCheckDoesNotBlockTheStartOfTheNextPass(t *testing.T) {
 	provider := checkProvider()
 	c := &applianceCheck{provider: provider}
-	items := []string{"vm-900", "disk-1", "config-1", "copy-appliance:latest"}
-	c.fail(items, "template vm-900 (disk disk-1, config config-1), appliance image copy-appliance:latest",
+	items := []string{"vm-900", "disk-1", "config-1"}
+	c.fail(items, "template vm-900 (disk disk-1, config config-1)",
 		"the guest never reported an address")
 
 	if !provider.Status.HasBlockerCondition() {
@@ -601,8 +619,8 @@ func TestCopyApplianceTemplateCheckDoesNotBlockTheStartOfTheNextPass(t *testing.
 }
 
 func TestCopyApplianceTemplateCheckConditions(t *testing.T) {
-	items := []string{"vm-900", "disk-1", "config-1", "copy-appliance:latest"}
-	describe := "template vm-900 (disk disk-1, config config-1), appliance image copy-appliance:latest"
+	items := []string{"vm-900", "disk-1", "config-1"}
+	describe := "template vm-900 (disk disk-1, config config-1)"
 
 	blocked := &applianceCheck{provider: checkProvider()}
 	blocked.block(CopyApplianceCheckPending, "waiting")

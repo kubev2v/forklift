@@ -2537,7 +2537,6 @@ var _ = Describe("Copy appliance DataVolumes", func() {
 
 	warmCopyApplianceBuilder := func(objs ...runtime.Object) *Builder {
 		settings.Settings.Features.CopyAppliance = true
-		settings.Settings.ContainerImage = "copy-appliance:latest"
 		settings.Settings.VddkImage = ""
 
 		vm := model.VM{
