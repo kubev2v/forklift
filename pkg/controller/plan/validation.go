@@ -60,6 +60,8 @@ const (
 	DsRefNotValid                   = "StorageRefNotValid"
 	VMRefNotValid                   = "VMRefNotValid"
 	VMNotFound                      = "VMNotFound"
+	VMInstanceTypeNotFound          = "VMInstanceTypeNotFound"
+	VMPreferenceNotFound            = "VMPreferenceNotFound"
 	VMAlreadyExists                 = "VMAlreadyExists"
 	VMNetworksNotMapped             = "VMNetworksNotMapped"
 	VMStorageNotMapped              = "VMStorageNotMapped"
@@ -919,6 +921,22 @@ func (r *Reconciler) validateVM(plan *api.Plan, ctx *plancontext.Context) error 
 		Message:  "VM not found.",
 		Items:    []string{},
 	}
+	instanceTypeNotFound := libcnd.Condition{
+		Type:     VMInstanceTypeNotFound,
+		Status:   True,
+		Reason:   NotFound,
+		Category: api.CategoryCritical,
+		Message:  "Instance type was not found in the target namespace or as a cluster resource.",
+		Items:    []string{},
+	}
+	preferenceNotFound := libcnd.Condition{
+		Type:     VMPreferenceNotFound,
+		Status:   True,
+		Reason:   NotFound,
+		Category: api.CategoryCritical,
+		Message:  "Preference was not found in the target namespace or as a cluster resource.",
+		Items:    []string{},
+	}
 	notUnique := libcnd.Condition{
 		Type:     DuplicateVM,
 		Status:   True,
@@ -1566,6 +1584,26 @@ func (r *Reconciler) validateVM(plan *api.Plan, ctx *plancontext.Context) error 
 				consolidationNeeded.Items = append(consolidationNeeded.Items, ref.String())
 			}
 		}
+		if vm.InstanceType != "" {
+			_, lookupErr := planbase.LookupInstancetype(ctx.Destination, plan.Spec.TargetNamespace, vm.InstanceType)
+			if lookupErr != nil {
+				if k8serr.IsNotFound(lookupErr) {
+					instanceTypeNotFound.Items = append(instanceTypeNotFound.Items, fmt.Sprintf("%s %s", ref.String(), vm.InstanceType))
+				} else {
+					return lookupErr
+				}
+			}
+		}
+		if vm.Preference != "" {
+			_, lookupErr := planbase.LookupPreference(ctx.Destination, plan.Spec.TargetNamespace, vm.Preference)
+			if lookupErr != nil {
+				if k8serr.IsNotFound(lookupErr) {
+					preferenceNotFound.Items = append(preferenceNotFound.Items, fmt.Sprintf("%s %s", ref.String(), vm.Preference))
+				} else {
+					return lookupErr
+				}
+			}
+		}
 		// validate pvc name template (VM → Plan → controller global → hardcoded)
 		pvcNameTemplate := planbase.GetPVCNameTemplate(plan, vm.ID)
 		if pvcNameTemplate != "" {
@@ -1591,6 +1629,12 @@ func (r *Reconciler) validateVM(plan *api.Plan, ctx *plancontext.Context) error 
 	}
 	if len(notFound.Items) > 0 {
 		plan.Status.SetCondition(notFound)
+	}
+	if len(instanceTypeNotFound.Items) > 0 {
+		plan.Status.SetCondition(instanceTypeNotFound)
+	}
+	if len(preferenceNotFound.Items) > 0 {
+		plan.Status.SetCondition(preferenceNotFound)
 	}
 	if len(notUnique.Items) > 0 {
 		plan.Status.SetCondition(notUnique)

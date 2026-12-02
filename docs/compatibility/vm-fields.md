@@ -23,6 +23,7 @@ spec:
       targetPowerState: "on"
       rootDisk: "[datastore1] my-vm/disk-0.vmdk"
       instanceType: u1.medium
+      preference: rhel.9
 
       # Template overrides
       pvcNameTemplate: "{{.TargetVmName}}-disk-{{.DiskIndex}}"
@@ -74,6 +75,7 @@ The `id` field is the unique identifier from the source provider's inventory. Us
 | `targetPowerState` | string | Plan default or `auto` | Power state after migration: `on`, `off`, `auto` |
 | `rootDisk` | string | Auto-detected | Primary boot disk identifier |
 | `instanceType` | string | - | KubeVirt instance type to apply |
+| `preference` | string | - | KubeVirt preference to apply |
 
 ### Target Name
 
@@ -113,7 +115,10 @@ Apply a KubeVirt instance type to override VM sizing:
 vms:
   - id: vm-123
     instanceType: u1.medium
+    preference: rhel.9
 ```
+
+The controller looks for a namespaced resource in the target namespace first, then a cluster resource with the same name. `instanceType` leaves CPU, memory, and resource requests unset. `preference` skips OS preference lookup and common templates.
 
 ---
 
@@ -338,6 +343,7 @@ vms:
 | `targetPowerState` | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 | `rootDisk` | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 | `instanceType` | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
+| `preference` | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 | **Templates** | | | | | | | |
 | `pvcNameTemplate` | Yes | - | - | Yes | - | - | - |
 | `volumeNameTemplate` | Yes | - | - | - | - | - | - |

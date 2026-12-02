@@ -395,6 +395,10 @@ func (r *LiveMigrator) ExecutePhase(vm *planapi.VMStatus) (ok bool, err error) {
 		}
 		r.NextPhase(vm)
 	case EnsurePreference:
+		if vm.Preference != "" {
+			r.NextPhase(vm)
+			break
+		}
 		var required bool
 		required, err = r.RequiresLocalPreference(vm)
 		if err != nil {
@@ -428,6 +432,10 @@ func (r *LiveMigrator) ExecutePhase(vm *planapi.VMStatus) (ok bool, err error) {
 		}
 		r.NextPhase(vm)
 	case EnsureInstanceType:
+		if vm.InstanceType != "" {
+			r.NextPhase(vm)
+			break
+		}
 		var required bool
 		required, err = r.RequiresLocalInstanceType(vm)
 		if err != nil {
@@ -1387,6 +1395,27 @@ func (r *Builder) VirtualMachine(vm *planapi.VMStatus) (object *cnv.VirtualMachi
 		return
 	}
 
+	instanceType := instancetypeMatcher(&source.Object)
+	if vm.InstanceType != "" {
+		var kind string
+		kind, err = planbase.LookupInstancetype(r.Destination, r.Plan.Spec.TargetNamespace, vm.InstanceType)
+		if err != nil {
+			err = liberr.Wrap(err, "instancetype", vm.InstanceType)
+			return
+		}
+		instanceType = &cnv.InstancetypeMatcher{Name: vm.InstanceType, Kind: kind}
+	}
+	preference := preferenceMatcher(&source.Object)
+	if vm.Preference != "" {
+		var kind string
+		kind, err = planbase.LookupPreference(r.Destination, r.Plan.Spec.TargetNamespace, vm.Preference)
+		if err != nil {
+			err = liberr.Wrap(err, "preference", vm.Preference)
+			return
+		}
+		preference = &cnv.PreferenceMatcher{Name: vm.Preference, Kind: kind}
+	}
+
 	waitAsReceiver := cnv.RunStrategyWaitAsReceiver
 	object = &cnv.VirtualMachine{
 		Spec: cnv.VirtualMachineSpec{
@@ -1402,12 +1431,16 @@ func (r *Builder) VirtualMachine(vm *planapi.VMStatus) (object *cnv.VirtualMachi
 			//
 			// If the VM refers to cluster scope preferences and instance types rather than
 			// local scope, we should probably not attempt to create missing ones.
-			Instancetype: instancetypeMatcher(&source.Object),
-			Preference:   preferenceMatcher(&source.Object),
+			// A plan override replaces the source matcher and does not copy its revision.
+			Instancetype: instanceType,
+			Preference:   preference,
 			Template:     source.Object.Spec.Template.DeepCopy(),
 			Running:      nil,
 			RunStrategy:  &waitAsReceiver,
 		},
+	}
+	if vm.InstanceType != "" {
+		planbase.ClearInstanceTypeConflicts(&object.Spec)
 	}
 	// A DataVolumeTemplate may have a namespace set, and if so, it needs
 	// to be updated to match the target namespace otherwise migration will fail.

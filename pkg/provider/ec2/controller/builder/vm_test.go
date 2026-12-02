@@ -92,6 +92,35 @@ var _ = Describe("EC2 Builder VirtualMachine", func() {
 				"Builder must not set RunStrategy; the plan-level determineRunStrategy controls it")
 		})
 	})
+
+	It("leaves CPU and memory unset when an instance type is used and still maps disks", func() {
+		volumeID := "vol-1"
+		instance.BlockDeviceMappings = []model.InstanceBlockDeviceMapping{{
+			Ebs: &model.EbsInstanceBlockDevice{VolumeId: aws.String(volumeID)},
+		}}
+		vmSpec = &cnv.VirtualMachineSpec{}
+		pvc := &core.PersistentVolumeClaim{}
+		pvc.Name = "disk"
+		pvc.Labels = map[string]string{"forklift.konveyor.io/volume-id": volumeID}
+
+		err := builder.VirtualMachine(vmRef, vmSpec, []*core.PersistentVolumeClaim{pvc}, true, false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(vmSpec.Template.Spec.Domain.CPU).To(BeNil())
+		Expect(vmSpec.Template.Spec.Domain.Memory).To(BeNil())
+		Expect(vmSpec.Template.Spec.Domain.Resources.Requests).To(BeNil())
+		Expect(vmSpec.Template.Spec.Domain.Devices.Disks).To(HaveLen(1))
+	})
+
+	It("rejects an explicit nested-virtualization disable when an instance type is used", func() {
+		disabled := false
+		builder.Plan.Spec.EnableNestedVirtualization = &disabled
+		vmSpec = &cnv.VirtualMachineSpec{}
+
+		err := builder.VirtualMachine(vmRef, vmSpec, nil, true, false)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("cannot disable nested virtualization"))
+		Expect(vmSpec.Template.Spec.Domain.CPU).To(BeNil())
+	})
 })
 
 // FakeInventory implements the base.Client interface for testing.

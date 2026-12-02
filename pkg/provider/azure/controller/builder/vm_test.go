@@ -114,6 +114,64 @@ func TestVirtualMachine_BasicBuild(t *testing.T) {
 	}
 }
 
+func TestVirtualMachine_InstanceTypeSkipsCPU(t *testing.T) {
+	vmDetails := &model.VMDetails{
+		VirtualMachine: armcompute.VirtualMachine{
+			ID:   to.Ptr("/subscriptions/sub/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/test-vm"),
+			Name: to.Ptr("test-vm"),
+			Properties: &armcompute.VirtualMachineProperties{
+				HardwareProfile: &armcompute.HardwareProfile{
+					VMSize: to.Ptr(armcompute.VirtualMachineSizeTypes("Standard_D2s_v3")),
+				},
+				StorageProfile: &armcompute.StorageProfile{
+					OSDisk: &armcompute.OSDisk{
+						Name:       to.Ptr("os-disk"),
+						DiskSizeGB: to.Ptr[int32](128),
+						OSType:     to.Ptr(armcompute.OperatingSystemTypesLinux),
+						ManagedDisk: &armcompute.ManagedDiskParameters{
+							ID: to.Ptr("/subscriptions/sub/resourceGroups/rg/providers/Microsoft.Compute/disks/os-disk"),
+						},
+					},
+					DataDisks: []*armcompute.DataDisk{},
+				},
+				NetworkProfile: &armcompute.NetworkProfile{
+					NetworkInterfaces: []*armcompute.NetworkInterfaceReference{},
+				},
+			},
+		},
+		ID:   "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/test-vm",
+		Name: "test-vm",
+	}
+	builder := newFakeBuilder(map[string]*model.VMDetails{
+		"vm-123": vmDetails,
+	})
+	pvc := &core.PersistentVolumeClaim{
+		ObjectMeta: meta.ObjectMeta{
+			Name: "pvc-0",
+			Labels: map[string]string{
+				azure.LabelDiskIndex: "0",
+			},
+		},
+	}
+	vmSpec := &cnv.VirtualMachineSpec{}
+	err := builder.VirtualMachine(ref.Ref{ID: "vm-123"}, vmSpec, []*core.PersistentVolumeClaim{pvc}, true, false)
+	if err != nil {
+		t.Fatalf("VirtualMachine() error: %v", err)
+	}
+	if vmSpec.Template.Spec.Domain.CPU != nil {
+		t.Fatalf("CPU = %+v, want nil", vmSpec.Template.Spec.Domain.CPU)
+	}
+	if vmSpec.Template.Spec.Domain.Memory != nil {
+		t.Fatalf("Memory = %+v, want nil", vmSpec.Template.Spec.Domain.Memory)
+	}
+	if len(vmSpec.Template.Spec.Domain.Resources.Requests) != 0 {
+		t.Fatalf("memory requests = %+v, want empty", vmSpec.Template.Spec.Domain.Resources.Requests)
+	}
+	if len(vmSpec.Template.Spec.Domain.Devices.Disks) != 1 {
+		t.Fatalf("expected 1 disk, got %d", len(vmSpec.Template.Spec.Domain.Devices.Disks))
+	}
+}
+
 func TestVirtualMachine_Gen2UEFI(t *testing.T) {
 	vmDetails := &model.VMDetails{
 		VirtualMachine: armcompute.VirtualMachine{
