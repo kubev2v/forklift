@@ -730,6 +730,26 @@ var _ = ginkgo.Describe("kubevirt tests", func() {
 			Expect(runStrategy()).To(Equal(cnv.RunStrategyAlways))
 		})
 
+		ginkgo.It("should only halt the VM of the current migration", func() {
+			setup(true)
+			kubevirt.Plan.Spec.TargetPowerState = plan.TargetPowerStateAuto
+			vm.RestorePowerState = plan.VMPowerStateOff
+
+			// A leftover VM from an earlier migration of the same plan and source VM.
+			stale := newTargetVM(kubevirt, vm)
+			stale.Name = "stale-vm"
+			stale.Labels[kMigration] = "previous-migration"
+			Expect(kubevirt.Destination.Client.Create(context.TODO(), stale)).To(Succeed())
+
+			Expect(kubevirt.RestoreFinalRunStrategy(vm)).To(Succeed())
+			Expect(runStrategy()).To(Equal(cnv.RunStrategyHalted))
+
+			got := &cnv.VirtualMachine{}
+			key := client.ObjectKey{Namespace: "target-ns", Name: "stale-vm"}
+			Expect(kubevirt.Destination.Client.Get(context.TODO(), key, got)).To(Succeed())
+			Expect(*got.Spec.RunStrategy).To(Equal(cnv.RunStrategyAlways))
+		})
+
 		ginkgo.It("should not fail when the target VM does not exist", func() {
 			setup(false)
 			kubevirt.Plan.Spec.TargetPowerState = plan.TargetPowerStateAuto
