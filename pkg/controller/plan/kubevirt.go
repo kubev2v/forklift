@@ -5913,12 +5913,14 @@ func (r *KubeVirt) RestoreFinalRunStrategy(vm *plan.VMStatus) (err error) {
 		vm.RestorePowerState != plan.VMPowerStateOff {
 		return
 	}
+	// Scope to the current migration, as EnsureVM does, so that leftover
+	// VMs from earlier migrations of the same plan are not touched.
 	list := &cnv.VirtualMachineList{}
 	err = r.Destination.List(
 		context.TODO(),
 		list,
 		&client.ListOptions{
-			LabelSelector: k8slabels.SelectorFromSet(r.vmAllButMigrationLabels(vm.Ref)),
+			LabelSelector: k8slabels.SelectorFromSet(r.vmLabels(vm.Ref)),
 			Namespace:     r.Plan.Spec.TargetNamespace,
 		},
 	)
