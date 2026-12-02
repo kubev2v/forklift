@@ -11,7 +11,7 @@ ARG DEFAULT_CHANNEL
 ARG REGISTRY
 ARG OCP_VERSIONS
 
-ARG API_IMAGE="registry.redhat.io/mtv-candidate/mtv-api-rhel9@sha256:2d3d4230e4abdda0c989562769cd6d735046220b5d204b25be158df06d50d656"
+ARG API_IMAGE="registry.redhat.io/mtv-candidate/mtv-api-rhel9@sha256:a5d7bf5d05d8687b42ab4a30eee1f16f4dec3140b49b282d7efb8d53cbefd831"
 
 ARG CLI_DOWNLOAD_IMAGE="registry.redhat.io/mtv-candidate/mtv-cli-download-rhel9@sha256:9bc72779ba57c605bca18a76b880315a81006f3364a94af0cdbc35b2caa7377c"
 
