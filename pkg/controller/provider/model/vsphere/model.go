@@ -134,10 +134,12 @@ type Folder struct {
 
 type Datacenter struct {
 	Base
-	Clusters   Ref `sql:""`
-	Networks   Ref `sql:""`
-	Datastores Ref `sql:""`
-	Vms        Ref `sql:""`
+	// ScopeParentPath is the path above a scoped datacenter, outside the collected inventory.
+	ScopeParentPath string `sql:"d0"`
+	Clusters        Ref    `sql:""`
+	Networks        Ref    `sql:""`
+	Datastores      Ref    `sql:""`
+	Vms             Ref    `sql:""`
 }
 
 type Cluster struct {

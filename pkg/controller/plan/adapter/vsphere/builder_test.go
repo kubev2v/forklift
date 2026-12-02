@@ -63,6 +63,31 @@ var _ = Describe("shouldIncludeNetwork", func() {
 const ManualOrigin = string(types.NetIpConfigInfoIpAddressOriginManual)
 
 var _ = Describe("vSphere builder", func() {
+	Context("getSourceDetails", func() {
+		It("rejects a standalone compute resource with no vCenter path", func() {
+			b := createBuilder()
+			vm := defaultVM()
+			vm.Host = "host-10"
+			b.Source.Inventory = &mockInventory{
+				host:    &model.Host{Resource: model.Resource{ID: vm.Host, Path: "/Datacenter/host/esx/esx", Parent: vsphere.Ref{Kind: "Cluster", ID: "domain-s8"}}},
+				cluster: model.Cluster{Resource: model.Resource{ID: "domain-s8", Variant: vsphere.ComputeResource}},
+			}
+			_, _, err := b.getSourceDetails(&vm, b.Source.Secret)
+			Expect(err).To(MatchError(ContainSubstring(`empty vCenter inventory path for host "host-10" (parent "domain-s8")`)))
+		})
+
+		It("allows a direct ESXi connection without an inventory path", func() {
+			b := createBuilder()
+			vm := defaultVM()
+			b.Source.Inventory = &mockInventory{host: &model.Host{}}
+			b.Source.Provider.Spec.Settings = map[string]string{v1beta1.SDK: v1beta1.ESXI}
+			uri, _, err := b.getSourceDetails(&vm, b.Source.Secret)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(uri.Scheme).To(Equal("esx"))
+			Expect(uri.Path).To(BeEmpty())
+		})
+	})
+
 	Context("PopulatorVolumes", func() {
 		It("should created new secret with the provider secret and the storage secret data", func() {
 			builder := createBuilder(

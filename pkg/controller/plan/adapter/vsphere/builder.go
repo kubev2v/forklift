@@ -625,6 +625,10 @@ func (r *Builder) getSourceDetails(vm *model.VM, sourceSecret *core.Secret) (lib
 				path = parent.Path
 			}
 		}
+		if path == "" {
+			err = fmt.Errorf("empty vCenter inventory path for host %q (parent %q)", vm.Host, host.Parent.ID)
+			return
+		}
 		var url *liburl.URL
 		if url, err = liburl.Parse(r.Source.Provider.Spec.URL); err != nil {
 			err = liberr.Wrap(err)
