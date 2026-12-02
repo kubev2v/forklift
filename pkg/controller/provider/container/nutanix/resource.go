@@ -217,7 +217,12 @@ func (e networkEntity) clusterUUID() string {
 	if id := clusterRef(e.Spec.ClusterReference.UUID, e.Status.ClusterReference.UUID); id != "" {
 		return id
 	}
-	for _, ref := range append(e.Status.ClusterReferenceList, e.Spec.ClusterReferenceList...) {
+	for _, ref := range e.Status.ClusterReferenceList {
+		if ref.UUID != "" {
+			return ref.UUID
+		}
+	}
+	for _, ref := range e.Spec.ClusterReferenceList {
 		if ref.UUID != "" {
 			return ref.UUID
 		}
@@ -232,7 +237,12 @@ func (e networkEntity) belongsToCluster(clusterUUID string) bool {
 	if e.clusterUUID() == clusterUUID {
 		return true
 	}
-	for _, ref := range append(e.Status.ClusterReferenceList, e.Spec.ClusterReferenceList...) {
+	for _, ref := range e.Status.ClusterReferenceList {
+		if ref.UUID == clusterUUID {
+			return true
+		}
+	}
+	for _, ref := range e.Spec.ClusterReferenceList {
 		if ref.UUID == clusterUUID {
 			return true
 		}

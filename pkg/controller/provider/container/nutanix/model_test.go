@@ -294,6 +294,12 @@ func TestApplyNetworkAdvancedVLAN(t *testing.T) {
 	if !e.belongsToCluster("cluster-a") || e.belongsToCluster("cluster-b") {
 		t.Error("belongsToCluster mismatch")
 	}
+
+	e.Status.ClusterReferenceList = append(e.Status.ClusterReferenceList, libclient.Ref{UUID: "cluster-b"})
+	e.ApplyTo(m)
+	if !e.belongsToCluster("cluster-a") || !e.belongsToCluster("cluster-b") {
+		t.Error("expected multi-cluster membership on advanced VLAN")
+	}
 }
 
 func TestApplyStorageContainer(t *testing.T) {
