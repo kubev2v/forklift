@@ -2,6 +2,7 @@ package ocp
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
@@ -9,6 +10,7 @@ import (
 	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/ref"
 	plancontext "github.com/kubev2v/forklift/pkg/controller/plan/context"
 	"github.com/kubev2v/forklift/pkg/controller/plan/ensurer"
+	webbase "github.com/kubev2v/forklift/pkg/controller/provider/web/base"
 	model "github.com/kubev2v/forklift/pkg/controller/provider/web/ocp"
 	"github.com/kubev2v/forklift/pkg/lib/logging"
 	"github.com/kubev2v/forklift/pkg/settings"
@@ -21,6 +23,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	cnv "kubevirt.io/api/core/v1"
+	instancetypeapi "kubevirt.io/api/instancetype"
+	instancetype "kubevirt.io/api/instancetype/v1beta1"
 	cdi "kubevirt.io/containerized-data-importer-api/pkg/apis/core/v1beta1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -329,6 +333,94 @@ var _ = Describe("target DataVolume", func() {
 		pvc := makeBlockPvc("111Gi", "112Gi")
 		dv := builder.targetDataVolume(source, pvc, storage)
 		Expect(dv.Spec.Storage.Resources.Limits.Storage().Cmp(resource.MustParse("200Gi"))).To(Equal(0))
+	})
+})
+
+type vmInventory struct {
+	webbase.Client
+	vm *model.VM
+}
+
+func (s vmInventory) Find(resource interface{}, _ webbase.Ref) error {
+	dst, ok := resource.(*model.VM)
+	if !ok {
+		return fmt.Errorf("unexpected resource %T", resource)
+	}
+	*dst = *s.vm
+	return nil
+}
+
+var _ = Describe("plan instance type override", func() {
+	It("replaces the source matcher and drops the source revision", func() {
+		scheme := runtime.NewScheme()
+		Expect(instancetype.AddToScheme(scheme)).To(Succeed())
+		destination := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+			&instancetype.VirtualMachineClusterInstancetype{ObjectMeta: meta.ObjectMeta{Name: "u1.medium"}},
+			&instancetype.VirtualMachineClusterPreference{ObjectMeta: meta.ObjectMeta{Name: "rhel.9"}},
+		).Build()
+
+		guest := resource.MustParse("1Gi")
+		sourceVM := &model.VM{}
+		sourceVM.Name = "vm"
+		sourceVM.Namespace = "source"
+		sourceVM.Object = cnv.VirtualMachine{
+			ObjectMeta: meta.ObjectMeta{Name: "vm", Namespace: "source"},
+			Spec: cnv.VirtualMachineSpec{
+				Instancetype: &cnv.InstancetypeMatcher{Name: "source-it", Kind: "virtualmachineinstancetype", RevisionName: "it-spec"},
+				Preference:   &cnv.PreferenceMatcher{Name: "source-pref", RevisionName: "pref-spec"},
+				Template: &cnv.VirtualMachineInstanceTemplateSpec{
+					Spec: cnv.VirtualMachineInstanceSpec{
+						Domain: cnv.DomainSpec{
+							CPU:    &cnv.CPU{Cores: 2},
+							Memory: &cnv.Memory{Guest: &guest},
+							Resources: cnv.ResourceRequirements{
+								Requests: core.ResourceList{core.ResourceMemory: guest},
+							},
+						},
+					},
+				},
+			},
+			Status: cnv.VirtualMachineStatus{
+				InstancetypeRef: &cnv.InstancetypeStatusRef{
+					ControllerRevisionRef: &cnv.ControllerRevisionRef{Name: "it-status"},
+				},
+				PreferenceRef: &cnv.InstancetypeStatusRef{
+					ControllerRevisionRef: &cnv.ControllerRevisionRef{Name: "pref-status"},
+				},
+			},
+		}
+
+		ctx := &plancontext.Context{
+			Plan: &api.Plan{
+				ObjectMeta: meta.ObjectMeta{UID: "plan-1"},
+				Spec:       api.PlanSpec{TargetNamespace: "target"},
+			},
+			Migration: &api.Migration{ObjectMeta: meta.ObjectMeta{UID: "mig-1"}},
+			Log:       logging.WithName("test"),
+		}
+		ctx.Map.Network = &api.NetworkMap{}
+		ctx.Destination = plancontext.Destination{Client: destination}
+		ctx.Source.Inventory = vmInventory{vm: sourceVM}
+		ctx.Labeler = plancontext.Labeler{Context: ctx}
+
+		vm := &planapi.VMStatus{}
+		vm.ID = "vm-1"
+		vm.Name = "vm"
+		vm.Namespace = "source"
+		vm.InstanceType = "u1.medium"
+		vm.Preference = "rhel.9"
+
+		built, err := (&Builder{Context: ctx}).VirtualMachine(vm)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(built.Spec.Instancetype.Name).To(Equal("u1.medium"))
+		Expect(built.Spec.Instancetype.Kind).To(Equal(instancetypeapi.ClusterSingularResourceName))
+		Expect(built.Spec.Instancetype.RevisionName).To(BeEmpty())
+		Expect(built.Spec.Preference.Name).To(Equal("rhel.9"))
+		Expect(built.Spec.Preference.Kind).To(Equal(instancetypeapi.ClusterSingularPreferenceResourceName))
+		Expect(built.Spec.Preference.RevisionName).To(BeEmpty())
+		Expect(built.Spec.Template.Spec.Domain.CPU).To(BeNil())
+		Expect(built.Spec.Template.Spec.Domain.Memory).To(BeNil())
+		Expect(built.Spec.Template.Spec.Domain.Resources.Requests).To(BeEmpty())
 	})
 })
 

@@ -38,25 +38,9 @@ func (r *Builder) VirtualMachine(vmRef ref.Ref, object *cnv.VirtualMachineSpec, 
 		return err
 	}
 
-	vmSize := ""
-	if azureVM.Properties != nil && azureVM.Properties.HardwareProfile != nil && azureVM.Properties.HardwareProfile.VMSize != nil {
-		vmSize = string(*azureVM.Properties.HardwareProfile.VMSize)
-	}
-	if vmSize == "" {
-		vmSize = "Standard_D2s_v3"
-		r.log.Info("VM size not found, using default", "vm", vmRef.Name, "default", vmSize)
-	}
-
-	vcpus, memoryMiB := r.mapVMSize(vmSize)
-
 	object.Template = &cnv.VirtualMachineInstanceTemplateSpec{
 		Spec: cnv.VirtualMachineInstanceSpec{
 			Domain: cnv.DomainSpec{
-				Resources: cnv.ResourceRequirements{
-					Requests: core.ResourceList{
-						core.ResourceMemory: resource.MustParse(fmt.Sprintf("%dMi", memoryMiB)),
-					},
-				},
 				Devices: cnv.Devices{
 					Disks:      []cnv.Disk{},
 					Interfaces: []cnv.Interface{},
@@ -68,7 +52,23 @@ func (r *Builder) VirtualMachine(vmRef ref.Ref, object *cnv.VirtualMachineSpec, 
 		},
 	}
 
-	r.mapCPU(vcpus, object)
+	if !usesInstanceType {
+		vmSize := ""
+		if azureVM.Properties != nil && azureVM.Properties.HardwareProfile != nil && azureVM.Properties.HardwareProfile.VMSize != nil {
+			vmSize = string(*azureVM.Properties.HardwareProfile.VMSize)
+		}
+		if vmSize == "" {
+			vmSize = "Standard_D2s_v3"
+			r.log.Info("VM size not found, using default", "vm", vmRef.Name, "default", vmSize)
+		}
+		vcpus, memoryMiB := r.mapVMSize(vmSize)
+		object.Template.Spec.Domain.Resources = cnv.ResourceRequirements{
+			Requests: core.ResourceList{
+				core.ResourceMemory: resource.MustParse(fmt.Sprintf("%dMi", memoryMiB)),
+			},
+		}
+		r.mapCPU(vcpus, object)
+	}
 	r.mapFirmware(azureVM, object)
 	r.mapInput(object)
 	r.mapDisks(azureVM, persistentVolumeClaims, object)

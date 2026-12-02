@@ -769,3 +769,67 @@ func startTestTLSServer(t *testing.T, serverCert tls.Certificate) net.Listener {
 	}()
 	return listener
 }
+
+func TestVirtualMachine_InstanceTypeClearsCPU(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := cnv.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := export.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+
+	guest := resource.MustParse("2Gi")
+	sourceVM := &cnv.VirtualMachine{
+		ObjectMeta: metav1.ObjectMeta{Name: "vm", Namespace: "ns"},
+		Spec: cnv.VirtualMachineSpec{
+			Template: &cnv.VirtualMachineInstanceTemplateSpec{
+				Spec: cnv.VirtualMachineInstanceSpec{
+					Domain: cnv.DomainSpec{
+						CPU:    &cnv.CPU{Cores: 4},
+						Memory: &cnv.Memory{Guest: &guest},
+						Resources: cnv.ResourceRequirements{
+							Requests: core.ResourceList{core.ResourceMemory: guest},
+						},
+					},
+				},
+			},
+		},
+	}
+	vme := &export.VirtualMachineExport{
+		ObjectMeta: metav1.ObjectMeta{Name: "vm", Namespace: "ns"},
+		Status:     &export.VirtualMachineExportStatus{Phase: export.Skipped},
+	}
+	builder := &Builder{
+		Context: &plancontext.Context{
+			Plan: &api.Plan{},
+			Log:  logging.WithName("ocp-instancetype-test"),
+		},
+		sourceClient: fake.NewClientBuilder().WithScheme(scheme).WithObjects(sourceVM, vme).Build(),
+	}
+	spec := &cnv.VirtualMachineSpec{
+		Instancetype: &cnv.InstancetypeMatcher{Name: "u1.medium"},
+		Preference:   &cnv.PreferenceMatcher{Name: "rhel.9"},
+	}
+
+	err := builder.VirtualMachine(ref.Ref{Name: "vm", Namespace: "ns"}, spec, nil, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	domain := spec.Template.Spec.Domain
+	if domain.CPU != nil {
+		t.Fatalf("CPU = %+v, want nil", domain.CPU)
+	}
+	if domain.Memory != nil {
+		t.Fatalf("Memory = %+v, want nil", domain.Memory)
+	}
+	if len(domain.Resources.Requests) != 0 || len(domain.Resources.Limits) != 0 {
+		t.Fatalf("Resources = %+v, want empty", domain.Resources)
+	}
+	if spec.Instancetype == nil || spec.Instancetype.Name != "u1.medium" {
+		t.Fatalf("instancetype = %+v, want u1.medium", spec.Instancetype)
+	}
+	if spec.Preference == nil || spec.Preference.Name != "rhel.9" {
+		t.Fatalf("preference = %+v, want rhel.9", spec.Preference)
+	}
+}

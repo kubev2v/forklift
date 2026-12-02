@@ -316,6 +316,9 @@ func (r *Builder) VirtualMachine(vmRef ref.Ref, object *cnv.VirtualMachineSpec, 
 
 	r.mapNetworks(sourceVm, targetVmSpec)
 	r.mapVolumes(sourceVm, targetVmSpec, persistentVolumeClaims)
+	if usesInstanceType {
+		planbase.ClearInstanceTypeConflicts(object)
+	}
 
 	return nil
 }
