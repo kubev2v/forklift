@@ -173,15 +173,13 @@ func (r *Source) build(ctx *Context) (err error) {
 	}
 
 	if !r.Provider.IsHost() {
-		ref := r.Provider.Spec.Secret
 		r.Secret = &core.Secret{}
-		err = ctx.Get(
-			context.TODO(),
-			k8sclient.ObjectKey{
-				Namespace: ref.Namespace,
-				Name:      ref.Name,
-			},
-			r.Secret)
+		key, keyErr := r.Provider.SecretKey()
+		if keyErr != nil {
+			err = liberr.Wrap(keyErr)
+			return
+		}
+		err = ctx.Get(context.TODO(), key, r.Secret)
 		if err != nil {
 			err = liberr.Wrap(err)
 			return
@@ -221,15 +219,13 @@ func (r *Destination) build(ctx *Context) (err error) {
 		return
 	}
 	if !r.Provider.IsHost() {
-		ref := r.Provider.Spec.Secret
 		secret := &core.Secret{}
-		err = ctx.Get(
-			context.TODO(),
-			k8sclient.ObjectKey{
-				Namespace: ref.Namespace,
-				Name:      ref.Name,
-			},
-			secret)
+		key, keyErr := r.Provider.SecretKey()
+		if keyErr != nil {
+			err = liberr.Wrap(keyErr)
+			return
+		}
+		err = ctx.Get(context.TODO(), key, secret)
 		if err != nil {
 			err = liberr.Wrap(err)
 			return

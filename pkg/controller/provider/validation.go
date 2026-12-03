@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -95,6 +96,7 @@ const (
 	Malformed                 = "Malformed"
 	Completed                 = "Completed"
 	Tested                    = "Tested"
+	NotInNamespace            = "NotInNamespace"
 	Started                   = "Started"
 	SkipTLSVerification       = "SkipTLSVerification"
 	CopyApplianceCheckPassed  = "CopyApplianceCheckPassed"
@@ -319,22 +321,31 @@ func (r *Reconciler) validateSecret(provider *api.Provider) (secret *core.Secret
 		provider.Status.SetCondition(newCnd)
 		return
 	}
-	// NotFound
-	secret = &core.Secret{}
-	key := client.ObjectKey{
-		Namespace: ref.Namespace,
-		Name:      ref.Name,
-	}
-	err = r.Get(context.TODO(), key, secret)
-	if k8serrors.IsNotFound(err) {
-		err = nil
-		newCnd.Reason = NotFound
-		provider.Status.Phase = ValidationFailed
-		provider.Status.SetCondition(newCnd)
-		return
-	}
+	secret, err = r.getSecret(provider)
 	if err != nil {
+		var nsErr *api.SecretNamespaceError
+		if errors.As(err, &nsErr) {
+			provider.Status.Phase = ValidationFailed
+			provider.Status.SetCondition(
+				libcnd.Condition{
+					Type:     SecretNotValid,
+					Status:   True,
+					Reason:   NotInNamespace,
+					Category: Critical,
+					Message:  nsErr.Error(),
+				})
+			err = nil
+			return
+		}
+		if k8serrors.IsNotFound(err) {
+			err = nil
+			newCnd.Reason = NotFound
+			provider.Status.Phase = ValidationFailed
+			provider.Status.SetCondition(newCnd)
+			return
+		}
 		err = liberr.Wrap(err)
+		return
 	}
 	// DataErr
 	keyList := []string{}

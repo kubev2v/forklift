@@ -215,10 +215,11 @@ func (c *CopyApplianceTemplateContext) providerContext(ctx context.Context) (*pr
 		return nil, err
 	}
 	secret := &core.Secret{}
-	err = c.Client.Get(ctx, types.NamespacedName{
-		Namespace: provider.Spec.Secret.Namespace,
-		Name:      provider.Spec.Secret.Name,
-	}, secret)
+	key, err := provider.SecretKey()
+	if err != nil {
+		return nil, err
+	}
+	err = c.Client.Get(ctx, key, secret)
 	if err != nil {
 		return nil, err
 	}
