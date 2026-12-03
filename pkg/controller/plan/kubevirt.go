@@ -5296,12 +5296,12 @@ func (r *KubeVirt) destinationClientset() (*kubernetes.Clientset, error) {
 	}
 	var secret *core.Secret
 	if !r.Destination.Provider.IsHost() {
-		ref := r.Destination.Provider.Spec.Secret
 		secret = &core.Secret{}
-		if err := r.Get(context.TODO(), client.ObjectKey{
-			Namespace: ref.Namespace,
-			Name:      ref.Name,
-		}, secret); err != nil {
+		key, err := r.Destination.Provider.SecretKey()
+		if err != nil {
+			return nil, liberr.Wrap(err)
+		}
+		if err := r.Get(context.TODO(), key, secret); err != nil {
 			return nil, liberr.Wrap(err)
 		}
 	}

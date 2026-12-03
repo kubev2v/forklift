@@ -225,12 +225,13 @@ func (r *Reconciler) ApplianceContext(ctx context.Context, appliance *api.CopyAp
 		err = liberr.Wrap(err)
 		return
 	}
-	secretKey := types.NamespacedName{
-		Namespace: provider.Spec.Secret.Namespace,
-		Name:      provider.Spec.Secret.Name,
-	}
 	secret := &core.Secret{}
-	err = r.Get(ctx, secretKey, secret)
+	key, err := provider.SecretKey()
+	if err != nil {
+		err = liberr.Wrap(err)
+		return
+	}
+	err = r.Get(ctx, key, secret)
 	if err != nil {
 		err = liberr.Wrap(err)
 		return

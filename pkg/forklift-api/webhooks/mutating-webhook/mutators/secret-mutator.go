@@ -203,9 +203,13 @@ func (mutator *SecretMutator) mutateHostSecret() *admissionv1.AdmissionResponse 
 				return util.ToAdmissionResponseError(err)
 			}
 			if provider.Spec.Settings[api.SDK] == api.ESXI {
-				ref := provider.Spec.Secret
 				providerSecret := &core.Secret{}
-				if err := mutator.Client.Get(context.TODO(), client.ObjectKey{Namespace: ref.Namespace, Name: ref.Name}, providerSecret); err != nil {
+				key, err := provider.SecretKey()
+				if err != nil {
+					log.Error(err, "failed to get provider secret for Host secret without credentials")
+					return util.ToAdmissionResponseError(err)
+				}
+				if err := mutator.Client.Get(context.TODO(), key, providerSecret); err != nil {
 					log.Error(err, "failed to get provider secret for Host secret without credentials")
 					return util.ToAdmissionResponseError(err)
 				}
@@ -227,9 +231,13 @@ func (mutator *SecretMutator) mutateHostSecret() *admissionv1.AdmissionResponse 
 			}
 
 			// Fetch the provider secret
-			ref := provider.Spec.Secret
 			providerSecret := &core.Secret{}
-			if err := mutator.Client.Get(context.TODO(), client.ObjectKey{Namespace: ref.Namespace, Name: ref.Name}, providerSecret); err != nil {
+			key, err := provider.SecretKey()
+			if err != nil {
+				log.Error(err, "failed to get provider secret for insecureSkipVerify setting")
+				return util.ToAdmissionResponseError(err)
+			}
+			if err := mutator.Client.Get(context.TODO(), key, providerSecret); err != nil {
 				log.Error(err, "failed to get provider secret for insecureSkipVerify setting")
 				return util.ToAdmissionResponseError(err)
 			}

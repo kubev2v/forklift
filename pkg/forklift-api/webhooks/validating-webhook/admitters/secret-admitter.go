@@ -178,9 +178,13 @@ func (admitter *SecretAdmitter) ensureEsxiCredentials(provider *api.Provider) (*
 
 	// if the user is not set and the api type is ESXi, we need to copy the credentials from the provider
 	if provider.Spec.Settings[api.SDK] == api.ESXI && (!ok || string(user) == "") {
-		ref := provider.Spec.Secret
 		providerSecret := &core.Secret{}
-		if err := admitter.Client.Get(context.TODO(), client.ObjectKey{Namespace: ref.Namespace, Name: ref.Name}, providerSecret); err != nil {
+		key, err := provider.SecretKey()
+		if err != nil {
+			log.Error(err, "failed to get provider secret for Host secret without credentials")
+			return nil, err
+		}
+		if err := admitter.Client.Get(context.TODO(), key, providerSecret); err != nil {
 			log.Error(err, "failed to get provider secret for Host secret without credentials")
 			return nil, err
 		}
