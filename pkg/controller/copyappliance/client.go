@@ -6,14 +6,12 @@ import (
 	"net"
 	"strings"
 	"syscall"
-	"time"
 
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
 	liberr "github.com/kubev2v/forklift/pkg/lib/error"
 	"github.com/kubev2v/forklift/pkg/lib/logging"
 	libvsphere "github.com/kubev2v/forklift/pkg/lib/vsphere"
-	"github.com/kubev2v/forklift/pkg/nbd-container/announce"
-	"github.com/kubev2v/forklift/pkg/nbd-container/runner"
+	"github.com/kubev2v/forklift/pkg/nbd/announce"
 	"github.com/vmware/govmomi"
 	"github.com/vmware/govmomi/fault"
 	"github.com/vmware/govmomi/find"
@@ -142,19 +140,18 @@ func (r *ApplianceContext) CloneVM(ctx context.Context) (task *object.Task, err 
 		return
 	}
 
-	pool, err := r.finder.ResourcePool(ctx, r.Appliance.Spec.ResourcePool)
+	template, err := r.finder.VirtualMachine(ctx, r.Appliance.Spec.Template)
 	if err != nil {
-		err = liberr.Wrap(err)
+		err = liberr.Wrap(err, "template", r.Appliance.Spec.Template)
+		return
+	}
+	pool, err := r.clonePool(ctx, template)
+	if err != nil {
 		return
 	}
 	ds, err := r.finder.Datastore(ctx, r.Appliance.Spec.Datastore)
 	if err != nil {
 		err = liberr.Wrap(err)
-		return
-	}
-	template, err := r.finder.VirtualMachine(ctx, r.Appliance.Spec.Template)
-	if err != nil {
-		err = liberr.Wrap(err, "template", r.Appliance.Spec.Template)
 		return
 	}
 	encrypted, profiles, err := r.sourceEncryption(ctx)
@@ -197,6 +194,27 @@ func (r *ApplianceContext) CloneVM(ctx context.Context) (task *object.Task, err 
 		return
 	}
 	r.Log.Info("Cloning appliance VM.", "name", r.Appliance.Name)
+	return
+}
+
+// clonePool resolves an explicit pool or the root pool of the template host's compute resource.
+func (r *ApplianceContext) clonePool(ctx context.Context, template *object.VirtualMachine) (pool *object.ResourcePool, err error) {
+	if override := r.Appliance.Spec.ResourcePool; override != "" {
+		pool, err = r.finder.ResourcePool(ctx, override)
+		if err != nil {
+			err = liberr.Wrap(err, "resourcePool", override)
+		}
+		return
+	}
+	host, err := template.HostSystem(ctx)
+	if err != nil {
+		err = liberr.Wrap(err, "template", r.Appliance.Spec.Template)
+		return
+	}
+	pool, err = host.ResourcePool(ctx)
+	if err != nil {
+		err = liberr.Wrap(err, "host", host.Reference().Value)
+	}
 	return
 }
 
@@ -504,8 +522,8 @@ func (r *ApplianceContext) WaitForExports(ctx context.Context) (done bool, err e
 // matchExports finds the announced NBD export for each attached disk by serial.
 // Extra announced exports are ignored; WaitForExports already waits until the
 // guest has at least as many exports as attached disks.
-func matchExports(attached []api.AttachedDisk, announced []runner.Export) ([]api.ApplianceExport, error) {
-	byID := make(map[string]runner.Export, len(announced))
+func matchExports(attached []api.AttachedDisk, announced []announce.Export) ([]api.ApplianceExport, error) {
+	byID := make(map[string]announce.Export, len(announced))
 	for _, export := range announced {
 		if id := normalizeDiskID(export.WWID); id != "" {
 			byID[id] = export
@@ -592,7 +610,7 @@ func (r *ApplianceContext) buildAttachDiskChanges(devices object.VirtualDeviceLi
 
 // SSHClient logs in to the appliance, and reports whether it answered. The
 // caller owns the returned client and must Close it.
-func (r *ApplianceContext) SSHClient(ctx context.Context, timeout time.Duration) (client *SSHClient, ready bool, err error) {
+func (r *ApplianceContext) SSHClient(ctx context.Context) (client *SSHClient, ready bool, err error) {
 	address, ok := r.Appliance.Address()
 	if !ok {
 		err = liberr.New(
@@ -623,21 +641,8 @@ func (r *ApplianceContext) SSHClient(ctx context.Context, timeout time.Duration)
 		client = nil
 		return
 	}
-	err = client.SetTimeout(timeout)
-	if err != nil {
-		_ = client.Close()
-		client = nil
-		ready = false
-	}
-	return
-}
 
-// ServerTLS is the half of the TLS material the appliance needs: the CA to
-// verify clients against, and the certificate and key it serves with. The
-// client half stays in the cluster. Keyed by the file name each lands under in
-// applianceCertsDir.
-func (r *ApplianceContext) ServerTLS() (files map[string][]byte, err error) {
-	return r.tlsData(announce.CACert, announce.ServerCert, announce.ServerKey)
+	return
 }
 
 // ClientTLS is the half the controller keeps, to query the appliance's export

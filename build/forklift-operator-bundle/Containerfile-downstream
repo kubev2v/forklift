@@ -27,8 +27,6 @@ ARG HYPERV_PROVIDER_SERVER_IMAGE="registry.redhat.io/mtv-candidate/mtv-hyperv-pr
 
 ARG MUST_GATHER_IMAGE="registry.redhat.io/mtv-candidate/mtv-must-gather-rhel9@sha256:cddf8aace260a90fc56b817c28548118ad53764daee3c6c11958d0612c430c4f"
 
-ARG NBD_CONTAINER_IMAGE="registry.redhat.io/mtv-candidate/mtv-copy-appliance-nbd-container-rhel9@sha256:beec6479a658901335256d9446df1fcca297f88e00dd44dd5cb943d881d1b40a"
-
 ARG OPENSTACK_POPULATOR_IMAGE="registry.redhat.io/mtv-candidate/mtv-openstack-populator-rhel9@sha256:ff7ca7219136657362d270533758903f28fb4d6ff4dc5478df10a6fa5427bc5f"
 
 ARG OPERATOR_IMAGE="registry.redhat.io/mtv-candidate/mtv-rhel9-operator@sha256:d41b3a0161420110c4f8fabd1ebb4f0b97ccfc23d641c7da2fc9764f570105fb"

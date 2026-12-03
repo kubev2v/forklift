@@ -4899,15 +4899,6 @@ spec:
                   type: object
                 maxItems: 59
                 type: array
-              containerImage:
-                description: |-
-                  Fully qualified pull spec for the container image loaded into the
-                  appliance's podman store. A setup pod reads the image and streams it to
-                  the appliance over SSH, so the appliance needs no registry access of its
-                  own. The pod carries no credential, so the image has to be readable
-                  without one.
-                minLength: 1
-                type: string
               datacenter:
                 description: Datacenter in which the appliance VM is created.
                 type: string
@@ -4961,8 +4952,8 @@ spec:
                 type: object
                 x-kubernetes-map-type: atomic
               resourcePool:
-                description: Resource pool in which the appliance VM is created.
-                minLength: 1
+                description: Resource pool for the clone. If omitted, the clone uses
+                  the root pool of the template host's compute resource.
                 type: string
               secret:
                 description: |-
@@ -4974,7 +4965,7 @@ spec:
 
                   The mutual-TLS material the appliance serves its exports with is read from
                   the data keys named for the files the appliance expects (see
-                  pkg/nbd-container/announce). The controller installs the CA and the
+                  pkg/nbd/announce). The controller installs the CA and the
                   server half on the appliance and keeps the client half to query the
                   exports with.
 
@@ -5030,11 +5021,9 @@ spec:
                 minLength: 1
                 type: string
             required:
-            - containerImage
             - datastore
             - folder
             - provider
-            - resourcePool
             - secret
             - template
             type: object
@@ -5110,11 +5099,6 @@ spec:
                   - type
                   type: object
                 type: array
-              exporterImage:
-                description: |-
-                  The digest-tagged reference the container image is loaded under in the
-                  appliance's podman store. The orchestrator unit is rendered to run it.
-                type: string
               exports:
                 description: |-
                   The disk exports the appliance publishes, one per attached disk. Empty
@@ -5867,12 +5851,6 @@ spec:
                 format: int32
                 minimum: 1
                 type: integer
-              copy_appliance_container_image_fqin:
-                description: |-
-                  Fully-qualified nbd-container image loaded onto copy appliances
-                  (e.g. "quay.io/kubev2v/nbd-container:latest"). The setup pod that reads
-                  it carries no registry credential, so it has to be readable without one.
-                type: string
               copy_appliance_ssh_user:
                 default: root
                 description: SSH user the controller logs in to copy appliances as.
@@ -14234,8 +14212,6 @@ spec:
           value: ${VSPHERE_COPY_OFFLOAD_POPULATOR_IMAGE}
         - name: COPY_APPLIANCE_TEMPLATE_BUILDER_IMAGE
           value: ${COPY_APPLIANCE_TEMPLATE_BUILDER_IMAGE}
-        - name: COPY_APPLIANCE_CONTAINER_IMAGE
-          value: ${NBD_CONTAINER_IMAGE}
         image: ${OPERATOR_IMAGE}
         imagePullPolicy: Always
         livenessProbe:
