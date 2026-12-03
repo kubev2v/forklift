@@ -17,7 +17,7 @@ ARG CLI_DOWNLOAD_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-
 
 ARG CONTROLLER_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-controller-rhel9@sha256:ba6cf110019ebb03b02b962f46fb2253d3670a4648e1b00203e96bd339482b35"
 
-ARG DEEP_INSPECTION_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-deep-inspection-rhel10@sha256:4c62fd8dc3e05c73018419d88cf10da7a8a1a635c1f6b9b66759c039aa35858f"
+ARG DEEP_INSPECTION_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-deep-inspection-rhel10@sha256:e20352580aeac3595f3ca1ca7a46df34f249292c80948b74675d7bef39bce71e"
 
 ARG DEEP_INSPECTION_IMAGE_RHEL9="registry.redhat.io/migration-toolkit-virtualization/mtv-deep-inspection-rhel9@sha256:7861ba2917cc39e33bcf75e4c30f436bce0f549c3450d84b20fc44ca2e91397b"
 
