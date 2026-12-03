@@ -49,7 +49,7 @@ ARG VIRT_V2V_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-virt
 
 ARG VIRT_V2V_IMAGE_RHEL9="registry.redhat.io/migration-toolkit-virtualization/mtv-virt-v2v-rhel9@sha256:f97d301795cd3de83b91597d753bce88bd3a67867106fc3155b59da6f96763d1"
 
-ARG VSPHERE_COPY_OFFLOAD_POPULATOR_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-vsphere-copy-offload-populator-rhel9@sha256:57abcea0ea9cdaa47562b4f915346f68d9da1aeaaf69eb859e4ec1fc434f01e7"
+ARG VSPHERE_COPY_OFFLOAD_POPULATOR_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-vsphere-copy-offload-populator-rhel9@sha256:de1e38f125b35ba94e0384b0c65788ca666d51a88f6e3b06e62ecbf0fee86492"
 
 USER root
 
