@@ -76,10 +76,11 @@ func resolveDestinationClient(localClient client.Client, spec api.ConversionSpec
 	}
 
 	secret := &core.Secret{}
-	err = localClient.Get(context.TODO(), types.NamespacedName{
-		Namespace: provider.Spec.Secret.Namespace,
-		Name:      provider.Spec.Secret.Name,
-	}, secret)
+	key, err := provider.SecretKey()
+	if err != nil {
+		return nil, liberr.Wrap(err)
+	}
+	err = localClient.Get(context.TODO(), key, secret)
 	if err != nil {
 		return nil, liberr.Wrap(err)
 	}

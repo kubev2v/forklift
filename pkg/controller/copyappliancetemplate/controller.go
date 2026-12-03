@@ -266,10 +266,11 @@ func (r Reconciler) validate(ctx context.Context, copyApplianceTemplate *api.Cop
 		return liberr.New("spec.provider must reference a vSphere provider")
 	}
 	secret := &core.Secret{}
-	err = r.Get(ctx, types.NamespacedName{
-		Namespace: provider.Spec.Secret.Namespace,
-		Name:      provider.Spec.Secret.Name,
-	}, secret)
+	key, err := provider.SecretKey()
+	if err != nil {
+		return liberr.Wrap(err)
+	}
+	err = r.Get(ctx, key, secret)
 	if err != nil {
 		if k8serr.IsNotFound(err) {
 			return liberr.New(fmt.Sprintf("provider secret %s not found", provider.Spec.Secret.Name))

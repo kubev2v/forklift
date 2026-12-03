@@ -25,9 +25,13 @@ func K8sClient(provider *api.Provider) (client k8sclient.Client, err error) {
 	if provider.IsHost() {
 		return
 	} else {
-		ref := provider.Spec.Secret
 		secret := &core.Secret{}
-		err = client.Get(context.Background(), k8sclient.ObjectKey{Namespace: ref.Namespace, Name: ref.Name}, secret)
+		key, keyErr := provider.SecretKey()
+		if keyErr != nil {
+			err = keyErr
+			return
+		}
+		err = client.Get(context.Background(), key, secret)
 		if err != nil {
 			return
 		}
