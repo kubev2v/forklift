@@ -22,6 +22,7 @@ import (
 	libvsphere "github.com/kubev2v/forklift/pkg/lib/vsphere"
 	"github.com/vmware/govmomi"
 	"github.com/vmware/govmomi/find"
+	"github.com/vmware/govmomi/object"
 	"github.com/vmware/govmomi/property"
 	"github.com/vmware/govmomi/vapi/rest"
 	"github.com/vmware/govmomi/vapi/tags"
@@ -341,10 +342,8 @@ type Collector struct {
 	// so repeated per-VM upserts can be skipped via in-memory comparison.
 	customFieldDefs   map[int32]model.CustomFieldDef
 	customFieldDefsMu *sync.RWMutex
-	// The datacenter the `datacenter` setting restricts collection to,
-	// resolved to its managed object reference at connect. Nil when the
-	// provider is not restricted.
-	datacenter *types.ManagedObjectReference
+	// The resolved datacenter for scoped collection; nil for unrestricted providers.
+	datacenter *object.Datacenter
 }
 
 // New collector.
@@ -909,8 +908,7 @@ func (r *Collector) validateServerType() error {
 	return nil
 }
 
-// resolveDatacenter resolves the `datacenter` setting to the datacenter's
-// managed object reference.
+// resolveDatacenter resolves the configured datacenter and its inventory path.
 func (r *Collector) resolveDatacenter(ctx context.Context) (err error) {
 	r.datacenter = nil
 	name := r.provider.Spec.Settings[api.Datacenter]
@@ -925,8 +923,7 @@ func (r *Collector) resolveDatacenter(ctx context.Context) (err error) {
 			"datacenter",
 			name)
 	}
-	ref := dc.Reference()
-	r.datacenter = &ref
+	r.datacenter = dc
 	return
 }
 
@@ -998,7 +995,7 @@ func (r *Collector) filter(pc *property.Collector) *property.WaitFilter {
 func (r *Collector) objectSpec() types.ObjectSpec {
 	if r.datacenter != nil {
 		return types.ObjectSpec{
-			Obj: *r.datacenter,
+			Obj: r.datacenter.Reference(),
 			SelectSet: []types.BaseSelectionSpec{
 				TsDatacenterVM,
 				TsDatacenterHost,
@@ -1294,13 +1291,17 @@ func (r *Collector) selectAdapter(u types.ObjectUpdate) (Adapter, bool) {
 			},
 		}
 	case Datacenter:
-		adapter = &DatacenterAdapter{
+		dc := &DatacenterAdapter{
 			model: model.Datacenter{
 				Base: model.Base{
 					ID: u.Obj.Value,
 				},
 			},
 		}
+		if r.datacenter != nil && u.Obj == r.datacenter.Reference() {
+			dc.model.ScopeParentPath = dc.Decoded(path.Dir(r.datacenter.InventoryPath))
+		}
+		adapter = dc
 	case ComputeResource:
 		adapter = &ClusterAdapter{
 			model: model.Cluster{
