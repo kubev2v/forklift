@@ -21,7 +21,7 @@ ARG COPY_APPLIANCE_TEMPLATE_BUILDER_IMAGE="registry.redhat.io/mtv-candidate/mtv-
 
 ARG DEEP_INSPECTION_IMAGE="registry.redhat.io/mtv-candidate/mtv-deep-inspection-rhel10@sha256:541a0fb5906de0ca51f75eebd973deb50899ab70abffbfa77aae0d1ace651a80"
 
-ARG DEEP_INSPECTION_IMAGE_RHEL9="registry.redhat.io/mtv-candidate/mtv-deep-inspection-rhel9@sha256:96fcde681d9641be2c2676abed6607c4264f331bedbaf65127935a0fb8d60218"
+ARG DEEP_INSPECTION_IMAGE_RHEL9="registry.redhat.io/mtv-candidate/mtv-deep-inspection-rhel9@sha256:1327215f11fe37fc2089c4d0d90182a36f88c9a20be187f2a19efd02cc97300f"
 
 ARG HYPERV_PROVIDER_SERVER_IMAGE="registry.redhat.io/mtv-candidate/mtv-hyperv-provider-server-rhel9@sha256:36c0f896dd1700a73ea755aad0c03069b74cb1fa19ddf15be2f3bc39e25de66a"
 
