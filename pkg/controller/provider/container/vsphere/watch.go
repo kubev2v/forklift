@@ -322,19 +322,13 @@ func (r *VMEventHandler) list() {
 	}
 }
 
-// rebuildSharedDiskFlags lists all VMs once, builds a file-count map,
-// and persists the computed Shared flags to the DB so the REST API can
-// serve them without recomputing.
-// Note: shared disk flags are eventually consistent. A VM created
-// between List and Commit will be picked up on the next validation sweep.
+// rebuildSharedDiskFlags lists all VMs, builds a file-count map, and
+// persists the computed Shared flags so the REST API can serve them
+// without recomputing. The List must run inside the transaction: Update
+// overwrites the whole row, so writing back a snapshot read before Begin
+// would silently revert concurrent collector commits.
 func (r *VMEventHandler) rebuildSharedDiskFlags() {
 	var allVMs []model.VM
-	err := r.DB.List(&allVMs, model.ListOptions{Detail: model.MaxDetail})
-	if err != nil {
-		r.log.Error(err, "List VMs for shared disk flags failed.")
-		return
-	}
-	fileCount := buildFileCount(allVMs)
 	tx, err := r.DB.Begin()
 	if err != nil {
 		r.log.Error(err, "Begin tx for shared disk flag persistence failed.")
@@ -343,6 +337,12 @@ func (r *VMEventHandler) rebuildSharedDiskFlags() {
 	defer func() {
 		_ = tx.End()
 	}()
+	err = tx.List(&allVMs, model.ListOptions{Detail: model.MaxDetail})
+	if err != nil {
+		r.log.Error(err, "List VMs for shared disk flags failed.")
+		return
+	}
+	fileCount := buildFileCount(allVMs)
 	for i := range allVMs {
 		if applySharedFlags(&allVMs[i], fileCount) {
 			err = tx.Update(&allVMs[i])
