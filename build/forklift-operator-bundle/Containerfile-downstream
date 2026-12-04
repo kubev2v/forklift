@@ -47,7 +47,7 @@ ARG VALIDATION_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-va
 
 ARG VIRT_V2V_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-virt-v2v-rhel10@sha256:6083469c8af13cbeacb4dec3a34535ad6bd4d82b89c04f04dcb264974c06bb61"
 
-ARG VIRT_V2V_IMAGE_RHEL9="registry.redhat.io/migration-toolkit-virtualization/mtv-virt-v2v-rhel9@sha256:7ee529ca3d13f488abe1969cc21f4264def8baef1fd5c7c037a13f6250431683"
+ARG VIRT_V2V_IMAGE_RHEL9="registry.redhat.io/migration-toolkit-virtualization/mtv-virt-v2v-rhel9@sha256:584de8ec160c4677167ffdec946420318e3d7eda8170056b9319af261be4071c"
 
 ARG VSPHERE_COPY_OFFLOAD_POPULATOR_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-vsphere-copy-offload-populator-rhel9@sha256:ddeb21c5003e44177edfe724735a2bafdf8ffad967e6b1ff5d24a98c289f2f05"
 
