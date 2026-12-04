@@ -1,6 +1,6 @@
 FROM quay.io/konflux-ci/yq AS tools
 
-FROM registry.redhat.io/openshift4/ose-operator-sdk-rhel9@sha256:8ff0cb8587bbca8809490ff59a67496599b6c0cc8e4ca88451481a265f17e581 AS builder
+FROM registry.redhat.io/openshift4/ose-operator-sdk-rhel9@sha256:88c5d7a73c49665c91656dbb1bf360f47ef291a55b2e502a006d75306da0d30b AS builder
 
 ARG EVENT_TITLE
 
