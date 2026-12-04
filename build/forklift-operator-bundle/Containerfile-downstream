@@ -25,7 +25,7 @@ ARG HYPERV_PROVIDER_SERVER_IMAGE="registry.redhat.io/migration-toolkit-virtualiz
 
 ARG MUST_GATHER_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-must-gather-rhel9@sha256:07e10930bbfdcd93610f39ee0c19b173e59484f22f604ac64153f5b8e9eb0bcf"
 
-ARG OPENSTACK_POPULATOR_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-openstack-populator-rhel9@sha256:53790f1ea710d5d529d18653e9be907dd0acf6a9f96c71618ba4ed386fcb08a2"
+ARG OPENSTACK_POPULATOR_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-openstack-populator-rhel9@sha256:8c9211d38bb81e49229772705568b2d9dc4fdb9b1d4e4e3c27c53a3cdf5251fc"
 
 ARG OPERATOR_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-rhel9-operator@sha256:be6875bf6c618ff33e3c053b168ac52c49f6138a0a4becbf8c366a6c3eb63893"
 
