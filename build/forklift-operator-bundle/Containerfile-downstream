@@ -33,7 +33,7 @@ ARG OPENSTACK_POPULATOR_IMAGE="registry.redhat.io/mtv-candidate/mtv-openstack-po
 
 ARG OPERATOR_IMAGE="registry.redhat.io/mtv-candidate/mtv-rhel9-operator@sha256:84d1ca3d1739fabbd02c4a77b47f393191a26ed850894f03b799ba4c79f68a99"
 
-ARG OVA_PROVIDER_SERVER_IMAGE="registry.redhat.io/mtv-candidate/mtv-ova-provider-server-rhel9@sha256:11bb27588ec4240d884fed83883aaac9a08a946dfcc1584cbada84a33fcfb5a5"
+ARG OVA_PROVIDER_SERVER_IMAGE="registry.redhat.io/mtv-candidate/mtv-ova-provider-server-rhel9@sha256:d823109a3ad80825a3d320abd57bc2821aaf09d0203148a7b5db0f91817310f3"
 
 ARG OVA_PROXY_IMAGE="registry.redhat.io/mtv-candidate/mtv-ova-proxy-rhel9@sha256:d8a2302fee9981e99551fcf2e1262ddedc13b0fc9a0f3bcb39b6bf482fe59ce1"
 
