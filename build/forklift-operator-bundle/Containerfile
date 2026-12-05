@@ -1,4 +1,4 @@
-FROM quay.io/konflux-ci/operator-sdk-builder@sha256:2737ff035f3a6d94e189cd31e7653998525c52f4d4db994ba1874a3a74bb4912 as builder
+FROM quay.io/konflux-ci/operator-sdk-builder@sha256:90825c51d413c49fa355adb4aca40571b60ea94ad2a1e58d3e68e2801c84fa64 as builder
 
 ARG STREAM=downstream
 ARG VERSION="2.7.0"
