@@ -58,6 +58,9 @@ jobs:
           - name: virt-v2v
             file: build/virt-v2v/Containerfile
             repo: forklift-virt-v2v
+          - name: virt-v2v-rhel9kernel
+            file: build/virt-v2v-rhel9kernel/Containerfile
+            repo: forklift-virt-v2v-rhel9kernel
           - name: vsphere-copy-offload-populator
             file: build/vsphere-copy-offload-populator/Containerfile
             repo: vsphere-copy-offload-populator
@@ -74,10 +77,12 @@ jobs:
           password: ${{ secrets.QUAY_TOKEN }}
 
       - name: Prefetch virt-v2v build RPMs
-        if: matrix.repo == 'forklift-virt-v2v'
+        if: matrix.repo == 'forklift-virt-v2v' || matrix.repo == 'forklift-virt-v2v-rhel9kernel'
         run: |
           bash build/virt-v2v/scripts/fetch-virtio-win-legacy.sh
-          bash build/virt-v2v/scripts/fetch-kernel-modules-internal.sh
+          if [ "${{ matrix.repo }}" = "forklift-virt-v2v" ]; then
+            bash build/virt-v2v/scripts/fetch-kernel-modules-internal.sh
+          fi
 
       - name: Build and push ${{ matrix.name }} image to ${{ env.REGISTRY }}
         uses: docker/build-push-action@v6
