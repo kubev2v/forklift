@@ -1955,7 +1955,7 @@ func (r *Builder) PopulatorVolumes(vmRef ref.Ref, annotations map[string]string,
 				// the host here rather than letting the populator resolve it at
 				// run time: a vMotion in between would leave the populator
 				// holding credentials for a host it is not using.
-				if !nfsCopy && r.esxiCloneMethod() == api.ESXiCloneMethodAPI && migrationHost == "" {
+				if r.esxiCloneMethod() == api.ESXiCloneMethodAPI && migrationHost == "" {
 					migrationHost = vm.Host
 				}
 				vp := api.VSphereXcopyVolumePopulator{
@@ -2004,7 +2004,7 @@ func (r *Builder) PopulatorVolumes(vmRef ref.Ref, annotations map[string]string,
 				}
 
 				vp.OwnerReferences[0].UID = createdPVC.UID
-				err = r.mergeSecrets(secretName, namespace, storageVendorSecretRef, r.Source.Provider.Namespace, diskSecretName, createdPVC, migrationHost, nfsCopy)
+				err = r.mergeSecrets(secretName, namespace, storageVendorSecretRef, r.Source.Provider.Namespace, diskSecretName, createdPVC, migrationHost)
 				if err != nil {
 					return nil, fmt.Errorf("failed to merge secrets for populators %w", err)
 				}
@@ -2482,7 +2482,7 @@ func (r *Builder) getNetworkNameTemplate(vm *model.VM) string {
 }
 
 // MergeSecrets merges the storage vendor secret into the migration secret
-func (r *Builder) mergeSecrets(migrationSecret, migrationSecretNS, storageVendorSecret, storageVendorSecretNS, diskSecretName string, pvc *core.PersistentVolumeClaim, migrationHostID string, nfsCopy bool) error {
+func (r *Builder) mergeSecrets(migrationSecret, migrationSecretNS, storageVendorSecret, storageVendorSecretNS, diskSecretName string, pvc *core.PersistentVolumeClaim, migrationHostID string) error {
 	baseMigrationSecret := &core.Secret{}
 	if err := r.Destination.Get(context.Background(), client.ObjectKey{
 		Name:      migrationSecret,
@@ -2574,10 +2574,8 @@ func (r *Builder) mergeSecrets(migrationSecret, migrationSecretNS, storageVendor
 		dst.Data["GOVMOMI_HOSTNAME"] = []byte(h.Hostname())
 	}
 
-	// NFS copies on the storage array and does not use an ESXi clone transport.
-	if nfsCopy {
-		delete(dst.Data, "ESXI_CLONE_METHOD")
-	} else if esxiCloneMethod, ok := r.Source.Provider.Spec.Settings[api.ESXiCloneMethod]; ok {
+	// Add provider settings to the secret.
+	if esxiCloneMethod, ok := r.Source.Provider.Spec.Settings[api.ESXiCloneMethod]; ok {
 		dst.Data["ESXI_CLONE_METHOD"] = []byte(esxiCloneMethod)
 	}
 
@@ -2586,7 +2584,7 @@ func (r *Builder) mergeSecrets(migrationSecret, migrationSecretNS, storageVendor
 	// enough. Plan validation reports the same problem as a Critical condition
 	// before the migration starts, so reaching this error means the Host CR went
 	// away after the plan was validated.
-	if !nfsCopy && r.esxiCloneMethod() == api.ESXiCloneMethodAPI {
+	if r.esxiCloneMethod() == api.ESXiCloneMethodAPI {
 		if err := r.addHostCredentialsToSecret(dst, migrationHostID); err != nil {
 			return err
 		}

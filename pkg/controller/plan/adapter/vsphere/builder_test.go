@@ -99,7 +99,7 @@ var _ = Describe("vSphere builder", func() {
 			pvc := &core.PersistentVolumeClaim{
 				ObjectMeta: meta.ObjectMeta{Name: "test-pvc", Namespace: "test"},
 			}
-			err := builder.mergeSecrets("migration-test-secret", "test", "storage-test-secret", "test", "merged-test-secret", pvc, "", false)
+			err := builder.mergeSecrets("migration-test-secret", "test", "storage-test-secret", "test", "merged-test-secret", pvc, "")
 			underTest := core.Secret{}
 			errGet := builder.Destination.Get(context.Background(), client.ObjectKey{
 				Name:      "merged-test-secret",
@@ -330,79 +330,6 @@ var _ = Describe("vSphere builder", func() {
 			Expect(pvc.Spec.DataSourceRef.APIGroup).To(Equal(&v1beta1.SchemeGroupVersion.Group))
 			Expect(pvc.Spec.DataSourceRef.Name).To(Equal(pvc.Name))
 		})
-		DescribeTable("uses a Filesystem volume without ESXi credentials for the NFS offload plugin", func(method string) {
-			builder := createBuilder(
-				&core.Secret{
-					ObjectMeta: meta.ObjectMeta{Name: "test-secret", Namespace: "test"},
-					Data:       map[string][]byte{"foo": []byte("bar")},
-				},
-			)
-			builder.Plan.Spec.OffloadPopulatorPriorityClassName = "xcopy-migration"
-			builder.Source.Provider.Spec.Settings = map[string]string{v1beta1.ESXiCloneMethod: method}
-			vm := model.VM{
-				VM1: model.VM1{
-					VM0: model.VM0{
-						ID:   "test-vm-id",
-						Name: "nfs-source-vm",
-					},
-					Disks: []vsphere.Disk{
-						{
-							Datastore: vsphere.Ref{ID: "ds-nfs"},
-							File:      "[nfs-ds] vm-123/vm-123.vmdk",
-							Bus:       vsphere.SCSI,
-							Capacity:  1024 * 1024 * 1024, // 1 GiB
-							Key:       2000,
-						},
-					},
-				},
-			}
-
-			storageMap := v1beta1.StorageMap{
-				Spec: v1beta1.StorageMapSpec{
-					Map: []v1beta1.StoragePair{
-						{
-							Source:      ref.Ref{ID: "ds-nfs"},
-							Destination: v1beta1.DestinationStorage{StorageClass: "fa-file-sc"},
-							OffloadPlugin: &v1beta1.OffloadPlugin{
-								VSphereNfsCopyPluginConfig: &v1beta1.VSphereNfsCopyPluginConfig{
-									StorageVendorProduct: "pureFlashArray",
-									SecretRef:            "test-secret",
-								},
-							},
-						},
-					},
-				},
-			}
-
-			builder.Source.Inventory = &mockInventory{
-				ds: model.Datastore{Resource: model.Resource{ID: "ds-nfs"}, Type: "NFS41"},
-				vm: vm,
-			}
-			builder.Map.Storage = &storageMap
-
-			pvcs, err := builder.PopulatorVolumes(ref.Ref{ID: vm.ID}, map[string]string{}, "test-secret")
-
-			Expect(err).NotTo(HaveOccurred())
-			Expect(pvcs).To(HaveLen(1))
-			pvc := pvcs[0]
-			Expect(pvc.Spec.DataSourceRef.Kind).To(Equal(v1beta1.VSphereXcopyVolumePopulatorKind))
-			Expect(pvc.Spec.DataSourceRef.APIGroup).To(Equal(&v1beta1.SchemeGroupVersion.Group))
-			// The array copies into an NFS export, which is a Filesystem volume.
-			Expect(pvc.Spec.VolumeMode).To(Equal(ptr.To(core.PersistentVolumeFilesystem)))
-			populator := &v1beta1.VSphereXcopyVolumePopulator{}
-			err = builder.Destination.Get(context.TODO(), client.ObjectKey{Name: pvc.Name, Namespace: pvc.Namespace}, populator)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(populator.Spec.PriorityClassName).To(BeEmpty())
-			Expect(populator.Spec.MigrationHost).To(BeEmpty())
-			diskSecret := &core.Secret{}
-			Expect(builder.Destination.Get(context.TODO(), client.ObjectKey{Name: populator.Spec.SecretName, Namespace: populator.Namespace}, diskSecret)).To(Succeed())
-			Expect(diskSecret.Data).NotTo(HaveKey("ESXI_CLONE_METHOD"))
-			Expect(diskSecret.Data).NotTo(HaveKey("ESXI_HOST_ADDRESS"))
-		},
-			Entry("with the vib setting", v1beta1.ESXiCloneMethodVIB),
-			Entry("with the ssh setting", v1beta1.ESXiCloneMethodSSH),
-			Entry("with the api setting", v1beta1.ESXiCloneMethodAPI),
-		)
 		It("should sanitize invalid VM names via ChangeVmName fallback in setPVCNameFromTemplate", func() {
 			builder := createBuilder()
 			builder.Plan.Spec.PVCNameTemplateUseGenerateName = ptr.To(false)
