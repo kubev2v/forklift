@@ -24,8 +24,14 @@ func validateProviderOptions(options providerutil.ProviderOptions) error {
 	if options.Namespace == "" {
 		return fmt.Errorf("provider namespace is required")
 	}
-	if options.Secret != "" && (options.AzureTenantID != "" || options.AzureSubscriptionID != "" || options.AzureClientID != "" || options.AzureClientSecret != "" || options.AzureResourceGroup != "") {
-		return fmt.Errorf("if a secret is provided, Azure credential flags should not be specified")
+	if err := providerutil.ValidateNoSecretBackedFields(options.Secret,
+		providerutil.StringField("--azure-tenant-id", options.AzureTenantID),
+		providerutil.StringField("--azure-subscription-id", options.AzureSubscriptionID),
+		providerutil.StringField("--azure-client-id", options.AzureClientID),
+		providerutil.StringField("--azure-client-secret", options.AzureClientSecret),
+		providerutil.StringField("--azure-resource-group", options.AzureResourceGroup),
+	); err != nil {
+		return err
 	}
 	if options.Secret == "" && (options.AzureTenantID == "" || options.AzureSubscriptionID == "" || options.AzureClientID == "" || options.AzureClientSecret == "") {
 		return fmt.Errorf("if no secret is provided, Azure credentials must be specified (--azure-tenant-id, --azure-subscription-id, --azure-client-id, --azure-client-secret)")
@@ -134,10 +140,7 @@ func CreateProvider(configFlags *genericclioptions.ConfigFlags, options provider
 				Namespace: createdSecret.Namespace,
 			}
 		} else {
-			provider.Spec.Secret = corev1.ObjectReference{
-				Name:      options.Secret,
-				Namespace: options.Namespace,
-			}
+			provider.Spec.Secret = providerutil.SecretObjectReference(options.Secret, options.Namespace)
 		}
 		return provider, createdSecret, nil
 	}
@@ -156,10 +159,7 @@ func CreateProvider(configFlags *genericclioptions.ConfigFlags, options provider
 			Namespace: createdSecret.Namespace,
 		}
 	} else {
-		provider.Spec.Secret = corev1.ObjectReference{
-			Name:      options.Secret,
-			Namespace: options.Namespace,
-		}
+		provider.Spec.Secret = providerutil.SecretObjectReference(options.Secret, options.Namespace)
 	}
 
 	createdProvider, err := createTypedProvider(configFlags, options.Namespace, provider)

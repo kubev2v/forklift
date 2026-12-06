@@ -2,7 +2,7 @@ module github.com/kubev2v/forklift/cmd/kubectl-mtv
 
 go 1.26.0
 
-require github.com/yaacov/kubectl-mtv v0.3.36
+require github.com/yaacov/kubectl-mtv v0.3.37
 
 require (
 	github.com/Azure/go-ansiterm v0.0.0-20230124172434-306776ec8161 // indirect
