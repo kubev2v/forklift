@@ -3,6 +3,7 @@ packages:
   - virtio-win
   - catatonit
   - libvirt-libs
+  - libguestfs-xfs
 contentOrigin:
   repofiles:
     - ./redhat.repo
