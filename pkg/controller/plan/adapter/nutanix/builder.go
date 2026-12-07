@@ -65,8 +65,9 @@ const (
 //   - AdoptDownloadCookieSecretOwner, called from kubevirt.EnsureDataVolumes
 //   - RefreshImportCredentials, merged into the cookie Secret update on auth failure
 const (
-	labelDownloadCookie = "forklift.konveyor.io/nutanix-download-cookie"
-	cookieHeaderKey     = "cookie"
+	labelDownloadCookie      = "forklift.konveyor.io/nutanix-download-cookie"
+	labelHTTPPopulatorCookie = "forklift.konveyor.io/nutanix-http-populator"
+	cookieHeaderKey          = "cookie"
 )
 
 // adapterPriority maps Nutanix adapter types to sort priority (lower = first).
@@ -1300,20 +1301,32 @@ func (r *Builder) LunPersistentVolumeClaims(_ ref.Ref) ([]core.PersistentVolumeC
 	return nil, nil
 }
 
-// SupportsVolumePopulators reports whether this migration should transfer
-// disks by reading them over NFS from the Prism Element storage container
-// (NutanixNfsVolumePopulator) instead of the CDI HTTP import path. Enabled
-// per-provider via the nutanix "diskTransferMethod=nfs" setting; cold only.
+// SupportsVolumePopulators reports whether this cold migration should use a
+// volume populator: NFS when diskTransferMethod=nfs, otherwise the HTTP
+// populator on the MTV host cluster (remote destinations keep CDI import).
 func (r *Builder) SupportsVolumePopulators() bool {
-	return r.Source.Provider.Setting(api.NutanixDiskTransferMethod) == string(api.DiskTransferNFS) &&
-		!r.Plan.IsWarm()
+	if r.Plan.IsWarm() {
+		return false
+	}
+	if r.Source.Provider.Setting(api.NutanixDiskTransferMethod) == string(api.DiskTransferNFS) {
+		return true
+	}
+	return r.Plan.Provider.Destination.IsHost()
 }
 
-// PopulatorVolumes builds one target PVC per non-CDROM disk, each backed by a
-// NutanixNfsVolumePopulator CR that a populator pod fulfils by streaming the
-// vmdisk over NFS. Mirrors the vSphere xcopy populator flow but needs no
-// storage-vendor credentials or offload plugin -- the NFS read is generic.
+// PopulatorVolumes builds populator-backed PVCs for each non-CDROM disk,
+// using NFS or HTTP according to the provider diskTransferMethod setting.
 func (r *Builder) PopulatorVolumes(vmRef ref.Ref, annotations map[string]string, secretName string) (pvcs []*core.PersistentVolumeClaim, err error) {
+	if r.Source.Provider.Setting(api.NutanixDiskTransferMethod) == string(api.DiskTransferNFS) {
+		return r.nfsPopulatorVolumes(vmRef, annotations, secretName)
+	}
+	return r.httpPopulatorVolumes(vmRef, annotations, secretName)
+}
+
+// nfsPopulatorVolumes builds one target PVC per non-CDROM disk, each backed by a
+// NutanixNfsVolumePopulator CR that a populator pod fulfils by streaming the
+// vmdisk over NFS.
+func (r *Builder) nfsPopulatorVolumes(vmRef ref.Ref, annotations map[string]string, secretName string) (pvcs []*core.PersistentVolumeClaim, err error) {
 	vm := &model.VM{}
 	if err = r.Source.Inventory.Find(vm, vmRef); err != nil {
 		return nil, liberr.Wrap(err, "vm", vmRef.String())
@@ -1517,6 +1530,265 @@ func catalogImageListURL(providerURL string, cluster *model.Cluster, element boo
 // server that keeps returning pages without reaching total_entities.
 const v2ImageListMaxPages = 1000
 
+// httpPopulatorVolumes builds one target PVC per non-CDROM disk, each backed by a
+// NutanixHTTPVolumePopulator CR that downloads the catalog image PreTransferActions
+// created for that disk.
+func (r *Builder) httpPopulatorVolumes(vmRef ref.Ref, annotations map[string]string, secretName string) (pvcs []*core.PersistentVolumeClaim, err error) {
+	vm := &model.VM{}
+	if err = r.Source.Inventory.Find(vm, vmRef); err != nil {
+		return nil, liberr.Wrap(err, "vm", vmRef.String())
+	}
+
+	storageMap := map[string]api.DestinationStorage{}
+	for _, mapped := range r.Map.Storage.Spec.Map {
+		storageMap[mapped.Source.ID] = mapped.Destination
+	}
+
+	client := &Client{Context: r.Context}
+	if err = client.connect(); err != nil {
+		return nil, err
+	}
+	element, err := client.isPrismElement()
+	if err != nil {
+		return nil, err
+	}
+
+	baseURL := strings.TrimRight(r.Source.Provider.Spec.URL, "/")
+	namespace := r.Plan.Spec.TargetNamespace
+	diskIndex := 0
+	for _, disk := range dataDisks(vm) {
+		destination, mapped := storageMap[disk.StorageContainerUUID]
+		if !mapped {
+			return nil, liberr.New(
+				"no storage mapping for disk storage container",
+				"vm", vmRef.String(),
+				"disk", disk.UUID,
+				"storageContainer", disk.StorageContainerUUID)
+		}
+
+		imageName := migrationImageName(string(r.Migration.UID), vmRef, disk.UUID)
+		downloadURL, transferSecret, perr := r.resolveHTTPPopulatorSource(
+			element, baseURL, imageName, vmRef, disk.UUID, secretName, client)
+		if perr != nil {
+			return nil, liberr.Wrap(perr, "vm", vmRef.String(), "disk", disk.UUID)
+		}
+
+		pvcAnnotations := map[string]string{}
+		for k, v := range annotations {
+			pvcAnnotations[k] = v
+		}
+		pvcAnnotations[planbase.AnnDiskSource] = disk.UUID
+		pvcAnnotations[planbase.AnnDiskIndex] = fmt.Sprintf("%d", diskIndex)
+
+		sum := sha256.Sum256([]byte(fmt.Sprintf("%s-%s-%s", r.Migration.UID, vmRef.ID, disk.UUID)))
+		name := fmt.Sprintf("nhvp-%x", sum[:12])
+		labels := map[string]string{
+			"migration": string(r.Migration.UID),
+			"plan":      string(r.Plan.GetUID()),
+			"vmID":      vmRef.ID,
+		}
+
+		volumeMode := core.PersistentVolumeFilesystem
+		if destination.VolumeMode != "" {
+			volumeMode = destination.VolumeMode
+		}
+		accessMode := core.ReadWriteOnce
+		if destination.AccessMode != "" {
+			accessMode = destination.AccessMode
+		}
+		storageClass := destination.StorageClass
+
+		capacity := disk.DiskSizeBytes
+		if volumeMode == core.PersistentVolumeFilesystem {
+			capacity, err = utils.CalculateSpaceWithCDIOverhead(
+				r.Destination.Client, storageClass, disk.DiskSizeBytes)
+			if err != nil {
+				return nil, liberr.Wrap(err, "storageClass", storageClass)
+			}
+		}
+
+		pvc := &core.PersistentVolumeClaim{
+			ObjectMeta: meta.ObjectMeta{
+				Namespace:   namespace,
+				Name:        name,
+				Labels:      labels,
+				Annotations: pvcAnnotations,
+			},
+			Spec: core.PersistentVolumeClaimSpec{
+				AccessModes:      []core.PersistentVolumeAccessMode{accessMode},
+				StorageClassName: &storageClass,
+				VolumeMode:       &volumeMode,
+				Resources: core.VolumeResourceRequirements{
+					Requests: core.ResourceList{
+						core.ResourceStorage: *resource.NewQuantity(capacity, resource.BinarySI),
+					},
+				},
+				DataSourceRef: &core.TypedObjectReference{
+					APIGroup: &api.SchemeGroupVersion.Group,
+					Kind:     api.NutanixHTTPVolumePopulatorKind,
+					Name:     name,
+				},
+			},
+		}
+
+		populator := &api.NutanixHTTPVolumePopulator{
+			ObjectMeta: meta.ObjectMeta{
+				Namespace: namespace,
+				Name:      name,
+				Labels:    labels,
+			},
+			Spec: api.NutanixHTTPVolumePopulatorSpec{
+				URL:           downloadURL,
+				SecretName:    transferSecret,
+				DiskSizeBytes: disk.DiskSizeBytes,
+			},
+		}
+
+		if err = r.ensureHTTPPopulatorPVCAndCR(pvc, populator); err != nil {
+			return nil, err
+		}
+		pvcs = append(pvcs, pvc)
+		diskIndex++
+	}
+	return pvcs, nil
+}
+
+// resolveHTTPPopulatorSource returns the download URL and the secret the
+// populator pod should EnvFrom. Prism Element uses Basic Auth from the
+// provider secret copy; Prism Central uses a Cookie secret that also carries
+// TLS material (ca.crt / insecureSkipVerify).
+func (r *Builder) resolveHTTPPopulatorSource(
+	element bool,
+	baseURL, imageName string,
+	vmRef ref.Ref,
+	diskUUID, providerSecretName string,
+	client *Client,
+) (downloadURL, secretName string, err error) {
+	if element {
+		entity, ferr := client.findImageByName(imageName)
+		if ferr != nil {
+			return "", "", ferr
+		}
+		if entity == nil {
+			return "", "", liberr.New("catalog image not found", "image", imageName)
+		}
+		return fmt.Sprintf("%s/api/nutanix/v3/images/%s/file", baseURL, entity.Metadata.UUID),
+			providerSecretName, nil
+	}
+
+	downloadURL, cookie, err := r.resolveCentralDownload(client, imageName)
+	if err != nil {
+		return "", "", err
+	}
+	secret, err := r.ensureHTTPPopulatorCookieSecret(vmRef, diskUUID, cookie, map[string]string{
+		"migration": string(r.Migration.UID),
+		"vmID":      vmRef.ID,
+	})
+	if err != nil {
+		return "", "", err
+	}
+	return downloadURL, secret.Name, nil
+}
+
+// ensureHTTPPopulatorCookieSecret creates/updates the per-disk Secret the
+// populator EnvFroms for Prism Central downloads: Cookie plus ca.crt /
+// insecureSkipVerify for the TLS client.
+func (r *Builder) ensureHTTPPopulatorCookieSecret(
+	vmRef ref.Ref,
+	diskUUID, cookie string,
+	labels map[string]string,
+) (*core.Secret, error) {
+	secretLabels := map[string]string{
+		labelHTTPPopulatorCookie: "true",
+		planbase.AnnDiskSource:   diskUUID,
+	}
+	for k, v := range labels {
+		secretLabels[k] = v
+	}
+
+	data := map[string][]byte{
+		"Cookie": []byte(cookie),
+	}
+	if ca := r.Source.Secret.Data["ca.crt"]; len(ca) > 0 {
+		data["ca.crt"] = ca
+	}
+	if insecure, ok := r.Source.Secret.Data["insecureSkipVerify"]; ok {
+		data["insecureSkipVerify"] = insecure
+	}
+
+	selector := map[string]string{
+		labelHTTPPopulatorCookie: "true",
+		planbase.AnnDiskSource:   diskUUID,
+	}
+	if migrationID, ok := labels["migration"]; ok && migrationID != "" {
+		selector["migration"] = migrationID
+	}
+	list := &core.SecretList{}
+	err := r.Destination.List(
+		context.TODO(),
+		list,
+		&client.ListOptions{
+			LabelSelector: k8slabels.SelectorFromSet(selector),
+			Namespace:     r.Plan.Spec.TargetNamespace,
+		},
+	)
+	if err != nil {
+		return nil, liberr.Wrap(err, "vm", vmRef.String(), "disk", diskUUID)
+	}
+
+	if len(list.Items) > 0 {
+		secret := &list.Items[0]
+		secret.Data = data
+		secret.StringData = nil
+		if err = r.Destination.Update(context.TODO(), secret); err != nil {
+			return nil, liberr.Wrap(err, "secret", secret.Name, "disk", diskUUID)
+		}
+		return secret, nil
+	}
+
+	secret := &core.Secret{
+		ObjectMeta: meta.ObjectMeta{
+			Namespace: r.Plan.Spec.TargetNamespace,
+			GenerateName: strings.Join(
+				[]string{r.Plan.Name, vmRef.ID, "httppop"},
+				"-") + "-",
+			Labels: secretLabels,
+			Annotations: map[string]string{
+				planbase.AnnDiskSource: diskUUID,
+			},
+		},
+		Data: data,
+	}
+	if err = r.Destination.Create(context.TODO(), secret); err != nil {
+		return nil, liberr.Wrap(err, "vm", vmRef.String(), "disk", diskUUID)
+	}
+	return secret, nil
+}
+
+func (r *Builder) ensureHTTPPopulatorPVCAndCR(pvc *core.PersistentVolumeClaim, populator *api.NutanixHTTPVolumePopulator) error {
+	err := r.Destination.Create(context.TODO(), pvc, &client.CreateOptions{})
+	if err != nil && !k8serr.IsAlreadyExists(err) {
+		return liberr.Wrap(err)
+	}
+	created := &core.PersistentVolumeClaim{}
+	if err = r.Destination.Get(context.TODO(), client.ObjectKey{Namespace: pvc.Namespace, Name: pvc.Name}, created); err != nil {
+		return liberr.Wrap(err)
+	}
+	pvc.ObjectMeta = created.ObjectMeta
+
+	populator.OwnerReferences = []meta.OwnerReference{{
+		APIVersion: "v1",
+		Kind:       "PersistentVolumeClaim",
+		Name:       created.Name,
+		UID:        created.UID,
+	}}
+	err = r.Destination.Create(context.TODO(), populator, &client.CreateOptions{})
+	if err != nil && !k8serr.IsAlreadyExists(err) {
+		return liberr.Wrap(err)
+	}
+	return nil
+}
+
 // resolveCatalogImage finds the catalog image (created by PreTransferActions)
 // by name via the Prism Element v2 image API (see catalogImageListURL) and
 // returns its backing vmdisk UUID and container UUID. The v3/v4 image APIs
@@ -1620,23 +1892,35 @@ func (r *Builder) ensurePopulatorPVCAndCR(pvc *core.PersistentVolumeClaim, popul
 // disk's provisioned size. The migration controller reconverts this to a
 // percentage against the task total (in MiB).
 func (r *Builder) PopulatorTransferredBytes(pvc *core.PersistentVolumeClaim) (int64, error) {
-	populator := &api.NutanixNfsVolumePopulator{}
-	err := r.Destination.Get(context.TODO(), client.ObjectKey{Namespace: pvc.Namespace, Name: pvc.Name}, populator)
+	httpPop := &api.NutanixHTTPVolumePopulator{}
+	err := r.Destination.Get(context.TODO(), client.ObjectKey{Namespace: pvc.Namespace, Name: pvc.Name}, httpPop)
+	if err == nil {
+		pct := 0.0
+		if httpPop.Status.Progress != "" {
+			if parsed, perr := strconv.ParseFloat(httpPop.Status.Progress, 64); perr == nil {
+				pct = parsed
+			}
+		}
+		return int64(pct / 100.0 * float64(httpPop.Spec.DiskSizeBytes)), nil
+	}
+	if !k8serr.IsNotFound(err) {
+		return 0, liberr.Wrap(err)
+	}
+	nfsPop := &api.NutanixNfsVolumePopulator{}
+	err = r.Destination.Get(context.TODO(), client.ObjectKey{Namespace: pvc.Namespace, Name: pvc.Name}, nfsPop)
 	if err != nil {
 		if k8serr.IsNotFound(err) {
 			return 0, nil
 		}
 		return 0, liberr.Wrap(err)
 	}
-	// A missing or malformed progress value is treated as 0% rather than an
-	// error -- the populator-machinery hasn't scraped the pod yet.
 	pct := 0.0
-	if populator.Status.Progress != "" {
-		if parsed, perr := strconv.ParseFloat(populator.Status.Progress, 64); perr == nil {
+	if nfsPop.Status.Progress != "" {
+		if parsed, perr := strconv.ParseFloat(nfsPop.Status.Progress, 64); perr == nil {
 			pct = parsed
 		}
 	}
-	return int64(pct / 100.0 * float64(populator.Spec.DiskSizeBytes)), nil
+	return int64(pct / 100.0 * float64(nfsPop.Spec.DiskSizeBytes)), nil
 }
 
 func (r *Builder) PopulatorOffloadInfo(_ *core.PersistentVolumeClaim) (map[string]string, error) {

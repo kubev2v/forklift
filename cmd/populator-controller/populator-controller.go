@@ -67,6 +67,13 @@ var populators = map[string]populator{
 		imageVar:        "NUTANIX_NFS_POPULATOR_IMAGE",
 		metricsEndpoint: ":8083",
 	},
+	"nutanix-http": {
+		kind:            "NutanixHTTPVolumePopulator",
+		resource:        "nutanixhttpvolumepopulators",
+		controllerFunc:  getNutanixHTTPPopulatorPodArgs,
+		imageVar:        "NUTANIX_HTTP_POPULATOR_IMAGE",
+		metricsEndpoint: ":8084",
+	},
 }
 
 func main() {
@@ -187,6 +194,21 @@ func getVXPopulatorPodArgs(_ bool, u *unstructured.Unstructured, pvc corev1.Pers
 // nfsSourceMountPath is where the populator pod mounts the Nutanix storage
 // container export (in-tree nfs volume, read-only, attached by kubelet).
 const nfsSourceMountPath = "/source"
+
+func getNutanixHTTPPopulatorPodArgs(rawBlock bool, u *unstructured.Unstructured, _ corev1.PersistentVolumeClaim) ([]string, error) {
+	var populator v1beta1.NutanixHTTPVolumePopulator
+	err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.UnstructuredContent(), &populator)
+	if err != nil {
+		return nil, err
+	}
+	return []string{
+		"--volume-path=" + getVolumePath(rawBlock),
+		"--url=" + populator.Spec.URL,
+		"--secret-name=" + populator.Spec.SecretName,
+		"--cr-name=" + populator.Name,
+		"--cr-namespace=" + populator.Namespace,
+	}, nil
+}
 
 func getNutanixNfsPopulatorPodArgs(rawBlock bool, u *unstructured.Unstructured, pvc corev1.PersistentVolumeClaim) ([]string, error) {
 	var populator v1beta1.NutanixNfsVolumePopulator
