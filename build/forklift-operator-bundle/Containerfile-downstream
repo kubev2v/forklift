@@ -11,41 +11,41 @@ ARG DEFAULT_CHANNEL
 ARG REGISTRY
 ARG OCP_VERSIONS
 
-ARG API_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-api-rhel9@sha256:f5ff1f950858c5ed17335527a1949ead90ad80aecc4f37c558273cf519d11319"
+ARG API_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-api-rhel9@sha256:42a1199870ae38ef1559a4aeb76dbf181063414fca4f7bcdbe1543add991618d"
 
-ARG CLI_DOWNLOAD_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-cli-download-rhel9@sha256:1ecb0a705518933c18ccf5da808256758238208dc1869761020586309341e0e5"
+ARG CLI_DOWNLOAD_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-cli-download-rhel9@sha256:0f0333f10d0fb18b3d45c6e4fd215e62b57de23f976d7f943c651e7b724eb55a"
 
-ARG CONTROLLER_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-controller-rhel9@sha256:d0128bc01f9373add3b5f5bb476d3715726fb7e9028cd0012921c22d5c4c8c70"
+ARG CONTROLLER_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-controller-rhel9@sha256:db2732ee44bb41897d6a9ec54a223c2d544f84432820190c0c11d995c232b76f"
 
-ARG DEEP_INSPECTION_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-deep-inspection-rhel10@sha256:f9580216272005c3a24bd42acfc2068ba369f8dc432fb1687826713663e48d24"
+ARG DEEP_INSPECTION_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-deep-inspection-rhel10@sha256:7f29227639c5fad874a6b46169b6d0f10756569f8c408bbf9368a08c6370e5fe"
 
-ARG DEEP_INSPECTION_IMAGE_RHEL9="registry.redhat.io/migration-toolkit-virtualization/mtv-deep-inspection-rhel9@sha256:c28d8179ad2f066b9fa29c822ee354e6b897f50013965dc0b200851238a76ea4"
+ARG DEEP_INSPECTION_IMAGE_RHEL9="registry.redhat.io/migration-toolkit-virtualization/mtv-deep-inspection-rhel9@sha256:e94965b728f754b5225a8db9ed958c7289e6722d8859e90ac5db9e4ce2d7f480"
 
-ARG HYPERV_PROVIDER_SERVER_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-hyperv-provider-server-rhel9@sha256:f5d921478f8c9c4cb2a0ff02b000ab968ae7061f7cbdde406a0fdfb1dcc043d7"
+ARG HYPERV_PROVIDER_SERVER_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-hyperv-provider-server-rhel9@sha256:0b0a12714e627c4ffecad113da85092b971e29371944e9d79b8eadde464fd1d3"
 
-ARG MUST_GATHER_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-must-gather-rhel9@sha256:92b9329287ad6f57a2a85212963aa112c2f4450b4c53c0a8f323cd3da1673065"
+ARG MUST_GATHER_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-must-gather-rhel9@sha256:3632e651a711bdbfc94153a852aedb4d72da5e90e8097567ee30d97a9862ba58"
 
-ARG OPENSTACK_POPULATOR_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-openstack-populator-rhel9@sha256:a55bac924621bd1b78f212d1bda3c5edc1155dc5206a15573e15eca24ab3dac8"
+ARG OPENSTACK_POPULATOR_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-openstack-populator-rhel9@sha256:8c9211d38bb81e49229772705568b2d9dc4fdb9b1d4e4e3c27c53a3cdf5251fc"
 
-ARG OPERATOR_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-rhel9-operator@sha256:eb3dadac88e7945c14c85142c11b6cd2bd5c6e4a280d6a777f5659ba93f87247"
+ARG OPERATOR_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-rhel9-operator@sha256:be6875bf6c618ff33e3c053b168ac52c49f6138a0a4becbf8c366a6c3eb63893"
 
-ARG OVA_PROVIDER_SERVER_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-ova-provider-server-rhel9@sha256:5a1630eb3c8912771a560461d42426522242932f8e4c6a4186ca96e02e1db0cf"
+ARG OVA_PROVIDER_SERVER_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-ova-provider-server-rhel9@sha256:292da9a5e90773877800416f9a3685be648d3f8d05cf373efe26a0f88319d72b"
 
-ARG OVA_PROXY_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-ova-proxy-rhel9@sha256:80bcd6e0b7b7d2cf2c52f973c8b08a041913df3a54d6a37c862709c7b1a3a492"
+ARG OVA_PROXY_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-ova-proxy-rhel9@sha256:4def84bed1d17a044a528066a33fa9dbefe4016234d4440fee8104c795ba1456"
 
-ARG OVIRT_POPULATOR_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-rhv-populator-rhel8@sha256:94cfd1eac1c4724549d7f88cf0569d67efb309a340937498e79e0cbba8ff70bc"
+ARG OVIRT_POPULATOR_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-rhv-populator-rhel8@sha256:8cc58c71c7da31c30f9a66c34348cd3a1373613e7cecd56ea50d4ff4c5e48767"
 
-ARG POPULATOR_CONTROLLER_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-populator-controller-rhel9@sha256:e9e7bc2ccdac0c48102b3b145d63e6646b9a0fd1e67264a3cfd4c91296266989"
+ARG POPULATOR_CONTROLLER_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-populator-controller-rhel9@sha256:f6a2dfcc01d89f17f4394a0b5c28055d4e708df061cf60a4b5daf879f6bb2097"
 
-ARG UI_PLUGIN_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-console-plugin-rhel9@sha256:c1b80476071f5c79f8b9898397feda70018c8ddcffe3263973a2f19b9f6fac49"
+ARG UI_PLUGIN_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-console-plugin-rhel9@sha256:eeb76c703f2f6a9b9067f6e0edfac36a071e1ebfbe86ce8b5cb009a74ef269cc"
 
-ARG VALIDATION_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-validation-rhel9@sha256:c226f72790cb5372b205277ff8ebbbd1340a19b7b4cbcfcd941917fc7c62a955"
+ARG VALIDATION_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-validation-rhel9@sha256:1bf333f00ffde8ab52e13805553060f970c3a71497823e0a9865451c49e20dbf"
 
-ARG VIRT_V2V_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-virt-v2v-rhel10@sha256:f20fdf7bea93928d34e023d2eea605a1299957a75b8206b118a2aa290ae4958b"
+ARG VIRT_V2V_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-virt-v2v-rhel10@sha256:c9e897c03669828c892c116bd335df90d63b8f7d6642cd004600a7d685532586"
 
-ARG VIRT_V2V_IMAGE_RHEL9="registry.redhat.io/migration-toolkit-virtualization/mtv-virt-v2v-rhel9@sha256:ed78c6c948f8cfa27df30433c3bdc64c8d8f14045bae8f740b19c0327fc6c161"
+ARG VIRT_V2V_IMAGE_RHEL9="registry.redhat.io/migration-toolkit-virtualization/mtv-virt-v2v-rhel9@sha256:dd02cbea1f3e3d594be5cb29d70334d3b869b548103ec6a01441ee9af9734dfd"
 
-ARG VSPHERE_COPY_OFFLOAD_POPULATOR_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-vsphere-copy-offload-populator-rhel9@sha256:9e4b99211bf5a5971f27b43de48a7f238fb36d2f23a606c73d84cff97f92d4d9"
+ARG VSPHERE_COPY_OFFLOAD_POPULATOR_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-vsphere-copy-offload-populator-rhel9@sha256:b58ac9b1836643c0a606e71a034b1ffd2403b414ed0caa43ea1ddeefeffb1066"
 
 USER root
 
