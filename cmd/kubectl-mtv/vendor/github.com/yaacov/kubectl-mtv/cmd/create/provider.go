@@ -216,7 +216,7 @@ Credentials can be provided directly via flags or through an existing Kubernetes
 
 	cmd.Flags().StringVarP(&name, "name", "M", "", "Provider name")
 	cmd.Flags().VarP(providerType, "type", "t", "Provider type (openshift, vsphere, ovirt, openstack, ova, ec2, hyperv, azure, nutanix)")
-	cmd.Flags().StringVar(&secret, "secret", "", "Secret containing provider credentials")
+	cmd.Flags().StringVar(&secret, "secret", "", "Secret containing provider credentials (name or namespace/name)")
 
 	// Provider credential flags
 	cmd.Flags().StringVarP(&url, "url", "U", "", "Provider URL (omit for local OpenShift host provider)")

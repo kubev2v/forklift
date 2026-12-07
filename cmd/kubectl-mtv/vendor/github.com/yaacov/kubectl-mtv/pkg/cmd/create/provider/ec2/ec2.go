@@ -44,9 +44,17 @@ func validateProviderOptions(options providerutil.ProviderOptions) error {
 	if options.EC2Region == "" {
 		return fmt.Errorf("EC2 region is required")
 	}
-	// For EC2, CA cert and insecure skip TLS are optional (AWS certificates are typically trusted)
-	if options.Secret != "" && (options.Username != "" || options.Password != "") {
-		return fmt.Errorf("if a secret is provided, username and password should not be specified")
+	// For EC2, CA cert and insecure skip TLS are optional (AWS certificates are typically trusted).
+	// When a secret is provided, all credential fields are read from it.
+	if err := providerutil.ValidateNoSecretBackedFields(options.Secret,
+		providerutil.StringField("--username", options.Username),
+		providerutil.StringField("--password", options.Password),
+		providerutil.StringField("--cacert", options.CACert),
+		providerutil.BoolField("--provider-insecure-skip-tls", options.InsecureSkipTLS),
+		providerutil.StringField("--target-access-key-id", options.EC2TargetAccessKeyID),
+		providerutil.StringField("--target-secret-access-key", options.EC2TargetSecretKey),
+	); err != nil {
+		return err
 	}
 	if options.Secret == "" && (options.Username == "" || options.Password == "") {
 		return fmt.Errorf("if no secret is provided, both access key ID (username) and secret access key (password) must be specified")
@@ -185,10 +193,7 @@ func CreateProvider(configFlags *genericclioptions.ConfigFlags, options provider
 				Namespace: createdSecret.Namespace,
 			}
 		} else {
-			provider.Spec.Secret = corev1.ObjectReference{
-				Name:      options.Secret,
-				Namespace: options.Namespace,
-			}
+			provider.Spec.Secret = providerutil.SecretObjectReference(options.Secret, options.Namespace)
 		}
 		return provider, createdSecret, nil
 	}
@@ -206,10 +211,7 @@ func CreateProvider(configFlags *genericclioptions.ConfigFlags, options provider
 			Namespace: createdSecret.Namespace,
 		}
 	} else {
-		provider.Spec.Secret = corev1.ObjectReference{
-			Name:      options.Secret,
-			Namespace: options.Namespace,
-		}
+		provider.Spec.Secret = providerutil.SecretObjectReference(options.Secret, options.Namespace)
 	}
 
 	// Create the provider

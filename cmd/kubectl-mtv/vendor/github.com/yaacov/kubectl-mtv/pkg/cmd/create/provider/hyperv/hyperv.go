@@ -27,19 +27,28 @@ func validateProviderOptions(options providerutil.ProviderOptions) error {
 	if options.URL == "" {
 		return fmt.Errorf("provider URL is required (HyperV host IP or URL, e.g. 192.168.1.100)")
 	}
-	if options.SMBUrl == "" {
-		return fmt.Errorf("--smb-url is required for HyperV provider (SMB share path, e.g. //server/share)")
+	// When a secret is provided, credentials and SMB settings are read from it.
+	if err := providerutil.ValidateNoSecretBackedFields(options.Secret,
+		providerutil.StringField("--smb-url", options.SMBUrl),
+		providerutil.StringField("--smb-user", options.SMBUser),
+		providerutil.StringField("--smb-password", options.SMBPassword),
+		providerutil.StringField("--username", options.Username),
+		providerutil.StringField("--password", options.Password),
+		providerutil.StringField("--cacert", options.CACert),
+		providerutil.BoolField("--provider-insecure-skip-tls", options.InsecureSkipTLS),
+	); err != nil {
+		return err
 	}
 	if options.Secret == "" {
+		if options.SMBUrl == "" {
+			return fmt.Errorf("--smb-url is required for HyperV provider (SMB share path, e.g. //server/share)")
+		}
 		if options.Username == "" {
 			return fmt.Errorf("username is required for HyperV provider")
 		}
 		if options.Password == "" {
 			return fmt.Errorf("password is required for HyperV provider")
 		}
-	}
-	if options.Secret != "" && (options.Username != "" || options.Password != "") {
-		return fmt.Errorf("if a secret is provided, username and password should not be specified")
 	}
 
 	return nil
@@ -136,10 +145,7 @@ func CreateProvider(configFlags *genericclioptions.ConfigFlags, options provider
 				Namespace: createdSecret.Namespace,
 			}
 		} else {
-			provider.Spec.Secret = corev1.ObjectReference{
-				Name:      options.Secret,
-				Namespace: options.Namespace,
-			}
+			provider.Spec.Secret = providerutil.SecretObjectReference(options.Secret, options.Namespace)
 		}
 		return provider, createdSecret, nil
 	}
@@ -155,10 +161,7 @@ func CreateProvider(configFlags *genericclioptions.ConfigFlags, options provider
 			Namespace: createdSecret.Namespace,
 		}
 	} else {
-		provider.Spec.Secret = corev1.ObjectReference{
-			Name:      options.Secret,
-			Namespace: options.Namespace,
-		}
+		provider.Spec.Secret = providerutil.SecretObjectReference(options.Secret, options.Namespace)
 	}
 
 	// Create the provider
