@@ -21,7 +21,7 @@ ARG COPY_APPLIANCE_TEMPLATE_BUILDER_IMAGE="registry.redhat.io/migration-toolkit-
 
 ARG DEEP_INSPECTION_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-deep-inspection-rhel10@sha256:937150194623679b40c42847d6659675cd8534d1ac740138028359aa7784cb3d"
 
-ARG DEEP_INSPECTION_IMAGE_RHEL9="registry.redhat.io/migration-toolkit-virtualization/mtv-deep-inspection-rhel9@sha256:e09c34b9591753857ffa2c189c7abeba5712c3301d3e9f556dbf1ec47efcd630"
+ARG DEEP_INSPECTION_IMAGE_RHEL9="registry.redhat.io/migration-toolkit-virtualization/mtv-deep-inspection-rhel9@sha256:ff4b672dcbda94213b47f945322d855403d03917a177262682a7e747d27957d6"
 
 ARG HYPERV_PROVIDER_SERVER_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-hyperv-provider-server-rhel9@sha256:b3ee741842e1f579974d02d88e9cf45bacf3f9069c1bfeb215b570815461e6e4"
 
