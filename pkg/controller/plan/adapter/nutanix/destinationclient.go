@@ -55,24 +55,14 @@ func (r *DestinationClient) SetPopulatorCrOwnership() error {
 	for i := range list.Items {
 		populatorCr := &list.Items[i]
 		pvc := &core.PersistentVolumeClaim{}
-		err := r.Destination.Get(context.TODO(), client.ObjectKey{
+		if r.Destination.Get(context.TODO(), client.ObjectKey{
 			Namespace: populatorCr.Namespace,
 			Name:      populatorCr.Name,
-		}, pvc)
-		if err != nil {
-			if k8serr.IsNotFound(err) {
-				continue
-			}
-			if firstErr == nil {
-				firstErr = liberr.Wrap(err, "populator", populatorCr.Name)
-			}
+		}, pvc) != nil {
 			continue
 		}
 		populatorCrCopy := populatorCr.DeepCopy()
-		if err := k8sutil.SetOwnerReference(pvc, populatorCr, r.Scheme()); err != nil {
-			if firstErr == nil {
-				firstErr = liberr.Wrap(err, "populator", populatorCr.Name)
-			}
+		if k8sutil.SetOwnerReference(pvc, populatorCr, r.Scheme()) != nil {
 			continue
 		}
 		patch := client.MergeFrom(populatorCrCopy)
