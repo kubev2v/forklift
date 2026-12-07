@@ -1724,6 +1724,8 @@ func (r *Builder) ensureHTTPPopulatorCookieSecret(
 	data := map[string][]byte{
 		"Cookie": []byte(cookie),
 	}
+	// TLS only — entity_download may fall back to v3 /file on the PE VIP with
+	// the same Cookie, never with Prism Central Basic Auth.
 	if ca, ok := libutil.GetCACert(r.Source.Secret); ok {
 		data["ca.crt"] = ca
 	}

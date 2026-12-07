@@ -633,6 +633,8 @@ func TestEnsureHTTPPopulatorCookieSecret_UsesGetCACert(t *testing.T) {
 				// Legacy cacert key must be written as ca.crt on the cookie secret.
 				Data: map[string][]byte{
 					"cacert":             []byte("legacy-ca"),
+					"user":               []byte("admin"),
+					"password":           []byte("secret"),
 					"insecureSkipVerify": []byte("true"),
 				},
 			},
@@ -661,5 +663,11 @@ func TestEnsureHTTPPopulatorCookieSecret_UsesGetCACert(t *testing.T) {
 	}
 	if got := string(secret.Data["insecureSkipVerify"]); got != "true" {
 		t.Fatalf("insecureSkipVerify: got %q", got)
+	}
+	if _, ok := secret.Data["user"]; ok {
+		t.Fatal("cookie secret must not carry Prism Central Basic Auth user")
+	}
+	if _, ok := secret.Data["password"]; ok {
+		t.Fatal("cookie secret must not carry Prism Central Basic Auth password")
 	}
 }
