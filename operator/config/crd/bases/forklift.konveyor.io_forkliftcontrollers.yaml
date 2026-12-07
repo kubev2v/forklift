@@ -240,6 +240,20 @@ spec:
                 format: int32
                 minimum: 1
                 type: integer
+              controller_nutanix_http_max_inflight_central:
+                default: 2
+                description: Max concurrent Nutanix HTTP populator downloads per
+                  Prism Central provider.
+                format: int32
+                minimum: 1
+                type: integer
+              controller_nutanix_http_max_inflight_element:
+                default: 10
+                description: Max concurrent Nutanix HTTP populator downloads per
+                  Prism Element provider.
+                format: int32
+                minimum: 1
+                type: integer
               controller_max_vm_inflight:
                 default: 20
                 description: Max concurrent VM migrations.
@@ -829,6 +843,20 @@ spec:
                 description: Volume populator controller image. Optional. If left
                   empty, the operator automatically sets this from the release payload.
                 type: string
+              populator_nutanix_http_container_limits_memory:
+                default: 512Mi
+                description: Nutanix HTTP Volume Populator memory limit.
+                pattern: ^[0-9]+(\.[0-9]+)?(m|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei)?$
+                type: string
+              populator_nutanix_http_container_requests_memory:
+                default: 128Mi
+                description: Nutanix HTTP Volume Populator memory request.
+                pattern: ^[0-9]+(\.[0-9]+)?(m|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei)?$
+                type: string
+              populator_nutanix_http_image_fqin:
+                description: Nutanix HTTP populator image. Optional. If left empty,
+                  the operator automatically sets this from the release payload.
+                type: string
               populator_nutanix_nfs_image_fqin:
                 description: Nutanix NFS populator image. Optional. If left empty,
                   the operator automatically sets this from the release payload.
@@ -836,10 +864,6 @@ spec:
               populator_openstack_image_fqin:
                 description: OpenStack populator image. Optional. If left empty, the
                   operator automatically sets this from the release payload.
-                type: string
-              populator_nutanix_http_image_fqin:
-                description: Nutanix HTTP populator image. Optional. If left empty,
-                  the operator automatically sets this from the release payload.
                 type: string
               populator_ovirt_image_fqin:
                 description: oVirt populator image. Optional. If left empty, the operator
