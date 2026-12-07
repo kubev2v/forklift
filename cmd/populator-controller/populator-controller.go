@@ -26,6 +26,11 @@ const (
 	groupName               = "forklift.konveyor.io"
 	apiVersion              = "v1beta1"
 	maxPopulatorInFlightEnv = "MAX_POPULATOR_INFLIGHT"
+
+	nutanixHTTPMaxInflightCentralEnv = "NUTANIX_HTTP_MAX_INFLIGHT_CENTRAL"
+	nutanixHTTPMaxInflightElementEnv = "NUTANIX_HTTP_MAX_INFLIGHT_ELEMENT"
+	defaultNutanixHTTPMaxCentral     = 2
+	defaultNutanixHTTPMaxElement     = 10
 )
 
 type populator struct {
@@ -94,6 +99,7 @@ func main() {
 	var populatorSettings settings.Populator
 	populatorSettings.Load()
 	resources := buildResources(&populatorSettings)
+	nutanixHTTPResources := buildNutanixHTTPResources(&populatorSettings)
 
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
@@ -103,7 +109,7 @@ func main() {
 		stop <- true
 	}()
 
-	for _, populator := range populators {
+	for name, populator := range populators {
 		imageName, ok := os.LookupEnv(populator.imageVar)
 		if !ok {
 			klog.Warning("Couldn't find", "imageVar", populator.imageVar)
@@ -115,9 +121,13 @@ func main() {
 		controllerFunc := populator.controllerFunc
 		volumeFunc := populator.volumeFunc
 		metricsEndpoint := populator.metricsEndpoint
+		res := resources
+		if name == "nutanix-http" {
+			res = nutanixHTTPResources
+		}
 		go func() {
 			populator_machinery.RunController(masterURL, kubeconfig, imageName, metricsEndpoint, metricsPath,
-				prefix, gk, gvr, mountPath, devicePath, controllerFunc, volumeFunc, resources, maxInFlight)
+				prefix, gk, gvr, mountPath, devicePath, controllerFunc, volumeFunc, res, maxInFlight)
 			<-stop
 		}()
 	}
@@ -132,6 +142,15 @@ func getEnvInt(name string, def int) int {
 		}
 	}
 	return def
+}
+
+func nutanixHTTPDownloadSlots(endpoint string) int {
+	switch endpoint {
+	case v1beta1.NutanixEndpointElement:
+		return getEnvInt(nutanixHTTPMaxInflightElementEnv, defaultNutanixHTTPMaxElement)
+	default:
+		return getEnvInt(nutanixHTTPMaxInflightCentralEnv, defaultNutanixHTTPMaxCentral)
+	}
 }
 
 func getOvirtPopulatorPodArgs(rawBlock bool, u *unstructured.Unstructured, _ corev1.PersistentVolumeClaim) ([]string, error) {
@@ -280,6 +299,19 @@ func buildResources(s *settings.Populator) *corev1.ResourceRequirements {
 		Requests: corev1.ResourceList{
 			corev1.ResourceCPU:    s.ContainerRequestsCpu,
 			corev1.ResourceMemory: s.ContainerRequestsMemory,
+		},
+	}
+}
+
+func buildNutanixHTTPResources(s *settings.Populator) *corev1.ResourceRequirements {
+	return &corev1.ResourceRequirements{
+		Limits: corev1.ResourceList{
+			corev1.ResourceCPU:    s.ContainerLimitsCpu,
+			corev1.ResourceMemory: s.NutanixHTTPContainerLimitsMemory,
+		},
+		Requests: corev1.ResourceList{
+			corev1.ResourceCPU:    s.ContainerRequestsCpu,
+			corev1.ResourceMemory: s.NutanixHTTPContainerRequestsMemory,
 		},
 	}
 }
