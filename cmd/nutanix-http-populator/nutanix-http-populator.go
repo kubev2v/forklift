@@ -2,8 +2,9 @@
 // writes it into the target volume.
 //
 // Auth comes from the EnvFrom secret wired by the populator machinery:
-//   - Basic Auth: user + password (Prism Element)
-//   - Cookie header: Cookie env (Prism Central entity_download)
+//   - Basic Auth: user + password (Prism Element /file)
+//   - Cookie header: Cookie env (Prism Central entity_download; also used if
+//     entity_download is rewritten to v3 /file on the same host)
 //
 // TLS: cacert env (mapped from ca.crt) and insecureSkipVerify.
 //
@@ -21,6 +22,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -31,8 +33,9 @@ import (
 )
 
 const (
-	maxDownloadAttempts = 8
-	downloadRetryBase   = 2 * time.Second
+	maxDownloadAttempts      = 8
+	downloadRetryBase        = 2 * time.Second
+	entityDownloadPathPrefix = "/entity_download/"
 )
 
 type config struct {
@@ -113,7 +116,44 @@ func main() {
 	klog.Info("Finished populating the volume. Progress: 100%")
 }
 
+// download tries the configured URL first. If that fails and the URL is an
+// entity_download Location, rewrite to v3 /file on the same host and retry.
+// Some AOS builds reject entity_download while /file still works.
 func download(ctx context.Context, cfg *config, progress *prometheus.GaugeVec) error {
+	err := downloadRetries(ctx, cfg, progress, cfg.url, false)
+	if err == nil {
+		return nil
+	}
+	fileURL, forceBasic, ok := entityDownloadFallback(err, cfg.url)
+	if !ok {
+		return err
+	}
+	auth := "Cookie"
+	if forceBasic {
+		auth = "Basic Auth"
+	}
+	klog.Warningf("entity_download failed (%v); falling back to %s with %s", err, fileURL, auth)
+	return downloadRetries(ctx, cfg, progress, fileURL, forceBasic)
+}
+
+// entityDownloadFallback decides whether to rewrite a failed entity_download
+// URL to v3 /file. status=401 is never rewritten so cookie refresh can run.
+// When a Cookie is present, /file keeps that Cookie — Prism Central Basic Auth
+// must not be sent to a Prism Element VIP.
+func entityDownloadFallback(err error, rawURL string) (fileURL string, forceBasic bool, ok bool) {
+	if err == nil || strings.Contains(err.Error(), "status=401") {
+		return "", false, false
+	}
+	fileURL, ok = entityDownloadToV3FileURL(rawURL)
+	if !ok {
+		return "", false, false
+	}
+	forceBasic = os.Getenv("Cookie") == "" &&
+		!strings.HasPrefix(os.Getenv("cookie"), "Cookie: ")
+	return fileURL, forceBasic, true
+}
+
+func downloadRetries(ctx context.Context, cfg *config, progress *prometheus.GaugeVec, url string, forceBasic bool) error {
 	var lastErr error
 	for attempt := 1; attempt <= maxDownloadAttempts; attempt++ {
 		if err := ctx.Err(); err != nil {
@@ -131,7 +171,7 @@ func download(ctx context.Context, cfg *config, progress *prometheus.GaugeVec) e
 			}
 		}
 
-		lastErr = downloadOnce(ctx, cfg, progress, attempt)
+		lastErr = downloadOnce(ctx, cfg, progress, url, forceBasic, attempt)
 		if lastErr == nil {
 			return nil
 		}
@@ -144,12 +184,18 @@ func download(ctx context.Context, cfg *config, progress *prometheus.GaugeVec) e
 	return fmt.Errorf("download failed after %d attempts: %w", maxDownloadAttempts, lastErr)
 }
 
-func downloadOnce(ctx context.Context, cfg *config, progress *prometheus.GaugeVec, attempt int) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cfg.url, nil)
+func downloadOnce(ctx context.Context, cfg *config, progress *prometheus.GaugeVec, url string, forceBasic bool, attempt int) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
-	if cookie := os.Getenv("Cookie"); cookie != "" {
+	if forceBasic {
+		user := os.Getenv("user")
+		password := os.Getenv("password")
+		if user != "" || password != "" {
+			req.SetBasicAuth(user, password)
+		}
+	} else if cookie := os.Getenv("Cookie"); cookie != "" {
 		req.Header.Set("Cookie", cookie)
 	} else if header := os.Getenv("cookie"); strings.HasPrefix(header, "Cookie: ") {
 		req.Header.Set("Cookie", strings.TrimPrefix(header, "Cookie: "))
@@ -246,6 +292,27 @@ func downloadOnce(ctx context.Context, cfg *config, progress *prometheus.GaugeVe
 	close(done)
 	klog.Infof("Download complete: %d bytes in %v", read, time.Since(start).Round(time.Millisecond))
 	return nil
+}
+
+// entityDownloadToV3FileURL rewrites a PE entity_download Location to the
+// documented v3 image /file URL on the same host.
+func entityDownloadToV3FileURL(raw string) (string, bool) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "", false
+	}
+	if !strings.HasPrefix(u.Path, entityDownloadPathPrefix) {
+		return "", false
+	}
+	imageUUID := strings.TrimPrefix(u.Path, entityDownloadPathPrefix)
+	if imageUUID == "" || strings.Contains(imageUUID, "/") {
+		return "", false
+	}
+	u.Path = "/api/nutanix/v3/images/" + imageUUID + "/file"
+	u.RawPath = ""
+	u.RawQuery = ""
+	u.Fragment = ""
+	return u.String(), true
 }
 
 func isRetryable(err error) bool {
