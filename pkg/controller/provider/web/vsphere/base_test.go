@@ -12,7 +12,7 @@ func TestHostPath(t *testing.T) {
 	g := NewGomegaWithT(t)
 
 	pb := PathBuilder{
-		cache: make(map[model.Ref]*model.Base),
+		cache: make(map[model.Ref]model.Model),
 	}
 
 	root := model.Folder{
@@ -74,7 +74,7 @@ func TestHostPathNestedDatacenter(t *testing.T) {
 	g := NewGomegaWithT(t)
 
 	pb := PathBuilder{
-		cache: make(map[model.Ref]*model.Base),
+		cache: make(map[model.Ref]model.Model),
 	}
 
 	root := model.Folder{
@@ -150,7 +150,7 @@ func TestHostPathNestedDatacenterTwoLevels(t *testing.T) {
 	g := NewGomegaWithT(t)
 
 	pb := PathBuilder{
-		cache: make(map[model.Ref]*model.Base),
+		cache: make(map[model.Ref]model.Model),
 	}
 
 	root := model.Folder{
@@ -239,7 +239,7 @@ func TestFolderDatacenter(t *testing.T) {
 	g := NewGomegaWithT(t)
 
 	pb := PathBuilder{
-		cache: make(map[model.Ref]*model.Base),
+		cache: make(map[model.Ref]model.Model),
 	}
 
 	root := model.Folder{
