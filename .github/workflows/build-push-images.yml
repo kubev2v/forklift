@@ -58,12 +58,18 @@ jobs:
           - name: virt-v2v
             file: build/virt-v2v/Containerfile-upstream
             repo: forklift-virt-v2v
+<<<<<<< HEAD
           - name: virt-v2v
             file: build/virt-v2v/Containerfile-upstream-fedora
             repo: forklift-virt-v2v-fedora
           - name: virt-v2v
             file: build/virt-v2v/Containerfile-upstream-xfs
             repo: forklift-virt-v2v-xfs
+=======
+          - name: virt-v2v-rhel9kernel
+            file: build/virt-v2v-rhel9kernel/Containerfile
+            repo: forklift-virt-v2v-rhel9kernel
+>>>>>>> f2274e55a (MTV-7850 | Build the virt-v2v appliance on RHEL 9 for XFSv4 + NFC (#10182))
           - name: vsphere-copy-offload-populator
             file: build/vsphere-copy-offload-populator/Containerfile
             repo: vsphere-copy-offload-populator
@@ -79,6 +85,17 @@ jobs:
           username: ${{ secrets.QUAY_USERNAME }}
           password: ${{ secrets.QUAY_TOKEN }}
 
+<<<<<<< HEAD
+=======
+      - name: Prefetch virt-v2v build RPMs
+        if: matrix.repo == 'forklift-virt-v2v' || matrix.repo == 'forklift-virt-v2v-rhel9kernel'
+        run: |
+          bash build/virt-v2v/scripts/fetch-virtio-win-legacy.sh
+          if [ "${{ matrix.repo }}" = "forklift-virt-v2v" ]; then
+            bash build/virt-v2v/scripts/fetch-kernel-modules-internal.sh
+          fi
+
+>>>>>>> f2274e55a (MTV-7850 | Build the virt-v2v appliance on RHEL 9 for XFSv4 + NFC (#10182))
       - name: Build and push ${{ matrix.name }} image to ${{ env.REGISTRY }}
         uses: docker/build-push-action@v6
         with:
