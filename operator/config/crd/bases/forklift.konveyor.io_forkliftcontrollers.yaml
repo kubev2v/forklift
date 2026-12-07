@@ -183,7 +183,7 @@ spec:
                 default: 10
                 description: Host lease duration in seconds.
                 format: int32
-                minimum: 1
+                minimum: 5
                 type: integer
               controller_host_lease_namespace:
                 default: openshift-mtv
