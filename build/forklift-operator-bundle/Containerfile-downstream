@@ -31,7 +31,7 @@ ARG POPULATOR_CONTROLLER_IMAGE="registry.redhat.io/migration-toolkit-virtualizat
 
 ARG UI_PLUGIN_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-console-plugin-rhel9@sha256:267fb2b6be561fd411dd7e23f58c735cd764d77cd0319a2c24885b000360a020"
 
-ARG CLI_DOWNLOAD_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-cli-download-rhel9@sha256:4c14a06d8a903060b5055f313760e23b0a64fcd5a4fe3147ca3f74e140ebfe6a"
+ARG CLI_DOWNLOAD_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-cli-download-rhel9@sha256:3306fffeb326eb6e0d0dd6ed01f51e5532ae96a12eb24a36c52729d6e58a8482"
 
 ARG VALIDATION_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-validation-rhel9@sha256:d7479cc40cf1ce648b7f30000f8ce5a55154cc9a806c4fa03fb453c0836cb4d1"
 
