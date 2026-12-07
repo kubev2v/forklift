@@ -60,14 +60,14 @@ const (
 	adapterPCI  = "PCI"
 )
 
-// Labels / secret keys for Prism Central download-cookie Secrets referenced
-// via DataVolumeSourceHTTP.SecretExtraHeaders.
+// Labels / secret keys for Prism Central download-cookie Secrets.
 //
-// The cookie Secret is created in DataVolumes() before the DataVolume exists
-// in the API, so it cannot receive a DataVolume owner reference until later.
-// Owner references are applied in two places (both idempotent):
-//   - AdoptDownloadCookieSecretOwner, called from kubevirt.EnsureDataVolumes
-//   - RefreshImportCredentials, merged into the cookie Secret update on auth failure
+// CDI path (DataVolume SecretExtraHeaders):
+//   - AdoptDownloadCookieSecretOwner, from kubevirt.EnsureDataVolumes
+//   - RefreshImportCredentials, on importer auth failure
+//
+// HTTP populator path (EnvFrom secret):
+//   - RefreshPopulatorCredentials, on populate-pod auth failure
 const (
 	labelDownloadCookie      = "forklift.konveyor.io/nutanix-download-cookie"
 	labelHTTPPopulatorCookie = "forklift.konveyor.io/nutanix-http-populator"
@@ -938,6 +938,96 @@ func (r *Builder) RefreshImportCredentials(dv *cdi.DataVolume) (bool, error) {
 	r.Log.Info("Refreshed Nutanix download cookie secret.",
 		"secret", path.Join(secret.Namespace, secret.Name),
 		"dv", path.Join(dv.Namespace, dv.Name),
+		"disk", diskUUID)
+	return true, nil
+}
+
+// RefreshPopulatorCredentials re-resolves the Prism Central download URL/cookie
+// for an HTTP populator PVC whose populate pod failed with an auth error,
+// updates the EnvFrom secret (and the CR URL if the Location changed), and
+// returns refreshed=true so the caller can restart the populate pod.
+func (r *Builder) RefreshPopulatorCredentials(pvc *core.PersistentVolumeClaim) (bool, error) {
+	if pvc == nil || pvc.Spec.DataSourceRef == nil ||
+		pvc.Spec.DataSourceRef.Kind != api.NutanixHTTPVolumePopulatorKind {
+		return false, nil
+	}
+
+	populator := &api.NutanixHTTPVolumePopulator{}
+	err := r.Destination.Get(
+		context.TODO(),
+		client.ObjectKey{Namespace: pvc.Namespace, Name: pvc.Name},
+		populator,
+	)
+	if err != nil {
+		return false, liberr.Wrap(err, "pvc", path.Join(pvc.Namespace, pvc.Name))
+	}
+
+	secret := &core.Secret{}
+	err = r.Destination.Get(
+		context.TODO(),
+		types.NamespacedName{Namespace: pvc.Namespace, Name: populator.Spec.SecretName},
+		secret,
+	)
+	if err != nil {
+		return false, liberr.Wrap(err, "secret", populator.Spec.SecretName)
+	}
+	// Prism Element uses the provider Basic Auth secret (no Cookie). Only
+	// Prism Central cookie secrets need rotation.
+	if _, ok := secret.Data["Cookie"]; !ok {
+		return false, nil
+	}
+
+	diskUUID := ""
+	if pvc.Annotations != nil {
+		diskUUID = pvc.Annotations[planbase.AnnDiskSource]
+	}
+	vmID := ""
+	if pvc.Labels != nil {
+		vmID = pvc.Labels["vmID"]
+	}
+	if diskUUID == "" || vmID == "" {
+		return false, liberr.New(
+			"missing disk/vm identity on populator PVC",
+			"pvc", path.Join(pvc.Namespace, pvc.Name))
+	}
+
+	ntnx := &Client{Context: r.Context}
+	if err = ntnx.connect(); err != nil {
+		return false, err
+	}
+	element, err := ntnx.isPrismElement()
+	if err != nil {
+		return false, err
+	}
+	if element {
+		return false, nil
+	}
+
+	imageName := migrationImageName(string(r.Migration.UID), ref.Ref{ID: vmID}, diskUUID)
+	downloadURL, cookie, err := r.resolveCentralDownload(ntnx, imageName)
+	if err != nil {
+		return false, liberr.Wrap(err, "pvc", path.Join(pvc.Namespace, pvc.Name), "disk", diskUUID)
+	}
+
+	secret.Data = httpPopulatorCookieData(r.Source.Secret, cookie)
+	secret.StringData = nil
+	if err = r.Destination.Update(context.TODO(), secret); err != nil {
+		return false, liberr.Wrap(err, "secret", secret.Name)
+	}
+
+	if populator.Spec.URL != downloadURL {
+		populator.Spec.URL = downloadURL
+		if err = r.Destination.Update(context.TODO(), populator); err != nil {
+			return false, liberr.Wrap(err, "populator", path.Join(populator.Namespace, populator.Name))
+		}
+		r.Log.Info("Updated Nutanix HTTP populator URL after cookie refresh.",
+			"populator", path.Join(populator.Namespace, populator.Name),
+			"disk", diskUUID)
+	}
+
+	r.Log.Info("Refreshed Nutanix HTTP populator cookie secret.",
+		"secret", path.Join(secret.Namespace, secret.Name),
+		"pvc", path.Join(pvc.Namespace, pvc.Name),
 		"disk", diskUUID)
 	return true, nil
 }
