@@ -275,10 +275,11 @@ func (p *RemoteEsxcliPopulator) Populate(ctx context.Context, vmId string, migra
 	}()
 
 	mapLog.Info("mapping volume to initiator group", "initiator_group", xcopyInitiatorGroup, "lun", lun.Name)
-	lun, err = p.StorageApi.MapTarget(lun, mappingContext)
+	mappedLUN, err := p.StorageApi.MapTarget(lun, mappingContext)
 	if err != nil {
 		return fmt.Errorf("failed to map lun %s to initiator group %s: %w", lun, xcopyInitiatorGroup, err)
 	}
+	lun = mappedLUN
 
 	targetLUN := fmt.Sprintf("/vmfs/devices/disks/%s", lun.NAA)
 	mapLog.Info("volume mapped to initiator group", "initiator_group", xcopyInitiatorGroup, "device", targetLUN)
