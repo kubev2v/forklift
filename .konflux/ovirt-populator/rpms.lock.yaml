@@ -53,13 +53,13 @@ arches:
     name: qemu-img
     evr: 15:6.2.0-53.module+el8.10.0+23760+c0926e61.6
     sourcerpm: qemu-kvm-6.2.0-53.module+el8.10.0+23760+c0926e61.6.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel8/8.10/x86_64/baseos/os/Packages/e/expat-2.5.0-4.el8_10.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel8/8.10/x86_64/baseos/os/Packages/e/expat-2.5.0-10.el8_10.x86_64.rpm
     repoid: rhel-8-for-x86_64-baseos-rpms
-    size: 136088
-    checksum: sha256:1f518333da9daa698f0d48b7782ae52df4a4bb7fadf69194cd0f9ddbd805f901
+    size: 138932
+    checksum: sha256:47cb7010f7df9feaf5325d1e60ebff5a0f2fd5badf49565c0aa1097289513996
     name: expat
-    evr: 2.5.0-4.el8_10
-    sourcerpm: expat-2.5.0-4.el8_10.src.rpm
+    evr: 2.5.0-10.el8_10
+    sourcerpm: expat-2.5.0-10.el8_10.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel8/8.10/x86_64/baseos/os/Packages/g/gdbm-1.18-2.el8.x86_64.rpm
     repoid: rhel-8-for-x86_64-baseos-rpms
     size: 132820
@@ -95,13 +95,13 @@ arches:
     name: libtirpc
     evr: 1.1.4-12.el8_10
     sourcerpm: libtirpc-1.1.4-12.el8_10.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel8/8.10/x86_64/baseos/os/Packages/p/platform-python-3.6.8-79.el8_10.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel8/8.10/x86_64/baseos/os/Packages/p/platform-python-3.6.8-82.el8_10.x86_64.rpm
     repoid: rhel-8-for-x86_64-baseos-rpms
-    size: 90824
-    checksum: sha256:6a3eaa8d01808a706b22f966772d5506fa05a3dfb9dd58941f527585ad85c06a
+    size: 91108
+    checksum: sha256:b340641e8d8bebbb1716e531386bed559e9db7f9c55bb4b7fbc983d7274c66bb
     name: platform-python
-    evr: 3.6.8-79.el8_10
-    sourcerpm: python3-3.6.8-79.el8_10.src.rpm
+    evr: 3.6.8-82.el8_10
+    sourcerpm: python3-3.6.8-82.el8_10.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel8/8.10/x86_64/baseos/os/Packages/p/platform-python-pip-9.0.3-24.el8.noarch.rpm
     repoid: rhel-8-for-x86_64-baseos-rpms
     size: 1633024
@@ -116,13 +116,13 @@ arches:
     name: platform-python-setuptools
     evr: 39.2.0-9.el8_10
     sourcerpm: python-setuptools-39.2.0-9.el8_10.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel8/8.10/x86_64/baseos/os/Packages/p/python3-libs-3.6.8-79.el8_10.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel8/8.10/x86_64/baseos/os/Packages/p/python3-libs-3.6.8-82.el8_10.x86_64.rpm
     repoid: rhel-8-for-x86_64-baseos-rpms
-    size: 8255532
-    checksum: sha256:b977d628d02742ff40cd26bb84156e28512d86cae58086f7cb730087370a40ac
+    size: 8260100
+    checksum: sha256:2760da54426ffd672592b499945a608cc36b7e356d7e3771a1aef359e1672e09
     name: python3-libs
-    evr: 3.6.8-79.el8_10
-    sourcerpm: python3-3.6.8-79.el8_10.src.rpm
+    evr: 3.6.8-82.el8_10
+    sourcerpm: python3-3.6.8-82.el8_10.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel8/8.10/x86_64/baseos/os/Packages/p/python3-pip-wheel-9.0.3-24.el8.noarch.rpm
     repoid: rhel-8-for-x86_64-baseos-rpms
     size: 886996
@@ -153,7 +153,7 @@ arches:
     sourcerpm: python-six-1.11.0-8.el8.src.rpm
   source: []
   module_metadata:
-  - url: https://cdn.redhat.com/content/dist/rhel8/8.10/x86_64/appstream/os/repodata/3dc61e9decc6bf51c6d8aa74e295ecbb76af781137bf34fe3d7f4e08068fb77f-modules.yaml.gz
+  - url: https://cdn.redhat.com/content/dist/rhel8/8.10/x86_64/appstream/os/repodata/4973eae4d644b6aa717900d7963db2efa866c8564f5391fa8a357bc94db33abc-modules.yaml.gz
     repoid: rhel-8-for-x86_64-appstream-rpms
-    size: 883725
-    checksum: sha256:3dc61e9decc6bf51c6d8aa74e295ecbb76af781137bf34fe3d7f4e08068fb77f
+    size: 903243
+    checksum: sha256:4973eae4d644b6aa717900d7963db2efa866c8564f5391fa8a357bc94db33abc

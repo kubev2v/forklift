@@ -4,61 +4,74 @@ lockfileVendor: redhat
 arches:
 - arch: x86_64
   packages:
-  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/appstream/os/Packages/l/libvirt-libs-11.10.0-12.9.el10_2.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/os/Packages/l/libvirt-libs-12.5.0-4.1.el10_3.x86_64.rpm
     repoid: rhel-10-for-x86_64-appstream-rpms
-    size: 5773561
-    checksum: sha256:bf88c4828be5d4bc48d8ecd7cc08bfb5a1877827d7e84a07b61a4bb7d4b0e1da
+    size: 6217882
+    checksum: sha256:339a484bccd80470a85936ba030f5a846a2f2ae535335133a26c5126da69501c
     name: libvirt-libs
-    evr: 11.10.0-12.9.el10_2
-    sourcerpm: libvirt-11.10.0-12.9.el10_2.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/baseos/os/Packages/c/cyrus-sasl-gssapi-2.1.28-29.el10.x86_64.rpm
+    evr: 12.5.0-4.1.el10_3
+    sourcerpm: libvirt-12.5.0-4.1.el10_3.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/os/Packages/l/libwsman1-2.8.1-3.el10.x86_64.rpm
+    repoid: rhel-10-for-x86_64-appstream-rpms
+    size: 148521
+    checksum: sha256:56f07aefa1fa47377dee68df5b1c865afbb7b64aebb8c50d8561ffc50a5acaaa
+    name: libwsman1
+    evr: 2.8.1-3.el10
+    sourcerpm: openwsman-2.8.1-3.el10.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/c/cyrus-sasl-gssapi-2.1.28-30.el10_2.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
-    size: 28091
-    checksum: sha256:5d3819633283fdf56dfe268afb947f695f9cffd7d6764d08c9efe351cf31a14e
+    size: 32657
+    checksum: sha256:9a594b9144eb9627de0ad01b697c3491d040125f7f481137edd72a3a5dbeb4fe
     name: cyrus-sasl-gssapi
-    evr: 2.1.28-29.el10
-    sourcerpm: cyrus-sasl-2.1.28-29.el10.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/baseos/os/Packages/l/libnl3-3.11.0-1.el10.x86_64.rpm
+    evr: 2.1.28-30.el10_2
+    sourcerpm: cyrus-sasl-2.1.28-30.el10_2.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/l/libnl3-3.11.0-1.el10.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
     size: 374208
     checksum: sha256:f43e83ce1afebac43eb81dc348829516fb97dce8b0e05ad76a1d06af4342e5f4
     name: libnl3
     evr: 3.11.0-1.el10
     sourcerpm: libnl3-3.11.0-1.el10.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/baseos/os/Packages/n/numactl-libs-2.0.19-3.el10.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/n/numactl-libs-2.0.19-3.el10.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
     size: 31933
     checksum: sha256:7bc28999ae2e0cc748378f54b39b4ac3ffc9cd39af9d0388f98ae0a6e4b40289
     name: numactl-libs
     evr: 2.0.19-3.el10
     sourcerpm: numactl-2.0.19-3.el10.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/codeready-builder/os/Packages/l/libvirt-devel-11.10.0-12.9.el10_2.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/codeready-builder/os/Packages/l/libvirt-devel-12.5.0-4.1.el10_3.x86_64.rpm
     repoid: codeready-builder-for-rhel-10-x86_64-rpms
-    size: 241182
-    checksum: sha256:8b3a06fce77fead0ceefcb85205b19a74e1b8cc5cfeaca3f3a416095771c5edb
+    size: 239826
+    checksum: sha256:96cddb708064431d7fd2d3a33e4ec774d6e542845e744ac1b59e767856b2b23a
     name: libvirt-devel
-    evr: 11.10.0-12.9.el10_2
-    sourcerpm: libvirt-11.10.0-12.9.el10_2.src.rpm
+    evr: 12.5.0-4.1.el10_3
+    sourcerpm: libvirt-12.5.0-4.1.el10_3.src.rpm
   source:
-  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/appstream/source/SRPMS/Packages/l/libvirt-11.10.0-12.9.el10_2.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/source/SRPMS/Packages/l/libvirt-12.5.0-4.1.el10_3.src.rpm
     repoid: rhel-10-for-x86_64-appstream-source-rpms
-    size: 11048477
-    checksum: sha256:f11404a06c42ef680ef94ee9e9e52280a99048d298170870af3e86e5d3f09445
+    size: 10918535
+    checksum: sha256:645b55d042782202d0bbd098143a875d6d07071d28328130fa3af3a3deb4208b
     name: libvirt
-    evr: 11.10.0-12.9.el10_2
-  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/baseos/source/SRPMS/Packages/c/cyrus-sasl-2.1.28-29.el10.src.rpm
+    evr: 12.5.0-4.1.el10_3
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/source/SRPMS/Packages/o/openwsman-2.8.1-3.el10.src.rpm
+    repoid: rhel-10-for-x86_64-appstream-source-rpms
+    size: 592456
+    checksum: sha256:0f1aa001c6bd17c65eefa87f61573e2d207bdf1c67f49eabfe352d7a83085abc
+    name: openwsman
+    evr: 2.8.1-3.el10
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/source/SRPMS/Packages/c/cyrus-sasl-2.1.28-30.el10_2.src.rpm
     repoid: rhel-10-for-x86_64-baseos-source-rpms
-    size: 3988047
-    checksum: sha256:0b9523e5525995fae588298cc04dcdaf6c173334b608a13ed4f2647cc74bba83
+    size: 3993919
+    checksum: sha256:00bbabd9b2c77dac54ddf5374ef30443ab41a131e89cb58f29ac2743a8db0d82
     name: cyrus-sasl
-    evr: 2.1.28-29.el10
-  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/baseos/source/SRPMS/Packages/l/libnl3-3.11.0-1.el10.src.rpm
+    evr: 2.1.28-30.el10_2
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/source/SRPMS/Packages/l/libnl3-3.11.0-1.el10.src.rpm
     repoid: rhel-10-for-x86_64-baseos-source-rpms
     size: 5089028
     checksum: sha256:3da5f6833d136beefc1a8c2644a571ec7ce4916588aacd3b01afda037e2cc90a
     name: libnl3
     evr: 3.11.0-1.el10
-  - url: https://cdn.redhat.com/content/dist/rhel10/10/x86_64/baseos/source/SRPMS/Packages/n/numactl-2.0.19-3.el10.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/source/SRPMS/Packages/n/numactl-2.0.19-3.el10.src.rpm
     repoid: rhel-10-for-x86_64-baseos-source-rpms
     size: 252993
     checksum: sha256:177c0cdfccb1cb0a8e9b3243bb58fb7973527f4216c26289954e1bd68e7e6e39
