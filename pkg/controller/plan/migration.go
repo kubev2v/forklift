@@ -2821,8 +2821,13 @@ func (r *Migration) updatePopulatorCopyProgress(vm *plan.VMStatus, step *plan.St
 		newProgress := int64(percent * float64(task.Progress.Total))
 		if newProgress == task.Progress.Completed {
 			pvcId := string(pvc.UID)
-			populatorFailed := r.isPopulatorPodFailed(pvcId, vm.ID)
-			if populatorFailed {
+			refreshed := false
+			if pod := r.populatorPodForPVC(pvcId, vm.ID); pod != nil {
+				refreshed = r.maybeRefreshPopulatorCredentials(vm, pvc, pod)
+			}
+			// Skip fail when we just refreshed — the Failed pod may still be
+			// terminating while the populator controller starts a replacement.
+			if !refreshed && r.isPopulatorPodFailed(pvcId, vm.ID) {
 				return fmt.Errorf("populator pod failed for PVC %s. Please check the pod logs", pvcId)
 			}
 		}
@@ -2842,24 +2847,102 @@ func (r *Migration) updatePopulatorCopyProgress(vm *plan.VMStatus, step *plan.St
 	return
 }
 
-// Checks if the populator pod failed when the progress didn't change
-func (r *Migration) isPopulatorPodFailed(givenPvcId string, vmID string) bool {
+func (r *Migration) populatorPodForPVC(givenPvcId string, vmID string) *core.Pod {
 	populatorPods, err := r.kubevirt.getPopulatorPods(vmID)
 	if err != nil {
 		r.Log.Error(err, "couldn't get the populator pods")
-		return false
+		return nil
 	}
-	for _, pod := range populatorPods {
-		pvcId := pod.Name[len(PopulatorPodPrefix):]
-		if givenPvcId != pvcId {
+	for i := range populatorPods {
+		pod := &populatorPods[i]
+		if !strings.HasPrefix(pod.Name, PopulatorPodPrefix) {
 			continue
 		}
-		if pod.Status.Phase == core.PodFailed {
-			return true
+		if pod.Name[len(PopulatorPodPrefix):] == givenPvcId {
+			return pod
 		}
-		break
 	}
-	return false
+	return nil
+}
+
+// Checks if the populator pod failed when the progress didn't change
+func (r *Migration) isPopulatorPodFailed(givenPvcId string, vmID string) bool {
+	pod := r.populatorPodForPVC(givenPvcId, vmID)
+	return pod != nil && pod.Status.Phase == core.PodFailed
+}
+
+// populatorCredentialRefresher is implemented by builders that can rotate
+// short-lived populator download credentials (Nutanix HTTP PC cookies).
+type populatorCredentialRefresher interface {
+	RefreshPopulatorCredentials(pvc *core.PersistentVolumeClaim) (refreshed bool, err error)
+}
+
+// maybeRefreshPopulatorCredentials rotates Prism Central download cookies when
+// an HTTP populate pod fails with an auth error, then deletes the pod so the
+// populator controller recreates it with the updated EnvFrom secret.
+func (r *Migration) maybeRefreshPopulatorCredentials(vm *plan.VMStatus, pvc *core.PersistentVolumeClaim, pod *core.Pod) bool {
+	refresher, ok := r.builder.(populatorCredentialRefresher)
+	if !ok || !isImportAuthFailure(pod) {
+		return false
+	}
+	if pvc.Annotations != nil {
+		if last, err := time.Parse(time.RFC3339, pvc.Annotations[annCookieRefreshedAt]); err == nil {
+			if time.Since(last) < cookieRefreshCooldown {
+				return false
+			}
+		}
+	}
+
+	refreshed, err := refresher.RefreshPopulatorCredentials(pvc)
+	if err != nil {
+		log.Error(err, "Failed to refresh populator credentials.",
+			"vm", vm.String(),
+			"pvc.name", pvc.Name,
+			"pvc.namespace", pvc.Namespace)
+		return false
+	}
+	if !refreshed {
+		return false
+	}
+
+	fresh := &core.PersistentVolumeClaim{}
+	err = r.Destination.Get(
+		context.TODO(),
+		types.NamespacedName{Namespace: pvc.Namespace, Name: pvc.Name},
+		fresh,
+	)
+	if err != nil {
+		log.Error(err, "Failed to get PVC after populator credential refresh.",
+			"pvc.name", pvc.Name,
+			"pvc.namespace", pvc.Namespace)
+		return false
+	}
+	if fresh.Annotations == nil {
+		fresh.Annotations = map[string]string{}
+	}
+	fresh.Annotations[annCookieRefreshedAt] = time.Now().UTC().Format(time.RFC3339)
+	if err = r.Destination.Update(context.TODO(), fresh); err != nil {
+		log.Error(err, "Failed to annotate PVC after populator credential refresh.",
+			"pvc.name", pvc.Name,
+			"pvc.namespace", pvc.Namespace)
+		return false
+	}
+
+	if err = r.Destination.Delete(context.TODO(), pod); err != nil && !k8serr.IsNotFound(err) {
+		log.Error(err, "Failed to restart populator after credential refresh.",
+			"pod.name", pod.Name,
+			"pod.namespace", pod.Namespace,
+			"pvc.name", pvc.Name,
+			"pvc.namespace", pvc.Namespace)
+		return false
+	}
+	log.Info("Restarted populator after credential refresh.",
+		"pod.name", pod.Name,
+		"pod.namespace", pod.Namespace,
+		"pvc.name", pvc.Name,
+		"pvc.namespace", pvc.Namespace,
+		"vm", vm.String())
+	return true
 }
 
 func (r *Migration) setPopulatorPodsWithLabels(vm *plan.VMStatus, migrationID string) {
@@ -3005,7 +3088,8 @@ func isImportAuthFailure(pod *core.Pod) bool {
 	}
 	return strings.Contains(msg, "got 401") ||
 		strings.Contains(msg, "401 Unauthorized") ||
-		strings.Contains(msg, "status code 401")
+		strings.Contains(msg, "status code 401") ||
+		strings.Contains(msg, "status=401")
 }
 
 func importFailureMessage(pod *core.Pod) (msg string, ok bool) {

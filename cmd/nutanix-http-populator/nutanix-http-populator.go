@@ -105,20 +105,31 @@ func main() {
 	if cfg.leaseKey != "" {
 		locker, err := newDownloadLeaseLocker(cfg.downloadSlots, cfg.leaseNamespace, cfg.leaseDurationSeconds)
 		if err != nil {
-			klog.Fatal(err)
+			fatalErr(err)
 		}
 		klog.Infof("Waiting for download lease key=%s slots=%d ns=%s", cfg.leaseKey, cfg.downloadSlots, cfg.leaseNamespace)
 		err = locker.withLock(ctx, cfg.leaseKey, run)
 		if err != nil {
-			klog.Fatal(err)
+			fatalErr(err)
 		}
 	} else {
 		if err := run(ctx); err != nil {
-			klog.Fatal(err)
+			fatalErr(err)
 		}
 	}
 	progress.WithLabelValues(cfg.ownerUID).Set(100)
 	klog.Info("Finished populating the volume. Progress: 100%")
+}
+
+// fatalErr writes the error to the pod termination log so the migration
+// controller can detect auth failures (e.g. status=401) and refresh cookies.
+func fatalErr(err error) {
+	msg := err.Error()
+	if len(msg) > 4096 {
+		msg = msg[:4096]
+	}
+	_ = os.WriteFile("/dev/termination-log", []byte(msg), 0o644)
+	klog.Fatal(err)
 }
 
 // download tries the configured URL first. If that fails and the URL is an
