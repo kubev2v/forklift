@@ -5711,7 +5711,7 @@ spec:
                 default: 10
                 description: Host lease duration in seconds.
                 format: int32
-                minimum: 1
+                minimum: 5
                 type: integer
               controller_host_lease_namespace:
                 default: openshift-mtv
@@ -8353,6 +8353,8 @@ spec:
                 description: |-
                   URL is the HTTP(S) download endpoint for the catalog image
                   (Prism Element v3 /file, or a resolved Prism Central entity_download URL).
+                minLength: 1
+                pattern: ^https?://
                 type: string
             required:
             - diskSizeBytes

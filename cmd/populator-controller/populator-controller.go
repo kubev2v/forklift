@@ -188,6 +188,38 @@ func getOpenstackPopulatorPodArgs(rawBlock bool, u *unstructured.Unstructured, _
 	return args, nil
 }
 
+func getNutanixHTTPPopulatorPodArgs(rawBlock bool, u *unstructured.Unstructured, _ corev1.PersistentVolumeClaim) ([]string, error) {
+	var populator v1beta1.NutanixHTTPVolumePopulator
+	err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.UnstructuredContent(), &populator)
+	if err != nil {
+		return nil, err
+	}
+	endpoint, _, _ := unstructured.NestedString(u.Object, "metadata", "labels", v1beta1.LabelNutanixEndpoint)
+	leaseKey, _, _ := unstructured.NestedString(u.Object, "metadata", "labels", v1beta1.LabelSourceHost)
+	args := []string{
+		"--volume-path=" + getVolumePath(rawBlock),
+		"--url=" + populator.Spec.URL,
+		"--secret-name=" + populator.Spec.SecretName,
+		"--cr-name=" + populator.Name,
+		"--cr-namespace=" + populator.Namespace,
+		"--download-slots=" + strconv.Itoa(nutanixHTTPDownloadSlots(endpoint)),
+	}
+	if leaseKey != "" {
+		args = append(args, "--lease-key="+leaseKey)
+	}
+	if ns := os.Getenv("HOST_LEASE_NAMESPACE"); ns != "" {
+		args = append(args, "--lease-namespace="+ns)
+	}
+	if dur := os.Getenv("HOST_LEASE_DURATION_SECONDS"); dur != "" {
+		seconds, err := strconv.Atoi(dur)
+		if err != nil || seconds < 5 || seconds > 2147483647 {
+			return nil, fmt.Errorf("invalid HOST_LEASE_DURATION_SECONDS %q: want integer seconds in [5, 2147483647]", dur)
+		}
+		args = append(args, fmt.Sprintf("--lease-duration-seconds=%d", seconds))
+	}
+	return args, nil
+}
+
 func getVXPopulatorPodArgs(_ bool, u *unstructured.Unstructured, pvc corev1.PersistentVolumeClaim) ([]string, error) {
 	var xcopy v1beta1.VSphereXcopyVolumePopulator
 	err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.UnstructuredContent(), &xcopy)
@@ -213,21 +245,6 @@ func getVXPopulatorPodArgs(_ bool, u *unstructured.Unstructured, pvc corev1.Pers
 // nfsSourceMountPath is where the populator pod mounts the Nutanix storage
 // container export (in-tree nfs volume, read-only, attached by kubelet).
 const nfsSourceMountPath = "/source"
-
-func getNutanixHTTPPopulatorPodArgs(rawBlock bool, u *unstructured.Unstructured, _ corev1.PersistentVolumeClaim) ([]string, error) {
-	var populator v1beta1.NutanixHTTPVolumePopulator
-	err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.UnstructuredContent(), &populator)
-	if err != nil {
-		return nil, err
-	}
-	return []string{
-		"--volume-path=" + getVolumePath(rawBlock),
-		"--url=" + populator.Spec.URL,
-		"--secret-name=" + populator.Spec.SecretName,
-		"--cr-name=" + populator.Name,
-		"--cr-namespace=" + populator.Namespace,
-	}, nil
-}
 
 func getNutanixNfsPopulatorPodArgs(rawBlock bool, u *unstructured.Unstructured, pvc corev1.PersistentVolumeClaim) ([]string, error) {
 	var populator v1beta1.NutanixNfsVolumePopulator
