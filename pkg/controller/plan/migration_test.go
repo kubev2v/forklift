@@ -949,3 +949,29 @@ func (s *stubImportCredentialRefresher) RefreshImportCredentials(_ *cdi.DataVolu
 	s.calls++
 	return s.refreshed, nil
 }
+
+var _ = ginkgo.Describe("warmSnapshotPresent", func() {
+	ginkgo.It("should be false for a nil warm status", func() {
+		gomega.Expect(warmSnapshotPresent(&plan.VMStatus{})).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("should be false with no precopies", func() {
+		gomega.Expect(warmSnapshotPresent(&plan.VMStatus{Warm: &plan.Warm{}})).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("should be false when the last precopy has no snapshot", func() {
+		vm := &plan.VMStatus{Warm: &plan.Warm{Precopies: []plan.Precopy{
+			{Snapshot: "snapshot-1"},
+			{Snapshot: ""},
+		}}}
+		gomega.Expect(warmSnapshotPresent(vm)).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("should be true when the last precopy has a snapshot", func() {
+		vm := &plan.VMStatus{Warm: &plan.Warm{Precopies: []plan.Precopy{
+			{Snapshot: "snapshot-1"},
+			{Snapshot: "snapshot-2"},
+		}}}
+		gomega.Expect(warmSnapshotPresent(vm)).To(gomega.BeTrue())
+	})
+})
