@@ -344,9 +344,13 @@ func TestCollectNICs(t *testing.T) {
 
 	v := &VmAdapter{model: model.VM{PciBridges: bridges}}
 
+	configured := makeVmxnet3(4000, slot0, netBacking("net-10"), "AA:BB:CC:DD:EE:01")
+	configured.DeviceInfo = &types.Description{Label: "Network adapter 1"}
+	configured.Connectable = &types.VirtualDeviceConnectInfo{Connected: false, StartConnected: false}
+
 	devArray := types.ArrayOfVirtualDevice{
 		VirtualDevice: []types.BaseVirtualDevice{
-			makeVmxnet3(4000, slot0, netBacking("net-10"), "AA:BB:CC:DD:EE:01"),
+			configured,
 			makeVmxnet3(4001, slot1, netBacking("net-20"), "AA:BB:CC:DD:EE:02"),
 			makePCIPassthrough(100),
 			makeDisk(2000),
@@ -376,12 +380,57 @@ func TestCollectNICs(t *testing.T) {
 	if nicList[0].PciAddress == "" {
 		t.Error("NIC[0].PciAddress should not be empty")
 	}
+	if nicList[0].Label != "Network adapter 1" || nicList[0].Connected == nil || *nicList[0].Connected || nicList[0].StartConnected {
+		t.Errorf("NIC[0] lost reported adapter settings: %+v", nicList[0])
+	}
 
 	if nicList[1].Index != 1 {
 		t.Errorf("NIC[1].Index = %d, want 1", nicList[1].Index)
 	}
 	if nicList[1].DeviceKey != 4001 {
 		t.Errorf("NIC[1].DeviceKey = %d, want 4001", nicList[1].DeviceKey)
+	}
+	if nicList[1].Connected != nil || !nicList[1].StartConnected {
+		t.Errorf("NIC[1] should retain the startup default and report unknown current state: %+v", nicList[1])
+	}
+}
+
+func TestPhysicalNICHardwareFollowsPCIInventory(t *testing.T) {
+	adapter := &HostAdapter{}
+	adapter.Apply(types.ObjectUpdate{ChangeSet: []types.PropertyChange{{
+		Name: fPNIC,
+		Op:   Assign,
+		Val: types.ArrayOfPhysicalNic{PhysicalNic: []types.PhysicalNic{
+			{Device: "vmnic0", Pci: "0000:03:00.0"},
+		}},
+	}}})
+
+	nic := adapter.model.Network.PNICs[0]
+	if nic.Make != "" || nic.Model != "" {
+		t.Fatalf("unmatched NIC has hardware identity: %+v", nic)
+	}
+
+	adapter.Apply(types.ObjectUpdate{ChangeSet: []types.PropertyChange{{
+		Name: fPciDevice,
+		Op:   Assign,
+		Val: types.ArrayOfHostPciDevice{HostPciDevice: []types.HostPciDevice{
+			{Id: "0000:03:00.0", VendorName: "Intel", DeviceName: "X710"},
+			{Id: "0000:04:00.0", VendorName: "Other vendor", DeviceName: "Other model"},
+		}},
+	}}})
+
+	nic = adapter.model.Network.PNICs[0]
+	if nic.Make != "Intel" || nic.Model != "X710" {
+		t.Fatalf("NIC has the wrong hardware identity: %+v", nic)
+	}
+
+	adapter.Apply(types.ObjectUpdate{ChangeSet: []types.PropertyChange{{
+		Name: fPciDevice, Op: types.PropertyChangeOpRemove,
+	}}})
+
+	nic = adapter.model.Network.PNICs[0]
+	if nic.Make != "" || nic.Model != "" {
+		t.Fatalf("NIC retained removed hardware identity: %+v", nic)
 	}
 }
 
