@@ -154,11 +154,30 @@ spec:
                 description: Controller memory request.
                 pattern: ^[0-9]+(\.[0-9]+)?(m|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei)?$
                 type: string
+              controller_conversion_pod_pending_timeout:
+                description: |-
+                  How long (in minutes) a conversion pod may stay in Pending before the
+                  controller fails it. 0 disables the timeout. Defaults to 5 when unset.
+                format: int32
+                minimum: 0
+                type: integer
+              controller_cors_allowed_origins:
+                description: |-
+                  CORS allowed origins for the inventory/provider web API.
+                  Rendered into CORS_ALLOWED_ORIGINS as a space-separated list.
+                items:
+                  type: string
+                type: array
               controller_filesystem_overhead:
                 default: 10
                 description: Filesystem overhead percentage.
                 format: int32
                 minimum: 0
+                type: integer
+              controller_hook_retry:
+                description: Hook job failure/retry limit. Defaults to 3 when unset.
+                format: int32
+                minimum: 1
                 type: integer
               controller_host_lease_duration_seconds:
                 default: 10
@@ -181,10 +200,22 @@ spec:
                   a Go duration.
                 pattern: ^[0-9]+(s|m|h)$
                 type: string
+              controller_hyperv_warm_copy_scratch_factor:
+                description: |-
+                  HyperV warm-copy delta staging ephemeral-storage request as a fraction of
+                  the largest PVC capacity. Defaults to 0.3 when unset. Must be > 0.
+                exclusiveMinimum: true
+                minimum: 0
+                type: number
               controller_image_fqin:
                 description: Controller pod image. Optional. If left empty, the operator
                   automatically sets this from the release payload.
                 type: string
+              controller_importer_retry:
+                description: Importer pod retry limit. Defaults to 3 when unset.
+                format: int32
+                minimum: 1
+                type: integer
               controller_log_level:
                 default: 3
                 description: Log verbosity level.
@@ -229,6 +260,26 @@ spec:
                 - "true"
                 - "false"
                 type: string
+              controller_netapp_shift_disk_perms_init_limits_cpu:
+                description: NetApp Shift disk-permission init container CPU limit.
+                  Defaults to 200m when unset.
+                pattern: ^[0-9]+(\.[0-9]+)?(m|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei)?$
+                type: string
+              controller_netapp_shift_disk_perms_init_limits_memory:
+                description: NetApp Shift disk-permission init container memory limit.
+                  Defaults to 64Mi when unset.
+                pattern: ^[0-9]+(\.[0-9]+)?(m|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei)?$
+                type: string
+              controller_netapp_shift_disk_perms_init_requests_cpu:
+                description: NetApp Shift disk-permission init container CPU request.
+                  Defaults to 10m when unset.
+                pattern: ^[0-9]+(\.[0-9]+)?(m|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei)?$
+                type: string
+              controller_netapp_shift_disk_perms_init_requests_memory:
+                description: NetApp Shift disk-permission init container memory request.
+                  Defaults to 32Mi when unset.
+                pattern: ^[0-9]+(\.[0-9]+)?(m|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei)?$
+                type: string
               controller_ocp_pvc_name_template:
                 description: |-
                   Global default Go template for generating PVC names during OpenShift (OCP) migrations.
@@ -250,9 +301,20 @@ spec:
                 - "true"
                 - "false"
                 type: string
+              controller_policy_agent_worker_limit:
+                description: Policy agent worker limit. Defaults to 10 when unset.
+                format: int32
+                minimum: 1
+                type: integer
               controller_precopy_interval:
                 default: 60
                 description: Precopy interval in minutes.
+                format: int32
+                minimum: 1
+                type: integer
+              controller_provider_pending_timeout_seconds:
+                description: Provider validation pending timeout in seconds. Defaults
+                  to 120 when unset.
                 format: int32
                 minimum: 1
                 type: integer
@@ -303,6 +365,13 @@ spec:
                 format: int32
                 minimum: 1
                 type: integer
+              controller_stale_conversion_timeout:
+                description: |-
+                  How long (in seconds) to wait for a stale conversion pod/CR to finish
+                  terminating before force-deleting it. Defaults to 180 when unset.
+                format: int32
+                minimum: 1
+                type: integer
               controller_static_udn_ip_addresses:
                 default: "true"
                 description: Enable static UDN IP addresses feature.
@@ -333,6 +402,11 @@ spec:
                 - "true"
                 - "false"
                 type: string
+              controller_vsphere_tag_fetch_concurrency:
+                description: vSphere tag fetch concurrency. Defaults to 10 when unset.
+                format: int32
+                minimum: 1
+                type: integer
               controller_windows_reboot_timeout:
                 default: 1800
                 description: Timeout in seconds for the wait-for-reboot step.
@@ -576,6 +650,14 @@ spec:
                 default: 360s
                 description: Inventory route timeout.
                 pattern: ^[0-9]+(s|m|h)$
+                type: string
+              inventory_service_scheme:
+                description: |-
+                  Scheme used to reach the inventory service (http or https).
+                  Defaults to https when unset.
+                enum:
+                - http
+                - https
                 type: string
               k8s_cluster:
                 default: "false"

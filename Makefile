@@ -291,7 +291,7 @@ generate-verify: generate ## Verify generated code is up to date
 
 .PHONY: manifests
 manifests: controller-gen ## Generate CRD and webhook manifests
-	$(CONTROLLER_GEN) crd rbac:roleName=manager-role webhook paths="./pkg/apis/..." output:dir=operator/config/crd/bases
+	$(CONTROLLER_GEN) crd:allowDangerousTypes=true rbac:roleName=manager-role webhook paths="./pkg/apis/..." output:dir=operator/config/crd/bases
 
 .PHONY: generate-csv
 generate-csv: operator-sdk ## Generate CSV specDescriptors from Go markers

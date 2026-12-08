@@ -300,6 +300,17 @@ type ForkliftControllerSpec struct {
 	// +kubebuilder:validation:Pattern="^[0-9]+(s|m|h)$"
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:hidden"}
 	InventoryRouteTimeout string `json:"inventory_route_timeout,omitempty"`
+	// Scheme used to reach the inventory service (http or https).
+	// Defaults to https when unset.
+	// +optional
+	// +kubebuilder:validation:Enum=http;https
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:hidden"}
+	InventoryServiceScheme string `json:"inventory_service_scheme,omitempty"`
+	// CORS allowed origins for the inventory/provider web API.
+	// Rendered into CORS_ALLOWED_ORIGINS as a space-separated list.
+	// +optional
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:hidden"}
+	ControllerCORSAllowedOrigins []string `json:"controller_cors_allowed_origins,omitempty"`
 
 	// API Resource Configuration
 
@@ -489,6 +500,11 @@ type ForkliftControllerSpec struct {
 	// +kubebuilder:validation:Minimum=1
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:hidden"}
 	ValidationPolicyAgentSearchInterval *int32 `json:"validation_policy_agent_search_interval,omitempty"`
+	// Policy agent worker limit. Defaults to 10 when unset.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:hidden"}
+	ControllerPolicyAgentWorkerLimit *int32 `json:"controller_policy_agent_worker_limit,omitempty"`
 	// Volume name for extra validation rules.
 	// +optional
 	// +kubebuilder:default="validation-extra-rules"
@@ -655,6 +671,55 @@ type ForkliftControllerSpec struct {
 	// +kubebuilder:validation:Enum="true";"false"
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:radio:true","urn:alm:descriptor:com.tectonic.ui:radio:false"}
 	ControllerMultusNetworkNameAlwaysQualified string `json:"controller_multus_network_name_always_qualified,omitempty"`
+	// Importer pod retry limit. Defaults to 3 when unset.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:hidden"}
+	ControllerImporterRetry *int32 `json:"controller_importer_retry,omitempty"`
+	// Hook job failure/retry limit. Defaults to 3 when unset.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:hidden"}
+	ControllerHookRetry *int32 `json:"controller_hook_retry,omitempty"`
+	// How long (in minutes) a conversion pod may stay in Pending before the
+	// controller fails it. 0 disables the timeout. Defaults to 5 when unset.
+	// +optional
+	// +kubebuilder:validation:Minimum=0
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:hidden"}
+	ControllerConversionPodPendingTimeout *int32 `json:"controller_conversion_pod_pending_timeout,omitempty"`
+	// How long (in seconds) to wait for a stale conversion pod/CR to finish
+	// terminating before force-deleting it. Defaults to 180 when unset.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:hidden"}
+	ControllerStaleConversionTimeout *int32 `json:"controller_stale_conversion_timeout,omitempty"`
+	// HyperV warm-copy delta staging ephemeral-storage request as a fraction of
+	// the largest PVC capacity. Defaults to 0.3 when unset. Must be > 0.
+	// +optional
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:ExclusiveMinimum=true
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:hidden"}
+	ControllerHyperVWarmCopyScratchFactor *float64 `json:"controller_hyperv_warm_copy_scratch_factor,omitempty"`
+	// NetApp Shift disk-permission init container CPU request. Defaults to 10m when unset.
+	// +optional
+	// +kubebuilder:validation:Pattern=`^[0-9]+(\.[0-9]+)?(m|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei)?$`
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:hidden"}
+	ControllerNetAppShiftDiskPermsInitRequestsCPU string `json:"controller_netapp_shift_disk_perms_init_requests_cpu,omitempty"`
+	// NetApp Shift disk-permission init container memory request. Defaults to 32Mi when unset.
+	// +optional
+	// +kubebuilder:validation:Pattern=`^[0-9]+(\.[0-9]+)?(m|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei)?$`
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:hidden"}
+	ControllerNetAppShiftDiskPermsInitRequestsMemory string `json:"controller_netapp_shift_disk_perms_init_requests_memory,omitempty"`
+	// NetApp Shift disk-permission init container CPU limit. Defaults to 200m when unset.
+	// +optional
+	// +kubebuilder:validation:Pattern=`^[0-9]+(\.[0-9]+)?(m|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei)?$`
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:hidden"}
+	ControllerNetAppShiftDiskPermsInitLimitsCPU string `json:"controller_netapp_shift_disk_perms_init_limits_cpu,omitempty"`
+	// NetApp Shift disk-permission init container memory limit. Defaults to 64Mi when unset.
+	// +optional
+	// +kubebuilder:validation:Pattern=`^[0-9]+(\.[0-9]+)?(m|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei)?$`
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:hidden"}
+	ControllerNetAppShiftDiskPermsInitLimitsMemory string `json:"controller_netapp_shift_disk_perms_init_limits_memory,omitempty"`
 
 	// Ansible Automation Platform (AAP) Settings
 
@@ -877,6 +942,16 @@ type ForkliftControllerSpec struct {
 	// +kubebuilder:validation:Pattern=`^[0-9]+(\.[0-9]+)?(m|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei)?$`
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:hidden"}
 	HyperVContainerRequestsMemory string `json:"hyperv_container_requests_memory,omitempty"`
+	// Provider validation pending timeout in seconds. Defaults to 120 when unset.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:hidden"}
+	ControllerProviderPendingTimeoutSeconds *int32 `json:"controller_provider_pending_timeout_seconds,omitempty"`
+	// vSphere tag fetch concurrency. Defaults to 10 when unset.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:hidden"}
+	ControllerVsphereTagFetchConcurrency *int32 `json:"controller_vsphere_tag_fetch_concurrency,omitempty"`
 	// HyperV inventory refresh interval as a Go duration.
 	// +optional
 	// +kubebuilder:default="10s"
