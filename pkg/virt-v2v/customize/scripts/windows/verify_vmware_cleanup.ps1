@@ -38,7 +38,10 @@ $VMwareServices = @(
     'vmwefifw',
     # Legacy/newer names - mirrors 9100_cleanup_vmware.ps1.
     'VMCISockets', 'vm3dservice', 'vmxnet', 'vmx_svga', 'vmkbd',
-    'vmdesched', 'vmdebug', 'vmware', 'vmx86', 'VMwareCertService'
+    'vmdesched', 'vmdebug', 'vmware', 'vmx86', 'VMwareCertService',
+    # VMware storage filter - breaks guest TRIM when left behind after
+    # migration (MTV-7645); 9100_cleanup_vmware.ps1 removes it.
+    'vmstorfl'
 )
 
 # Registry keys checked via reg.exe (avoids WOW64 redirection on SOFTWARE hive).
@@ -89,7 +92,9 @@ $VMwareDriverFiles = @(
     # svga_wddm/efifw/vmaudio - mirrors 9100_cleanup_vmware.ps1.
     'svga_wddm.sys', 'efifw.sys', 'vmaudio.sys',
     # Legacy pre-WDDM driver files.
-    'vmx_svga.sys', 'vmkbd.sys', 'vmdesched.sys'
+    'vmx_svga.sys', 'vmkbd.sys', 'vmdesched.sys',
+    # VMware storage filter - mirrors 9100_cleanup_vmware.ps1.
+    'vmstorfl.sys'
 )
 
 # DriverStore dirs matching this pattern are VMware (Hyper-V's own dirs excluded).
@@ -121,7 +126,7 @@ $VMwareSysWOW64Files = @(
 
 # Excludes Hyper-V services (vmbus, vmgid, vmgen*, etc.). pvscsi excluded
 # too - it's deliberately left installed by 9100_cleanup_vmware.ps1.
-$SweepPattern = '^(vm(3d|ci|hgfs|mouse|rawdsk|memctl|xnet|ware|tools|vss|usb)|VGAuth|vsepflt|vnetWFP|vnetflt|GISvc)'
+$SweepPattern = '^(vm(3d|ci|hgfs|mouse|rawdsk|memctl|xnet|ware|tools|vss|usb|storfl)|VGAuth|vsepflt|vnetWFP|vnetflt|GISvc)'
 
 # ===================================================================
 # Helpers
@@ -496,6 +501,40 @@ if ($strayKeys.Count -eq 0) {
 } else {
     foreach ($k in $strayKeys) {
         Check-Warn "Stray VMware registry key: $($k.PSChildName)"
+    }
+}
+
+# vmstorfl must not remain registered as a class filter - a leftover
+# filter breaks guest TRIM on virtio disks (MTV-7645).
+Write-Host ""
+Write-Host "--- Class filter check (vmstorfl) ---"
+$filterHits = @()
+try {
+    $classRoot = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey(
+        'SYSTEM\CurrentControlSet\Control\Class')
+    if ($classRoot) {
+        foreach ($subKeyName in $classRoot.GetSubKeyNames()) {
+            if ($subKeyName -notmatch '^\{[0-9A-Fa-f-]{36}\}') { continue }
+            $subKey = $classRoot.OpenSubKey($subKeyName)
+            if (-not $subKey) { continue }
+            foreach ($filterValue in @('UpperFilters', 'LowerFilters')) {
+                $filters = $subKey.GetValue($filterValue)
+                if (@($filters) -contains 'vmstorfl') {
+                    $filterHits += "$subKeyName\$filterValue"
+                }
+            }
+            $subKey.Close()
+        }
+        $classRoot.Close()
+    }
+} catch {
+    Check-Warn "Class filter scan failed: $_"
+}
+if ($filterHits.Count -eq 0) {
+    Check-Pass "vmstorfl not registered as a class filter"
+} else {
+    foreach ($hit in $filterHits) {
+        Check-Fail "vmstorfl still registered as class filter: $hit"
     }
 }
 
