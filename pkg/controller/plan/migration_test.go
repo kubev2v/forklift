@@ -949,3 +949,85 @@ func (s *stubImportCredentialRefresher) RefreshImportCredentials(_ *cdi.DataVolu
 	s.calls++
 	return s.refreshed, nil
 }
+
+func TestPausedWarmAction(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	min := func(d time.Duration) *meta.Time { return &meta.Time{Time: now.Add(d)} }
+
+	cases := []struct {
+		name         string
+		cutover      *meta.Time
+		nextPrecopy  *meta.Time
+		runPrecopy   bool
+		startCutover bool
+	}{
+		{
+			// The MTV-5534 scenario: cutover arrived while a precopy
+			// scheduled before it never ran.
+			name:        "cutover due, precopy scheduled before cutover runs first",
+			cutover:     min(5 * time.Minute),
+			nextPrecopy: min(-6 * time.Minute),
+			runPrecopy:  true,
+		},
+		{
+			name:         "cutover due, precopy scheduled after cutover does not delay it",
+			cutover:      min(-5 * time.Minute),
+			nextPrecopy:  min(-1 * time.Minute),
+			startCutover: true,
+		},
+		{
+			name:         "cutover due, no precopy scheduled",
+			cutover:      min(-1 * time.Minute),
+			nextPrecopy:  nil,
+			startCutover: true,
+		},
+		{
+			name:         "cutover due, precopy not due yet",
+			cutover:      min(-1 * time.Minute),
+			nextPrecopy:  min(10 * time.Minute),
+			startCutover: true,
+		},
+		{
+			name:        "no cutover, precopy due",
+			cutover:     nil,
+			nextPrecopy: min(-1 * time.Minute),
+			runPrecopy:  true,
+		},
+		{
+			name:        "no cutover, precopy not due",
+			cutover:     nil,
+			nextPrecopy: min(10 * time.Minute),
+		},
+		{
+			name:        "cutover in the future, precopy due",
+			cutover:     min(10 * time.Minute),
+			nextPrecopy: min(-1 * time.Minute),
+			runPrecopy:  true,
+		},
+		{
+			name:        "cutover in the future, precopy not due",
+			cutover:     min(10 * time.Minute),
+			nextPrecopy: min(20 * time.Minute),
+		},
+		{
+			name:        "cutover and precopy due at the same time, precopy runs first",
+			cutover:     min(-1 * time.Minute),
+			nextPrecopy: min(-1 * time.Minute),
+			runPrecopy:  true,
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			runPrecopy, startCutover := pausedWarmAction(c.cutover, c.nextPrecopy, now)
+			if runPrecopy != c.runPrecopy {
+				t.Errorf("runPrecopy = %v, want %v", runPrecopy, c.runPrecopy)
+			}
+			if startCutover != c.startCutover {
+				t.Errorf("startCutover = %v, want %v", startCutover, c.startCutover)
+			}
+		})
+	}
+}
