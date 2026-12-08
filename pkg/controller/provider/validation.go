@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/kubev2v/forklift/pkg/controller/ova"
 	"github.com/kubev2v/forklift/pkg/controller/provider/container"
 	hypervCollector "github.com/kubev2v/forklift/pkg/controller/provider/container/hyperv"
+	ocpCollector "github.com/kubev2v/forklift/pkg/controller/provider/container/ocp"
 	vsphereCollector "github.com/kubev2v/forklift/pkg/controller/provider/container/vsphere"
 	vsphere "github.com/kubev2v/forklift/pkg/controller/provider/model/vsphere"
 	providervalidation "github.com/kubev2v/forklift/pkg/controller/provider/validation"
@@ -1452,6 +1454,73 @@ func (r *Reconciler) ValidateHyperVSettings(provider *api.Provider) error {
 	}
 
 	provider.Status.DeleteCondition(SettingsNotValid)
+	return nil
+}
+
+// reviewOCPRBAC builds a client with the provider's own credentials and
+// reviews the effective permissions of its service account. Declared as a
+// var so it can be overridden in tests (mirrors discoveryClientForProvider).
+var reviewOCPRBAC = func(provider *api.Provider, secret *core.Secret) (missing []string, checked bool, err error) {
+	cfg := ocp.RestCfg(provider, secret)
+	if cfg == nil {
+		return nil, false, nil
+	}
+	return ocpCollector.CheckPermissions(cfg)
+}
+
+// ValidateOCPRBAC checks that the service account of an OpenShift provider
+// holds the permissions MTV needs on the remote cluster. A missing
+// permission is reported as a non-blocking warning condition so that a
+// misconfigured provider fails at validation time with an actionable
+// message instead of part-way through a migration (for example at 0%
+// initialization, where the plan controller lists leftover pods and jobs in
+// the target namespace) with an RBAC Forbidden error.
+func (r *Reconciler) ValidateOCPRBAC(provider *api.Provider, secret *core.Secret) error {
+	if provider.Type() != api.OpenShift {
+		return nil
+	}
+	// The host provider is the cluster Forklift already runs on.
+	if provider.IsHost() {
+		return nil
+	}
+	// Only meaningful once we know the remote cluster is reachable.
+	if provider.Status.HasBlockerCondition() || !provider.Status.HasCondition(ConnectionTestSucceeded) {
+		return nil
+	}
+
+	missing, checked, err := reviewOCPRBAC(provider, secret)
+	if err != nil {
+		// The rules review itself failed (transient API error); skip the
+		// check rather than blocking provider validation on it.
+		r.Log.Error(err, "Failed to review OpenShift provider permissions.",
+			"provider", path.Join(provider.Namespace, provider.Name))
+		return nil
+	}
+	if !checked {
+		return nil
+	}
+
+	if len(missing) == 0 {
+		provider.Status.DeleteCondition(InsufficientPrivileges)
+		return nil
+	}
+
+	provider.Status.SetCondition(
+		libcnd.Condition{
+			Type:     InsufficientPrivileges,
+			Status:   True,
+			Reason:   "PermissionsNotGranted",
+			Category: Warn,
+			Message: fmt.Sprintf(
+				"The OpenShift provider service account is missing %d permission(s) "+
+					"required for migration; migrations are likely to fail with "+
+					"RBAC Forbidden errors. See the suggestion field in the "+
+					"Provider's YAML for details.",
+				len(missing)),
+			Suggestion: ocpCollector.FormatMissing(missing),
+			Items:      missing,
+		})
+
 	return nil
 }
 
