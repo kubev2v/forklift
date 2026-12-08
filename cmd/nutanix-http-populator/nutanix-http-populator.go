@@ -270,7 +270,8 @@ func downloadOnce(ctx context.Context, cfg *config, progress *prometheus.GaugeVe
 		resp.StatusCode, time.Since(start).Round(time.Millisecond),
 		resp.Header.Get("Content-Length"), resp.Header.Get("Transfer-Encoding"))
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		body, _ := io.ReadAll(io.LimitReader(
+			&idleReader{r: resp.Body, idle: httpBodyIdleTimeout}, 512))
 		return fmt.Errorf("download failed: status=%d body=%q", resp.StatusCode, string(body))
 	}
 
@@ -383,10 +384,14 @@ func isRetryable(err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	// Parent cancel must not retry. ResponseHeaderTimeout (Go 1.26+) and
+	// similar phase deadlines surface as context.DeadlineExceeded and should.
+	if errors.Is(err, context.Canceled) {
 		return false
 	}
-	if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, errBodyIdleTimeout) {
+	if errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, errBodyIdleTimeout) ||
+		errors.Is(err, context.DeadlineExceeded) {
 		return true
 	}
 	var netErr net.Error

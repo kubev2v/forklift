@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"testing"
 )
@@ -70,4 +71,19 @@ func TestEntityDownloadFallback(t *testing.T) {
 			t.Fatal("v3 /file must not fall back")
 		}
 	})
+}
+
+func TestIsRetryable(t *testing.T) {
+	if isRetryable(context.Canceled) {
+		t.Fatal("context.Canceled must not retry")
+	}
+	if !isRetryable(context.DeadlineExceeded) {
+		t.Fatal("context.DeadlineExceeded (response-header timeout) must retry")
+	}
+	if !isRetryable(errBodyIdleTimeout) {
+		t.Fatal("body idle timeout must retry")
+	}
+	if isRetryable(nil) {
+		t.Fatal("nil must not retry")
+	}
 }
