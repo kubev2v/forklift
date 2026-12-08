@@ -1485,7 +1485,7 @@ func (r *Builder) nfsPopulatorVolumes(vmRef ref.Ref, annotations map[string]stri
 		pvcAnnotations[planbase.AnnDiskSource] = disk.UUID
 
 		storageClass := destination.StorageClass
-		accessModes, volumeMode, err := utils.GetVolumeAndAccessMode(r.Destination.Client, storageClass)
+		accessModes, volumeMode, err := r.resolvePopulatorPVCModes(destination)
 		if err != nil {
 			return nil, liberr.Wrap(err, "storageClass", storageClass)
 		}
@@ -1706,7 +1706,7 @@ func (r *Builder) httpPopulatorVolumes(vmRef ref.Ref, annotations map[string]str
 		name := fmt.Sprintf("nhvp-%x", sum[:12])
 
 		storageClass := destination.StorageClass
-		accessModes, volumeMode, err := utils.GetVolumeAndAccessMode(r.Destination.Client, storageClass)
+		accessModes, volumeMode, err := r.resolvePopulatorPVCModes(destination)
 		if err != nil {
 			return nil, liberr.Wrap(err, "storageClass", storageClass)
 		}
@@ -1910,6 +1910,31 @@ func ensureRoleBindingSubject(binding *rbacv1.RoleBinding, subject rbacv1.Subjec
 		}
 	}
 	binding.Subjects = append(binding.Subjects, subject)
+}
+
+// resolvePopulatorPVCModes keeps explicit storage-map AccessMode/VolumeMode
+// and fills any unspecified mode from the StorageProfile. When the map
+// supplies both modes, the profile is not required.
+func (r *Builder) resolvePopulatorPVCModes(
+	destination api.DestinationStorage,
+) ([]core.PersistentVolumeAccessMode, *core.PersistentVolumeMode, error) {
+	if destination.AccessMode != "" && destination.VolumeMode != "" {
+		volumeMode := destination.VolumeMode
+		return []core.PersistentVolumeAccessMode{destination.AccessMode}, &volumeMode, nil
+	}
+	accessModes, volumeMode, err := utils.GetVolumeAndAccessMode(
+		r.Destination.Client, destination.StorageClass)
+	if err != nil {
+		return nil, nil, err
+	}
+	if destination.AccessMode != "" {
+		accessModes = []core.PersistentVolumeAccessMode{destination.AccessMode}
+	}
+	if destination.VolumeMode != "" {
+		vm := destination.VolumeMode
+		volumeMode = &vm
+	}
+	return accessModes, volumeMode, nil
 }
 
 // ensureHTTPPopulatorLeaseRBAC creates the populator ServiceAccount and lease

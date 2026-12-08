@@ -26,6 +26,9 @@ const (
 	minLeaseDuration     = leaseRenewInterval + 2*time.Second
 	leaseCleanupBound    = 10 * time.Second
 	leaseRenewTimeout    = 5 * time.Second
+	// Time reserved so workCancel can stop the download before another
+	// worker may take over an expired slot.
+	leaseRenewStopMargin = 500 * time.Millisecond
 )
 
 // downloadLeaseLocker limits concurrent Nutanix HTTP downloads with the same
@@ -206,9 +209,32 @@ func (h *downloadLeaseLocker) execute(
 		for {
 			select {
 			case <-ticker.C:
+				if lease.Spec.RenewTime == nil || lease.Spec.LeaseDurationSeconds == nil {
+					workCancel()
+					select {
+					case renewalErrors <- fmt.Errorf("download lease missing renew metadata"):
+					default:
+					}
+					return
+				}
+				confirmedExpiry := lease.Spec.RenewTime.Add(
+					time.Duration(*lease.Spec.LeaseDurationSeconds) * time.Second)
+				renewDeadline := confirmedExpiry.Add(-leaseRenewStopMargin)
+				timeout := time.Until(renewDeadline)
+				if timeout <= 0 {
+					workCancel()
+					select {
+					case renewalErrors <- fmt.Errorf("download lease expired before renewal"):
+					default:
+					}
+					return
+				}
+				if timeout > leaseRenewTimeout {
+					timeout = leaseRenewTimeout
+				}
 				now := metav1.NewMicroTime(time.Now())
 				lease.Spec.RenewTime = &now
-				rctx, rcancel := context.WithTimeout(renewCtx, leaseRenewTimeout)
+				rctx, rcancel := context.WithTimeout(renewCtx, timeout)
 				updated, err := leaseClient.Update(rctx, lease, metav1.UpdateOptions{})
 				rcancel()
 				if err != nil {
