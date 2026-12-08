@@ -178,10 +178,72 @@ func (h *downloadLeaseLocker) tryAcquireSlot(
 }
 
 func (h *downloadLeaseLocker) expired(lease *coordinationv1.Lease) bool {
-	if lease.Spec.RenewTime == nil || lease.Spec.LeaseDurationSeconds == nil {
+	expiry, ok := confirmedExpiry(lease)
+	if !ok {
 		return false
 	}
-	return time.Now().After(lease.Spec.RenewTime.Add(time.Duration(*lease.Spec.LeaseDurationSeconds) * time.Second))
+	return time.Now().After(expiry)
+}
+
+func confirmedExpiry(lease *coordinationv1.Lease) (time.Time, bool) {
+	if lease == nil || lease.Spec.RenewTime == nil || lease.Spec.LeaseDurationSeconds == nil {
+		return time.Time{}, false
+	}
+	return lease.Spec.RenewTime.Add(time.Duration(*lease.Spec.LeaseDurationSeconds) * time.Second), true
+}
+
+// renewNow extends the lease, bounding the API call by the last confirmed
+// expiry so a stalled Update cannot outlive the slot.
+func (h *downloadLeaseLocker) renewNow(
+	ctx context.Context,
+	leaseClient coordinationclientv1.LeaseInterface,
+	lease *coordinationv1.Lease,
+) (*coordinationv1.Lease, error) {
+	expiry, ok := confirmedExpiry(lease)
+	if !ok {
+		return nil, fmt.Errorf("download lease missing renew metadata")
+	}
+	timeout := time.Until(expiry.Add(-leaseRenewStopMargin))
+	if timeout <= 0 {
+		return nil, fmt.Errorf("download lease expired before renewal")
+	}
+	if timeout > leaseRenewTimeout {
+		timeout = leaseRenewTimeout
+	}
+	now := metav1.NewMicroTime(time.Now())
+	lease.Spec.RenewTime = &now
+	rctx, rcancel := context.WithTimeout(ctx, timeout)
+	defer rcancel()
+	updated, err := leaseClient.Update(rctx, lease, metav1.UpdateOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("failed to renew download lease: %w", err)
+	}
+	return updated, nil
+}
+
+// ensureLeaseLead renews once before work when a slow acquire left too
+// little lifetime to survive until the first renewal tick.
+func (h *downloadLeaseLocker) ensureLeaseLead(
+	ctx context.Context,
+	leaseClient coordinationclientv1.LeaseInterface,
+	lease *coordinationv1.Lease,
+) (*coordinationv1.Lease, error) {
+	expiry, ok := confirmedExpiry(lease)
+	if !ok {
+		return nil, fmt.Errorf("download lease missing renew metadata")
+	}
+	if time.Until(expiry) >= h.renewInterval+leaseRenewStopMargin {
+		return lease, nil
+	}
+	updated, err := h.renewNow(ctx, leaseClient, lease)
+	if err != nil {
+		return nil, err
+	}
+	expiry, ok = confirmedExpiry(updated)
+	if !ok || time.Until(expiry) <= leaseRenewStopMargin {
+		return nil, fmt.Errorf("download lease has no usable lifetime after renewal")
+	}
+	return updated, nil
 }
 
 func (h *downloadLeaseLocker) execute(
@@ -193,6 +255,10 @@ func (h *downloadLeaseLocker) execute(
 	work func(context.Context) error,
 ) error {
 	log := klog.Background().WithName("nutanix-http").WithName("lease")
+	lease, err := h.ensureLeaseLead(ctx, leaseClient, lease)
+	if err != nil {
+		return err
+	}
 	workCtx, workCancel := context.WithCancel(ctx)
 	defer workCancel()
 	renewCtx, renewCancel := context.WithCancel(ctx)
@@ -206,10 +272,34 @@ func (h *downloadLeaseLocker) execute(
 		defer renewWG.Done()
 		ticker := time.NewTicker(h.renewInterval)
 		defer ticker.Stop()
+		expiry, ok := confirmedExpiry(lease)
+		if !ok {
+			workCancel()
+			select {
+			case renewalErrors <- fmt.Errorf("download lease missing renew metadata"):
+			default:
+			}
+			return
+		}
+		// Cancel work at the last confirmed expiry even if the renew tick
+		// has not fired yet.
+		expiryTimer := time.NewTimer(time.Until(expiry.Add(-leaseRenewStopMargin)))
+		defer expiryTimer.Stop()
 		for {
 			select {
 			case <-ticker.C:
-				if lease.Spec.RenewTime == nil || lease.Spec.LeaseDurationSeconds == nil {
+				updated, renewErr := h.renewNow(renewCtx, leaseClient, lease)
+				if renewErr != nil {
+					workCancel()
+					select {
+					case renewalErrors <- renewErr:
+					default:
+					}
+					return
+				}
+				lease = updated
+				next, nextOK := confirmedExpiry(lease)
+				if !nextOK {
 					workCancel()
 					select {
 					case renewalErrors <- fmt.Errorf("download lease missing renew metadata"):
@@ -217,35 +307,20 @@ func (h *downloadLeaseLocker) execute(
 					}
 					return
 				}
-				confirmedExpiry := lease.Spec.RenewTime.Add(
-					time.Duration(*lease.Spec.LeaseDurationSeconds) * time.Second)
-				renewDeadline := confirmedExpiry.Add(-leaseRenewStopMargin)
-				timeout := time.Until(renewDeadline)
-				if timeout <= 0 {
-					workCancel()
+				if !expiryTimer.Stop() {
 					select {
-					case renewalErrors <- fmt.Errorf("download lease expired before renewal"):
+					case <-expiryTimer.C:
 					default:
 					}
-					return
 				}
-				if timeout > leaseRenewTimeout {
-					timeout = leaseRenewTimeout
+				expiryTimer.Reset(time.Until(next.Add(-leaseRenewStopMargin)))
+			case <-expiryTimer.C:
+				workCancel()
+				select {
+				case renewalErrors <- fmt.Errorf("download lease expired before renewal"):
+				default:
 				}
-				now := metav1.NewMicroTime(time.Now())
-				lease.Spec.RenewTime = &now
-				rctx, rcancel := context.WithTimeout(renewCtx, timeout)
-				updated, err := leaseClient.Update(rctx, lease, metav1.UpdateOptions{})
-				rcancel()
-				if err != nil {
-					workCancel()
-					select {
-					case renewalErrors <- fmt.Errorf("failed to renew download lease: %w", err):
-					default:
-					}
-					return
-				}
-				lease = updated
+				return
 			case <-renewCtx.Done():
 				return
 			case <-workDone:
