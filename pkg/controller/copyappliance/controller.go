@@ -118,7 +118,7 @@ func (r Reconciler) Reconcile(ctx context.Context, request reconcile.Request) (r
 		switch appliance.Status.Phase {
 		case api.PhaseReleaseDisks, api.PhaseWaitForReleaseDisks,
 			api.PhaseAttachDisks, api.PhaseWaitForAttachDisks,
-			api.PhaseRestartOrchestrator,
+			api.PhaseShutdownGuest, api.PhaseWaitForShutdown, api.PhasePowerOn, api.PhaseWaitForPowerOn,
 			api.PhaseDeployCompleted, api.PhaseReleased:
 			reQ, err = r.Export(ctx, appliance)
 		case api.PhaseWaitForExports:

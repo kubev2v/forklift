@@ -28,7 +28,6 @@ if [[ -x "${toolbox}" ]]; then
 		"${toolbox}" info update network || true
 fi
 
-systemctl try-restart copy-appliance-template-vmtoolsd.service || true
 mkdir -p "$(dirname "${stamp}")"
 touch "${stamp}"
 exit 0

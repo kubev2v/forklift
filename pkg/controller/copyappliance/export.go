@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/vmware/govmomi/vim25/types"
+
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
 	"github.com/kubev2v/forklift/pkg/controller/base"
 	libcnd "github.com/kubev2v/forklift/pkg/lib/condition"
@@ -88,7 +90,8 @@ func (r *ExportRunner) itinerary() *libitr.Itinerary {
 			Pipeline: libitr.Pipeline{
 				{Name: api.PhaseAttachDisks},
 				{Name: api.PhaseWaitForAttachDisks},
-				{Name: api.PhaseRestartOrchestrator},
+				{Name: api.PhasePowerOn},
+				{Name: api.PhaseWaitForPowerOn},
 				{Name: api.PhaseWaitForExports},
 				{Name: api.PhaseDeployCompleted},
 			},
@@ -97,6 +100,8 @@ func (r *ExportRunner) itinerary() *libitr.Itinerary {
 	return &libitr.Itinerary{
 		Name: "Release",
 		Pipeline: libitr.Pipeline{
+			{Name: api.PhaseShutdownGuest},
+			{Name: api.PhaseWaitForShutdown},
 			{Name: api.PhaseReleaseDisks},
 			{Name: api.PhaseWaitForReleaseDisks},
 			{Name: api.PhaseReleased},
@@ -112,96 +117,88 @@ func (r *ExportRunner) NextPhase() {
 	nextPhase(r.context.Appliance, r.itinerary())
 }
 
-// execute runs the phase the appliance is on and reports how long to wait
-// before running the next one. A step that advances the phase asks for no wait:
-// writing the new phase to the status fires the watch, which brings the next
-// pass back at once. A step still waiting names the interval it wants to be
-// polled at, and those are deliberately slow because each pass costs a vCenter
-// session.
+// execute performs one export or release step and returns the requeue delay.
 func (r *ExportRunner) execute(ctx context.Context) (reQ time.Duration, err error) {
-	phase := r.context.Appliance.Status.Phase
-	switch phase {
-	case api.PhaseReleaseDisks:
-		detachVM := r.context.VM(r.context.Appliance.Status.MoRef)
-		detachTask, detachErr := r.context.DetachAttachedDisks(ctx, detachVM)
-		if detachErr != nil {
-			err = detachErr
-			return
+	a := r.context.Appliance
+	vm := r.context.VM(a.Status.MoRef)
+	switch a.Status.Phase {
+	case api.PhaseShutdownGuest:
+		state, err := vm.PowerState(ctx)
+		if err != nil {
+			return 0, liberr.Wrap(err)
 		}
-		r.context.SetTask(detachTask)
+		if state != types.VirtualMachinePowerStatePoweredOff {
+			err = vm.ShutdownGuest(ctx)
+			if err != nil {
+				return 0, liberr.Wrap(err)
+			}
+		}
+		r.NextPhase()
+	case api.PhaseWaitForShutdown:
+		state, err := vm.PowerState(ctx)
+		if err != nil {
+			return 0, liberr.Wrap(err)
+		}
+		if state != types.VirtualMachinePowerStatePoweredOff {
+			return base.SlowReQ, nil
+		}
+		r.NextPhase()
+	case api.PhaseReleaseDisks:
+		task, err := r.context.DetachAttachedDisks(ctx, vm)
+		if err != nil {
+			return 0, err
+		}
+		r.context.SetTask(task)
 		r.NextPhase()
 	case api.PhaseWaitForReleaseDisks:
-		done, _, waitErr := r.context.WaitForTask(ctx)
-		if waitErr != nil {
-			err = waitErr
-			return
+		done, _, err := r.context.WaitForTask(ctx)
+		if err != nil || !done {
+			return base.SlowReQ, err
 		}
-		if !done {
-			// A vSphere task, which settles in seconds.
-			reQ = base.SlowReQ
-			return
-		}
-		r.context.Appliance.Status.Exports = nil
+		a.Status.Exports = nil
 		r.NextPhase()
-		// Ready must be set on this pass: the reconciler idles on Released.
-		r.context.Appliance.Status.SetCondition(libcnd.Condition{
-			Type:     libcnd.Ready,
-			Status:   libcnd.True,
-			Category: libcnd.Required,
-			Message:  "Copy appliance disks have been released.",
-		})
+		r.setReady(disksReleased)
 	case api.PhaseAttachDisks:
-		attachVM := r.context.VM(r.context.Appliance.Status.MoRef)
-		attachTask, attachErr := r.context.AttachDisks(ctx, attachVM)
-		if attachErr != nil {
-			err = attachErr
-			return
+		task, err := r.context.AttachDisks(ctx, vm)
+		if err != nil {
+			return 0, err
 		}
-		r.context.SetTask(attachTask)
+		r.context.SetTask(task)
 		r.NextPhase()
 	case api.PhaseWaitForAttachDisks:
-		done, _, waitErr := r.context.WaitForTask(ctx)
-		if waitErr != nil {
-			err = waitErr
-			return
+		done, _, err := r.context.WaitForTask(ctx)
+		if err != nil || !done {
+			return base.SlowReQ, err
 		}
-		if done {
-			r.NextPhase()
-			return
+		r.NextPhase()
+	case api.PhasePowerOn:
+		state, err := vm.PowerState(ctx)
+		if err != nil {
+			return 0, liberr.Wrap(err)
 		}
-		// A vSphere task, which settles in seconds.
-		reQ = base.SlowReQ
-	case api.PhaseRestartOrchestrator:
-		address, ok := r.context.Appliance.Address()
-		if !ok {
-			err = liberr.New(
-				"the appliance reports no address to reach it on",
-				"appliance", r.context.Appliance.Name)
-			return
+		if state != types.VirtualMachinePowerStatePoweredOn {
+			task, err := vm.PowerOn(ctx)
+			if err != nil {
+				return 0, liberr.Wrap(err)
+			}
+			r.context.SetTask(task)
 		}
-		orch, ready, loginErr := NewOrchestrator(ctx, r.context)
-		if loginErr != nil {
-			err = loginErr
-			return
+		r.NextPhase()
+	case api.PhaseWaitForPowerOn:
+		done, _, err := r.context.WaitForTask(ctx)
+		if err != nil || !done {
+			return base.SlowReQ, err
 		}
-		if !ready {
-			r.context.Log.Info("The appliance is not answering on SSH yet.", "address", address)
-			// Waiting on sshd, which is seconds away on an appliance that was
-			// answering a moment ago.
-			reQ = base.SlowReQ
-			return
+		addresses, err := r.context.GuestAddresses(ctx, vm)
+		if err != nil || len(addresses) == 0 {
+			return base.LongReQ, err
 		}
-		defer func() {
-			_ = orch.Close()
-		}()
-		done, restartErr := orch.Restart()
-		if restartErr != nil {
-			err = restartErr
-			return
-		}
-		if !done {
-			reQ = base.SlowReQ
-			return
+		previous, _ := a.Address()
+		a.Status.Addresses = addresses
+		if addresses[0].IP != previous {
+			// The NBD server certificate must include the new guest IP.
+			a.Status.Phase = api.PhaseSetupAppliance
+			return 0, nil
 		}
 		r.NextPhase()
 	case api.PhaseWaitForExports:
@@ -214,31 +211,33 @@ func (r *ExportRunner) execute(ctx context.Context) (reQ time.Duration, err erro
 			r.NextPhase()
 			// Ready must be set on this pass: the reconciler idles on
 			// DeployCompleted, so the case below would never run.
-			r.context.Appliance.Status.SetCondition(libcnd.Condition{
-				Type:     libcnd.Ready,
-				Status:   libcnd.True,
-				Category: libcnd.Required,
-				Message:  "Copy appliance disk export has succeeded.",
-			})
+			r.setReady(disksExported)
 			return
 		}
 		// Waiting on the guest to enumerate its disks and start an exporter
 		// for each, which is tens of seconds. Polling that at the task cadence
 		// buys nothing but vCenter logins.
 		reQ = base.LongReQ
-	case api.PhaseReleased, api.PhaseDeployCompleted:
-		msg := "Copy appliance disk export has succeeded."
-		if phase == api.PhaseReleased {
-			msg = "Copy appliance disks have been released."
-		}
-		r.context.Appliance.Status.SetCondition(libcnd.Condition{
-			Type:     libcnd.Ready,
-			Status:   libcnd.True,
-			Category: libcnd.Required,
-			Message:  msg,
-		})
+	case api.PhaseReleased:
+		r.setReady(disksReleased)
+	case api.PhaseDeployCompleted:
+		r.setReady(disksExported)
 	default:
-		err = liberr.New("unexpected phase for export", "phase", phase)
+		err = liberr.New("unexpected phase for export", "phase", a.Status.Phase)
 	}
 	return
+}
+
+const (
+	disksReleased = "Copy appliance disks have been released."
+	disksExported = "Copy appliance disk export has succeeded."
+)
+
+func (r *ExportRunner) setReady(message string) {
+	r.context.Appliance.Status.SetCondition(libcnd.Condition{
+		Type:     libcnd.Ready,
+		Status:   libcnd.True,
+		Category: libcnd.Required,
+		Message:  message,
+	})
 }

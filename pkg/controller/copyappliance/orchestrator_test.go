@@ -21,30 +21,15 @@ import (
 )
 
 var _ = Describe("Orchestrator", func() {
-	It("checks discovery and restarts the unit", func() {
-		t := GinkgoTB()
-		_, server, orch := orchestratorLogin(t)
-		done, err := orch.Restart()
-		Expect(err).NotTo(HaveOccurred())
-		Expect(done).To(BeTrue())
-		want := []string{
-			"/usr/local/bin/nbd-orchestrator -check-disks=2",
-			"systemctl reset-failed " + orchestratorUnit + " && systemctl restart " + orchestratorUnit,
-		}
-		Expect(server.Ran()).To(Equal(want))
-	})
-
-	It("propagates a refused SSH session during activation and restart", func() {
+	It("propagates a refused SSH session during activation", func() {
 		t := GinkgoTB()
 		_, server, orch := orchestratorLogin(t)
 		server.mutex.Lock()
 		server.rejectSession = true
 		server.mutex.Unlock()
-		for _, run := range []func() (bool, error){orch.EnsureStarted, orch.Restart} {
-			done, err := run()
-			Expect(err).To(HaveOccurred())
-			Expect(done).To(BeFalse())
-		}
+		done, err := orch.EnsureStarted()
+		Expect(err).To(HaveOccurred())
+		Expect(done).To(BeFalse())
 	})
 })
 
