@@ -624,7 +624,11 @@ func (c *Client) vmAPI(object interface{}, opts interface{}) (err error) {
 			var ext struct {
 				TaskState *string `json:"OS-EXT-STS:task_state"`
 			}
-			if extErr := result.ExtractInto(&ext); extErr == nil && ext.TaskState != nil {
+			if extErr := result.ExtractInto(&ext); extErr != nil {
+				err = liberr.Wrap(extErr, "failed to decode the VM task state", "ID", ID)
+				return
+			}
+			if ext.TaskState != nil {
 				object.TaskState = *ext.TaskState
 			}
 		case *VMCreateOpts:
