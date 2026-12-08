@@ -8,11 +8,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -104,70 +102,24 @@ echo '{"blockdevices":[{"name":"root","type":"disk","mountpoint":"/"}]}'
 		Expect(disks[0].Port).To(Equal(f.cfg.basePort + 1))
 	})
 
-	It("rechecks identity before restoring a failed export", func() {
+	It("withdraws a failed export and keeps serving the other disk", func() {
 		t := GinkgoTB()
 		f := newGuest(t)
 		f.installWrapper(t)
-		var replaced atomic.Bool
-		restore := make(chan struct{}, 1)
-		path := f.devices[0].Path
-		checked := make(chan struct{}, 1)
-		discover := func(ctx context.Context, paths ...string) ([]blockdev.Device, error) {
-			devices := slices.Clone(f.devices)
-			if replaced.Load() {
-				select {
-				case <-restore:
-					// The original path can return while discovery is running.
-					replaced.Store(false)
-					return devices, os.Rename(path+".original", path)
-				default:
-				}
-				devices[0].WWID = "replacement-at-the-same-path"
-				select {
-				case checked <- struct{}{}:
-				default:
-				}
-			}
-			return devices, nil
-		}
-		f.start(t, discover)
+		f.start(t, f.discover)
 		f.await(t, 2)
-		Expect(os.Rename(path, path+".original")).To(Succeed())
-		Expect(os.WriteFile(path, []byte("other disk"), 0600)).To(Succeed())
-		replaced.Store(true)
 		Expect(syscall.Kill(f.pid(t, f.cfg.basePort), syscall.SIGKILL)).To(Succeed())
-		// Two rediscoveries give the supervisor a chance to act on the first result.
-		for range 2 {
-			select {
-			case <-checked:
-			case <-time.After(5 * time.Second):
-				t.Fatal("disk identity was not rechecked")
-			}
-		}
 		disks := f.await(t, 1)
 		Expect(disks[0].WWID).To(Equal("wwn-1"))
 		uri := fmt.Sprintf("nbd://127.0.0.1:%d", disks[0].Port)
 		Expect(exec.CommandContext(t.Context(), "nbdcopy", uri, "-").Output()).To(Equal([]byte("second disk")))
-		restore <- struct{}{}
-		disks = f.await(t, 2)
-		Expect(disks[0].Port).To(Equal(f.cfg.basePort))
-		Expect(disks[0].WWID).To(Equal("wwn-0"))
-		uri = fmt.Sprintf("nbd://127.0.0.1:%d", disks[0].Port)
-		Expect(exec.CommandContext(t.Context(), "nbdcopy", uri, "-").Output()).To(Equal([]byte("first disk")))
 	})
 
 	It("rejects a disk replaced before the first open", func() {
 		t := GinkgoTB()
 		f := newGuest(t)
-		var calls atomic.Int32
-		f.start(t, func(ctx context.Context, paths ...string) ([]blockdev.Device, error) {
-			devices := slices.Clone(f.devices)
-			if calls.Add(1) == 1 {
-				// Hotplug after the inventory was collected but before the first open.
-				return devices, os.Rename(devices[1].Path, devices[0].Path)
-			}
-			devices[0].WWID = "replacement"
-			return devices, nil
+		f.start(t, func(context.Context) ([]blockdev.Device, error) {
+			return f.devices, os.Rename(f.devices[1].Path, f.devices[0].Path)
 		})
 		f.await(t, 0)
 		Consistently(func() ([]announce.Export, error) {
@@ -175,43 +127,13 @@ echo '{"blockdevices":[{"name":"root","type":"disk","mountpoint":"/"}]}'
 		}, time.Second).Should(BeEmpty())
 	})
 
-	It("does not retry a path-only identity", func() {
+	It("reaps children before restarting", func() {
 		t := GinkgoTB()
 		f := newGuest(t)
 		f.installWrapper(t)
-		f.devices[0].WWID = f.devices[0].Path
-		f.start(t, f.discover)
-		f.await(t, 2)
-		Expect(syscall.Kill(f.pid(t, f.cfg.basePort), syscall.SIGKILL)).To(Succeed())
-		f.await(t, 1)
-		// A retry on the usual interval must not re-publish this device name.
-		time.Sleep(2 * retryDelay)
-		Expect(f.await(t, 1)[0].WWID).To(Equal("wwn-1"))
-	})
-
-	It("cancels retries and reaps children before restarting", func() {
-		t := GinkgoTB()
-		f := newGuest(t)
-		f.installWrapper(t)
-		var retry atomic.Bool
-		checking := make(chan struct{})
-		stop := f.start(t, func(ctx context.Context, paths ...string) ([]blockdev.Device, error) {
-			if retry.Load() {
-				close(checking)
-				<-ctx.Done()
-				return nil, ctx.Err()
-			}
-			return f.devices, nil
-		})
+		stop := f.start(t, f.discover)
 		f.await(t, 2)
 		first, second := f.pid(t, f.cfg.basePort), f.pid(t, f.cfg.basePort+1)
-		retry.Store(true)
-		Expect(syscall.Kill(first, syscall.SIGKILL)).To(Succeed())
-		select {
-		case <-checking:
-		case <-time.After(5 * time.Second):
-			t.Fatal("disk retry did not begin")
-		}
 		stop()
 		for _, pid := range []int{first, second} {
 			Expect(syscall.Kill(pid, 0)).To(MatchError(syscall.ESRCH))
@@ -318,7 +240,7 @@ func newGuest(t testing.TB) *guest {
 	return f
 }
 
-func (f *guest) discover(context.Context, ...string) ([]blockdev.Device, error) {
+func (f *guest) discover(context.Context) ([]blockdev.Device, error) {
 	return f.devices, nil
 }
 

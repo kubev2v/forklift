@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"strconv"
 
 	"golang.org/x/crypto/ssh"
 
@@ -39,10 +38,6 @@ func (r *Orchestrator) Close() error {
 // EnsureStarted configures and starts the baked service. A lost SSH reply
 // returns done=false so the next pass can check the guest again.
 func (r *Orchestrator) EnsureStarted() (done bool, err error) {
-	ready, err := r.disksEnumerated()
-	if err != nil || !ready {
-		return false, err
-	}
 	ip := net.ParseIP(r.ssh.Address)
 	if ip == nil {
 		return false, liberr.New("invalid guest IP", "address", r.ssh.Address)
@@ -112,28 +107,4 @@ func (r *Orchestrator) retryOnDisconnect(err error) (bool, error) {
 		return false, nil
 	}
 	return err == nil, err
-}
-
-// disksEnumerated waits for guest discovery after vCenter has attached the source disks.
-func (r *Orchestrator) disksEnumerated() (ready bool, err error) {
-	count := len(r.context.Appliance.Spec.AttachDisks)
-	if count == 0 {
-		return true, nil
-	}
-	err = r.ssh.RunCommand("/usr/local/bin/nbd-orchestrator -check-disks=" + strconv.Itoa(count))
-	if exitStatus(err) == 75 {
-		return false, nil
-	}
-	return r.retryOnDisconnect(err)
-}
-
-// Restart reloads the supervisor once the guest has enumerated the attached disks.
-func (r *Orchestrator) Restart() (done bool, err error) {
-	done, err = r.disksEnumerated()
-	if err != nil || !done {
-		return
-	}
-	err = r.ssh.RunCommand("systemctl reset-failed " + orchestratorUnit + " && systemctl restart " + orchestratorUnit)
-	done, err = r.retryOnDisconnect(err)
-	return
 }

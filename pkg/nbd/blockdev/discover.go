@@ -37,10 +37,9 @@ type lsblkNode struct {
 	Children   []lsblkNode `json:"children"`
 }
 
-// Discover returns eligible disks, optionally limiting lsblk to the given device paths.
-func Discover(ctx context.Context, paths ...string) ([]Device, error) {
-	args := []string{"-J", "-b", "-p", "-o", "NAME,TYPE,RO,SIZE,MOUNTPOINT"}
-	out, err := exec.CommandContext(ctx, "lsblk", append(args, paths...)...).Output()
+// Discover returns the eligible disks in SCSI address order.
+func Discover(ctx context.Context) ([]Device, error) {
+	out, err := exec.CommandContext(ctx, "lsblk", "-J", "-b", "-p", "-o", "NAME,TYPE,RO,SIZE,MOUNTPOINT").Output()
 	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) && len(bytes.TrimSpace(ee.Stderr)) > 0 {

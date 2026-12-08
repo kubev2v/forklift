@@ -374,15 +374,16 @@ func (r *BaseMigrator) warmCopyApplianceItinerary() *libitr.Itinerary {
 			{Name: api.PhaseCreateDataVolumes},
 			// Precopy loop start
 			{Name: api.PhaseCopyDisks},
-			{Name: api.PhaseCopyingPaused},
 			{Name: api.PhaseReleaseCopyAppliance},
 			{Name: api.PhaseWaitForCopyApplianceReleased},
+			{Name: api.PhaseCopyingPaused},
 			{Name: api.PhaseRemovePreviousSnapshot, All: VSphere},
 			{Name: api.PhaseWaitForPreviousSnapshotRemoval, All: VSphere},
-			{Name: api.PhaseRefreshCopyAppliance},
-			{Name: api.PhaseWaitForRefreshedCopyAppliance},
 			{Name: api.PhaseCreateSnapshot},
 			{Name: api.PhaseWaitForSnapshot},
+			// The source VM must be writing to the snapshot delta before the appliance opens the base VMDK.
+			{Name: api.PhaseRefreshCopyAppliance},
+			{Name: api.PhaseWaitForRefreshedCopyAppliance},
 			{Name: api.PhaseStoreSnapshotDeltas, All: VSphere},
 			{Name: api.PhaseAddCheckpoint},
 			// Precopy loop end

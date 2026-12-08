@@ -10,6 +10,7 @@ import (
 	libcnd "github.com/kubev2v/forklift/pkg/lib/condition"
 	liberr "github.com/kubev2v/forklift/pkg/lib/error"
 	libitr "github.com/kubev2v/forklift/pkg/lib/itinerary"
+	"github.com/vmware/govmomi/vim25/mo"
 	"github.com/vmware/govmomi/vim25/types"
 )
 
@@ -236,22 +237,25 @@ func (r *DeployRunner) WaitForClone(ctx context.Context) (done bool, err error) 
 	return
 }
 
-// WaitForNetwork reports whether the appliance can be reached, and records the
-// addresses the guest reports itself on. CloneSpec.PowerOn is asynchronous to
-// the clone task, so a powered-off VM may still be coming up; a failed power-on
-// task is reported instead of waiting forever for an address.
+// WaitForNetwork records the guest addresses once VMware Tools is running.
+// Power-on can finish after the clone task, so a powered-off VM is pending
+// unless vCenter reports a failed task.
 func (r *DeployRunner) WaitForNetwork(ctx context.Context) (done bool, err error) {
 	vm := r.context.VM(r.context.Appliance.Status.MoRef)
 
-	state, err := vm.PowerState(ctx)
+	var properties mo.VirtualMachine
+	err = vm.Properties(ctx, vm.Reference(), []string{"runtime.powerState", "guest.toolsRunningStatus"}, &properties)
 	if err != nil {
 		err = liberr.Wrap(err, "vm", r.context.Appliance.Status.MoRef)
 		return
 	}
-	if state == types.VirtualMachinePowerStatePoweredOff {
+	if properties.Runtime.PowerState == types.VirtualMachinePowerStatePoweredOff {
 		if fault := r.context.recentTaskFault(ctx, vm); fault != "" {
 			err = liberr.New("appliance VM failed to power on: " + fault)
 		}
+		return
+	}
+	if properties.Guest == nil || properties.Guest.ToolsRunningStatus != string(types.VirtualMachineToolsRunningStatusGuestToolsRunning) {
 		return
 	}
 

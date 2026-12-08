@@ -6,8 +6,10 @@ import (
 	"net"
 	"strings"
 	"syscall"
+	"time"
 
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
+	libcnd "github.com/kubev2v/forklift/pkg/lib/condition"
 	liberr "github.com/kubev2v/forklift/pkg/lib/error"
 	"github.com/kubev2v/forklift/pkg/lib/logging"
 	libvsphere "github.com/kubev2v/forklift/pkg/lib/vsphere"
@@ -382,7 +384,7 @@ func (r *ApplianceContext) VM(moRef string) (vm *object.VirtualMachine) {
 	return
 }
 
-// AttachDisks hot-attaches every spec disk that is not already on the appliance
+// AttachDisks attaches every spec disk that is not already on the appliance
 // VM and returns the reconfigure task that will do it.
 func (r *ApplianceContext) AttachDisks(ctx context.Context, vm *object.VirtualMachine) (task *object.Task, err error) {
 	devices, err := vm.Device(ctx)
@@ -486,6 +488,9 @@ func (r *ApplianceContext) WaitForExports(ctx context.Context) (done bool, err e
 
 	exports, err := client.Disks(ctx, net.JoinHostPort(address, applianceAnnouncePort))
 	if err != nil {
+		if r.exportWaitExpired() {
+			return false, liberr.Wrap(err, "timed out waiting for the appliance to announce exports", "address", address, "timeout", exportWaitLimit)
+		}
 		var timeout interface{ Timeout() bool }
 		if isStarting(err) ||
 			errors.Is(err, syscall.ECONNREFUSED) ||
@@ -501,6 +506,13 @@ func (r *ApplianceContext) WaitForExports(ctx context.Context) (done bool, err e
 
 	attached := r.Appliance.Spec.AttachDisks
 	if len(exports) < len(attached) {
+		if r.exportWaitExpired() {
+			_, err = matchExports(attached, exports)
+			if err != nil {
+				return false, liberr.Wrap(err, "timed out waiting for disk exports", "address", address, "timeout", exportWaitLimit)
+			}
+			return false, liberr.New("timed out waiting for disk exports", "exported", len(exports), "attached", len(attached))
+		}
 		r.Log.Info("The appliance has not exported every disk yet.",
 			"address", address,
 			"exported", len(exports),
@@ -519,9 +531,21 @@ func (r *ApplianceContext) WaitForExports(ctx context.Context) (done bool, err e
 	return
 }
 
+const exportWaitLimit = 5 * time.Minute
+
+// exportWaitExpired measures the current wait from its persisted Ready transition.
+func (r *ApplianceContext) exportWaitExpired() bool {
+	// FindCondition omits the previous pass's condition while staging its replacement.
+	for _, c := range r.Appliance.Status.Conditions.List {
+		if c.Type == libcnd.Ready && c.Reason == api.PhaseWaitForExports {
+			return time.Since(c.LastTransitionTime.Time) >= exportWaitLimit
+		}
+	}
+	return false
+}
+
 // matchExports finds the announced NBD export for each attached disk by serial.
-// Extra announced exports are ignored; WaitForExports already waits until the
-// guest has at least as many exports as attached disks.
+// Extra announced exports are ignored.
 func matchExports(attached []api.AttachedDisk, announced []announce.Export) ([]api.ApplianceExport, error) {
 	byID := make(map[string]announce.Export, len(announced))
 	for _, export := range announced {
