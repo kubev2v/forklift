@@ -31,6 +31,8 @@ const (
 	nutanixHTTPMaxInflightElementEnv = "NUTANIX_HTTP_MAX_INFLIGHT_ELEMENT"
 	defaultNutanixHTTPMaxCentral     = 2
 	defaultNutanixHTTPMaxElement     = 10
+	// Floor for Nutanix HTTP download leases (renew interval + margin).
+	nutanixHTTPMinLeaseDurationSeconds = 5
 )
 
 type populator struct {
@@ -212,8 +214,13 @@ func getNutanixHTTPPopulatorPodArgs(rawBlock bool, u *unstructured.Unstructured,
 	}
 	if dur := os.Getenv("HOST_LEASE_DURATION_SECONDS"); dur != "" {
 		seconds, err := strconv.Atoi(dur)
-		if err != nil || seconds < 5 || seconds > 2147483647 {
-			return nil, fmt.Errorf("invalid HOST_LEASE_DURATION_SECONDS %q: want integer seconds in [5, 2147483647]", dur)
+		if err != nil || seconds < 1 || seconds > 2147483647 {
+			return nil, fmt.Errorf("invalid HOST_LEASE_DURATION_SECONDS %q: want integer seconds in [1, 2147483647]", dur)
+		}
+		if seconds < nutanixHTTPMinLeaseDurationSeconds {
+			klog.Infof("clamping Nutanix HTTP lease duration from %d to %d seconds",
+				seconds, nutanixHTTPMinLeaseDurationSeconds)
+			seconds = nutanixHTTPMinLeaseDurationSeconds
 		}
 		args = append(args, fmt.Sprintf("--lease-duration-seconds=%d", seconds))
 	}

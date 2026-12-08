@@ -623,7 +623,7 @@ type ForkliftControllerSpec struct {
 	// Host lease duration in seconds.
 	// +optional
 	// +kubebuilder:default=10
-	// +kubebuilder:validation:Minimum=5
+	// +kubebuilder:validation:Minimum=1
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:hidden"}
 	ControllerHostLeaseDurationSeconds *int32 `json:"controller_host_lease_duration_seconds,omitempty"`
 	// Max concurrent reconciles.
