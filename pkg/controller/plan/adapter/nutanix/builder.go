@@ -1922,19 +1922,40 @@ func (r *Builder) resolvePopulatorPVCModes(
 		volumeMode := destination.VolumeMode
 		return []core.PersistentVolumeAccessMode{destination.AccessMode}, &volumeMode, nil
 	}
+	// Access mode from the map is enough; volume mode may come from a
+	// StorageProfile that has no access modes (GetVolumeAndAccessMode errors
+	// in that case).
+	if destination.AccessMode != "" {
+		volumeMode, err := r.volumeModeFromStorageProfile(destination.StorageClass)
+		if err != nil {
+			return nil, nil, err
+		}
+		return []core.PersistentVolumeAccessMode{destination.AccessMode}, volumeMode, nil
+	}
 	accessModes, volumeMode, err := utils.GetVolumeAndAccessMode(
 		r.Destination.Client, destination.StorageClass)
 	if err != nil {
 		return nil, nil, err
-	}
-	if destination.AccessMode != "" {
-		accessModes = []core.PersistentVolumeAccessMode{destination.AccessMode}
 	}
 	if destination.VolumeMode != "" {
 		vm := destination.VolumeMode
 		volumeMode = &vm
 	}
 	return accessModes, volumeMode, nil
+}
+
+func (r *Builder) volumeModeFromStorageProfile(storageClass string) (*core.PersistentVolumeMode, error) {
+	filesystemMode := core.PersistentVolumeFilesystem
+	storageProfile := &cdi.StorageProfile{}
+	err := r.Destination.Get(context.TODO(), client.ObjectKey{Name: storageClass}, storageProfile)
+	if err != nil {
+		return nil, err
+	}
+	if len(storageProfile.Status.ClaimPropertySets) > 0 &&
+		storageProfile.Status.ClaimPropertySets[0].VolumeMode != nil {
+		return storageProfile.Status.ClaimPropertySets[0].VolumeMode, nil
+	}
+	return &filesystemMode, nil
 }
 
 // ensureHTTPPopulatorLeaseRBAC creates the populator ServiceAccount and lease
