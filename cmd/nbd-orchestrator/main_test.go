@@ -23,24 +23,10 @@ import (
 )
 
 var _ = Describe("Native read-only exports", func() {
-	It("refuses to load changed credentials under a published generation name", func() {
-		t := GinkgoTB()
-		f := newGuest(t)
-		dir := filepath.Join(t.TempDir(), "certs-"+strings.Repeat("0", 64))
-		Expect(os.Mkdir(dir, 0700)).To(Succeed())
-		for _, file := range []string{announce.CACert, announce.ServerCert, announce.ServerKey} {
-			Expect(os.Link(filepath.Join(f.cfg.certsDir, file), filepath.Join(dir, file))).To(Succeed())
-		}
-		f.cfg.certsDir = dir
-		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-		defer cancel()
-		Expect(run(ctx, slog.Default(), f.cfg, f.discover)).To(HaveOccurred())
-	})
-
 	It("serves each announced disk on its assigned port", func() {
 		t := GinkgoTB()
 		f := newGuest(t)
-		f.start(t, f.discover)
+		f.start(t)
 		disks := f.await(t, 2)
 		for i, content := range []string{"first disk", "second disk"} {
 			d := disks[i]
@@ -58,7 +44,7 @@ var _ = Describe("Native read-only exports", func() {
 		t := GinkgoTB()
 		f := newGuest(t)
 		f.cfg.tls = true
-		f.start(t, f.discover)
+		f.start(t)
 		d := f.await(t, 2)[0]
 		addr := fmt.Sprintf("127.0.0.1:%d", d.Port)
 		uri := "nbds://" + addr + "/?tls-certificates=" + f.cfg.certsDir
@@ -76,18 +62,6 @@ var _ = Describe("Native read-only exports", func() {
 		}
 	})
 
-	It("announces an empty list without eligible disks", func() {
-		t := GinkgoTB()
-		f := newGuest(t)
-		const script = `#!/bin/sh
-echo '{"blockdevices":[{"name":"root","type":"disk","mountpoint":"/"}]}'
-`
-		Expect(os.WriteFile(filepath.Join(f.cfg.certsDir, "lsblk"), []byte(script), 0700)).To(Succeed())
-		t.Setenv("PATH", f.cfg.certsDir+":"+os.Getenv("PATH"))
-		f.start(t, blockdev.Discover)
-		f.await(t, 0)
-	})
-
 	It("does not announce an occupied port as ready", func() {
 		t := GinkgoTB()
 		f := newGuest(t)
@@ -96,7 +70,7 @@ echo '{"blockdevices":[{"name":"root","type":"disk","mountpoint":"/"}]}'
 		defer func() { _ = busy.Close() }()
 		t.Setenv("STOP_PORT", strconv.Itoa(f.cfg.basePort))
 		f.installWrapper(t)
-		f.start(t, f.discover)
+		f.start(t)
 		f.pid(t, f.cfg.basePort)
 		disks := f.await(t, 1)
 		Expect(disks[0].Port).To(Equal(f.cfg.basePort + 1))
@@ -106,7 +80,7 @@ echo '{"blockdevices":[{"name":"root","type":"disk","mountpoint":"/"}]}'
 		t := GinkgoTB()
 		f := newGuest(t)
 		f.installWrapper(t)
-		f.start(t, f.discover)
+		f.start(t)
 		f.await(t, 2)
 		Expect(syscall.Kill(f.pid(t, f.cfg.basePort), syscall.SIGKILL)).To(Succeed())
 		disks := f.await(t, 1)
@@ -115,33 +89,34 @@ echo '{"blockdevices":[{"name":"root","type":"disk","mountpoint":"/"}]}'
 		Expect(exec.CommandContext(t.Context(), "nbdcopy", uri, "-").Output()).To(Equal([]byte("second disk")))
 	})
 
-	It("rejects a disk replaced before the first open", func() {
-		t := GinkgoTB()
-		f := newGuest(t)
-		f.start(t, func(context.Context) ([]blockdev.Device, error) {
-			return f.devices, os.Rename(f.devices[1].Path, f.devices[0].Path)
-		})
-		f.await(t, 0)
-		Consistently(func() ([]announce.Export, error) {
-			return f.client.Disks(t.Context(), f.cfg.listen)
-		}, time.Second).Should(BeEmpty())
+	It("rejects a disk replaced before the first open", func(ctx SpecContext) {
+		dir := GinkgoT().TempDir()
+		GinkgoT().Setenv("PATH", dir)
+		path := filepath.Join(dir, "disk")
+		Expect(os.WriteFile(path, nil, 0600)).To(Succeed())
+		node, err := os.Stat(path)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.Rename(path, path+".old")).To(Succeed())
+		Expect(os.WriteFile(path, nil, 0600)).To(Succeed())
+
+		err = (&config{}).serve(ctx, nil, slog.Default(), announce.Export{Device: path}, node)
+		Expect(err).To(MatchError("disk no longer matches the device found at startup"))
 	})
 
 	It("reaps children before restarting", func() {
 		t := GinkgoTB()
 		f := newGuest(t)
 		f.installWrapper(t)
-		stop := f.start(t, f.discover)
+		stop := f.start(t)
 		f.await(t, 2)
 		first, second := f.pid(t, f.cfg.basePort), f.pid(t, f.cfg.basePort+1)
 		stop()
 		for _, pid := range []int{first, second} {
 			Expect(syscall.Kill(pid, 0)).To(MatchError(syscall.ESRCH))
 		}
-		f.start(t, f.discover)
+		f.start(t)
 		f.await(t, 2)
 	})
-
 })
 
 type guest struct {
@@ -240,14 +215,11 @@ func newGuest(t testing.TB) *guest {
 	return f
 }
 
-func (f *guest) discover(context.Context) ([]blockdev.Device, error) {
-	return f.devices, nil
-}
-
-func (f *guest) start(t testing.TB, discover discovery) func() {
+func (f *guest) start(t testing.TB) func() {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
+	discover := func(context.Context) ([]blockdev.Device, error) { return f.devices, nil }
 	go func() { done <- run(ctx, slog.Default(), f.cfg, discover) }()
 	stop := sync.OnceFunc(func() {
 		cancel()

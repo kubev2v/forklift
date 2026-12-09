@@ -17,6 +17,24 @@ import (
 	"time"
 )
 
+func TestNewRejectsChangedGeneration(t *testing.T) {
+	dir := t.TempDir()
+	ca, key := writeCA(t, dir)
+	writeLeaf(t, dir, "server", ca, key, x509.ExtKeyUsageServerAuth, ServerName)
+	name := Generation(read(t, dir, CACert), read(t, dir, ServerCert))
+	published := filepath.Join(t.TempDir(), name)
+	if err := os.Rename(dir, published); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New("", published); err != nil {
+		t.Fatalf("New with published serving credentials: %v", err)
+	}
+	writeLeaf(t, published, "server", ca, key, x509.ExtKeyUsageServerAuth, ServerName)
+	if _, err := New("", published); err == nil || err.Error() != "credentials do not match published generation "+name {
+		t.Fatalf("New with replaced serving credentials: %v", err)
+	}
+}
+
 func TestAnnounceRequiresClientCert(t *testing.T) {
 	certsDir := t.TempDir()
 	caCert, caKey := writeCA(t, certsDir)
