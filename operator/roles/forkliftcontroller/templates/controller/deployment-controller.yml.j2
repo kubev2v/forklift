@@ -45,6 +45,10 @@ spec:
           value: main
         - name: API_HOST
           value: {{ inventory_service_name }}.{{ app_namespace }}.svc.cluster.local
+{% if inventory_service_scheme is defined and inventory_service_scheme | length > 0 %}
+        - name: INVENTORY_SERVICE_SCHEME
+          value: "{{ inventory_service_scheme }}"
+{% endif %}
         - name: KUBEVIRT_CLIENT_GO_SCHEME_REGISTRATION_VERSION
           value: "v1"
         - name: VIRT_V2V_IMAGE
@@ -130,6 +134,42 @@ spec:
 {% if controller_max_parent_backing_retries is number %}
         - name: MAX_PARENT_BACKING_RETRIES
           value: "{{ controller_max_parent_backing_retries }}"
+{% endif %}
+{% if controller_importer_retry is number %}
+        - name: IMPORTER_RETRY
+          value: "{{ controller_importer_retry }}"
+{% endif %}
+{% if controller_hook_retry is number %}
+        - name: HOOK_RETRY
+          value: "{{ controller_hook_retry }}"
+{% endif %}
+{% if controller_conversion_pod_pending_timeout is number %}
+        - name: CONVERSION_POD_PENDING_TIMEOUT
+          value: "{{ controller_conversion_pod_pending_timeout }}"
+{% endif %}
+{% if controller_stale_conversion_timeout is number %}
+        - name: STALE_CONVERSION_TIMEOUT
+          value: "{{ controller_stale_conversion_timeout }}"
+{% endif %}
+{% if controller_hyperv_warm_copy_scratch_factor is number %}
+        - name: HYPERV_WARM_COPY_SCRATCH_FACTOR
+          value: "{{ controller_hyperv_warm_copy_scratch_factor }}"
+{% endif %}
+{% if controller_netapp_shift_disk_perms_init_requests_cpu is defined and controller_netapp_shift_disk_perms_init_requests_cpu | length > 0 %}
+        - name: NETAPP_SHIFT_DISK_PERMS_INIT_REQUESTS_CPU
+          value: "{{ controller_netapp_shift_disk_perms_init_requests_cpu }}"
+{% endif %}
+{% if controller_netapp_shift_disk_perms_init_requests_memory is defined and controller_netapp_shift_disk_perms_init_requests_memory | length > 0 %}
+        - name: NETAPP_SHIFT_DISK_PERMS_INIT_REQUESTS_MEMORY
+          value: "{{ controller_netapp_shift_disk_perms_init_requests_memory }}"
+{% endif %}
+{% if controller_netapp_shift_disk_perms_init_limits_cpu is defined and controller_netapp_shift_disk_perms_init_limits_cpu | length > 0 %}
+        - name: NETAPP_SHIFT_DISK_PERMS_INIT_LIMITS_CPU
+          value: "{{ controller_netapp_shift_disk_perms_init_limits_cpu }}"
+{% endif %}
+{% if controller_netapp_shift_disk_perms_init_limits_memory is defined and controller_netapp_shift_disk_perms_init_limits_memory | length > 0 %}
+        - name: NETAPP_SHIFT_DISK_PERMS_INIT_LIMITS_MEMORY
+          value: "{{ controller_netapp_shift_disk_perms_init_limits_memory }}"
 {% endif %}
 {% if controller_multus_network_name_always_qualified is defined and controller_multus_network_name_always_qualified|length > 0 %}
         - name: MULTUS_NETWORK_NAME_ALWAYS_QUALIFIED
@@ -397,6 +437,30 @@ spec:
           value: "{{ ova_provider_server_fqin or lookup('env', 'OVA_PROVIDER_SERVER_IMAGE') or lookup('env', 'RELATED_IMAGE_OVA_PROVIDER_SERVER') }}"
         - name: HYPERV_PROVIDER_SERVER_IMAGE
           value: "{{ hyperv_provider_server_fqin or lookup('env', 'HYPERV_PROVIDER_SERVER_IMAGE') or lookup('env', 'RELATED_IMAGE_HYPERV_PROVIDER_SERVER') }}"
+{% if controller_policy_agent_worker_limit is number %}
+        - name: POLICY_AGENT_WORKER_LIMIT
+          value: "{{ controller_policy_agent_worker_limit }}"
+{% endif %}
+{% if controller_provider_pending_timeout_seconds is number %}
+        - name: PROVIDER_PENDING_TIMEOUT_SECONDS
+          value: "{{ controller_provider_pending_timeout_seconds }}"
+{% endif %}
+{% if controller_vsphere_tag_fetch_concurrency is number %}
+        - name: VSPHERE_TAG_FETCH_CONCURRENCY
+          value: "{{ controller_vsphere_tag_fetch_concurrency }}"
+{% endif %}
+{% if controller_cors_allowed_origins is defined and controller_cors_allowed_origins | length > 0 %}
+        - name: CORS_ALLOWED_ORIGINS
+          value: {{ controller_cors_allowed_origins | join(' ') | to_json }}
+{% endif %}
+        - name: HYPERV_CONTAINER_LIMITS_CPU
+          value: "{{ hyperv_container_limits_cpu }}"
+        - name: HYPERV_CONTAINER_LIMITS_MEMORY
+          value: "{{ hyperv_container_limits_memory }}"
+        - name: HYPERV_CONTAINER_REQUESTS_CPU
+          value: "{{ hyperv_container_requests_cpu }}"
+        - name: HYPERV_CONTAINER_REQUESTS_MEMORY
+          value: "{{ hyperv_container_requests_memory }}"
 {% if feature_ova_appliance_management|bool %}
         - name: FEATURE_OVF_APPLIANCE_MANAGEMENT
           value: "true"

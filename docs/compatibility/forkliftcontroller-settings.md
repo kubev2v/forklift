@@ -96,6 +96,8 @@ Feature gates enable or disable specific Forklift capabilities.
 | `controller_vddk_job_active_deadline_sec` | `300` | seconds | `VDDK_JOB_ACTIVE_DEADLINE` | Deadline for VDDK validation job |
 | `controller_tls_connection_timeout_sec` | `5` | seconds | `TLS_CONNECTION_TIMEOUT` | TLS connection timeout |
 | `controller_cdi_export_token_ttl` | `720` | minutes | `CDI_EXPORT_TOKEN_TTL` | CDI export token TTL |
+| `controller_conversion_pod_pending_timeout` | `5` | minutes | `CONVERSION_POD_PENDING_TIMEOUT` | How long a conversion pod may stay Pending before it is failed. `0` disables the timeout. |
+| `controller_stale_conversion_timeout` | `180` | seconds | `STALE_CONVERSION_TIMEOUT` | How long to wait for a stale conversion pod/CR to terminate before force-deleting it. |
 | `controller_hyperv_refresh_interval` | `10s` | duration | `HYPERV_REFRESH_INTERVAL` | HyperV inventory refresh interval |
 | `controller_hyperv_validation_timeout` | `30s` | duration | `HYPERV_VALIDATION_TIMEOUT` | Timeout for HyperV SMB disk validation HTTP calls |
 
@@ -106,6 +108,8 @@ Feature gates enable or disable specific Forklift capabilities.
 | `controller_cleanup_retries` | `10` | `CLEANUP_RETRIES` | Maximum cleanup retry attempts |
 | `controller_snapshot_removal_check_retries` | `20` | `SNAPSHOT_REMOVAL_CHECK_RETRIES` | Maximum snapshot removal check retries |
 | `controller_max_parent_backing_retries` | `10` | `MAX_PARENT_BACKING_RETRIES` | Maximum retries for parent backing lookup |
+| `controller_importer_retry` | `3` | `IMPORTER_RETRY` | Importer pod retry limit |
+| `controller_hook_retry` | `3` | `HOOK_RETRY` | Hook job failure/retry limit |
 
 ### Storage Settings
 
@@ -113,6 +117,7 @@ Feature gates enable or disable specific Forklift capabilities.
 |---------|---------|---------------------|-------------|
 | `controller_filesystem_overhead` | `10` | `FILESYSTEM_OVERHEAD` | Filesystem overhead percentage |
 | `controller_block_overhead` | `0` | `BLOCK_OVERHEAD` | Block storage fixed overhead (bytes) |
+| `controller_hyperv_warm_copy_scratch_factor` | `0.3` | `HYPERV_WARM_COPY_SCRATCH_FACTOR` | HyperV warm-copy delta staging ephemeral-storage request as a fraction of the largest PVC capacity (must be > 0) |
 
 ### Naming Settings
 
@@ -162,6 +167,17 @@ Feature gates enable or disable specific Forklift capabilities.
 | `hyperv_container_requests_cpu` | `100m` | `HYPERV_CONTAINER_REQUESTS_CPU` | CPU request |
 | `hyperv_container_requests_memory` | `512Mi` | `HYPERV_CONTAINER_REQUESTS_MEMORY` | Memory request |
 
+### NetApp Shift disk-perms init container
+
+Resources for the privileged NetApp Shift disk-permission init container on virt-v2v conversion pods.
+
+| Setting | Default | Environment Variable | Description |
+|---------|---------|---------------------|-------------|
+| `controller_netapp_shift_disk_perms_init_requests_cpu` | `10m` | `NETAPP_SHIFT_DISK_PERMS_INIT_REQUESTS_CPU` | CPU request |
+| `controller_netapp_shift_disk_perms_init_requests_memory` | `32Mi` | `NETAPP_SHIFT_DISK_PERMS_INIT_REQUESTS_MEMORY` | Memory request |
+| `controller_netapp_shift_disk_perms_init_limits_cpu` | `200m` | `NETAPP_SHIFT_DISK_PERMS_INIT_LIMITS_CPU` | CPU limit |
+| `controller_netapp_shift_disk_perms_init_limits_memory` | `64Mi` | `NETAPP_SHIFT_DISK_PERMS_INIT_LIMITS_MEMORY` | Memory limit |
+
 ### Volume Populator Container
 
 | Setting | Default | Environment Variable | Description |
@@ -170,6 +186,18 @@ Feature gates enable or disable specific Forklift capabilities.
 | `populator_container_limits_memory` | `1Gi` | `POPULATOR_CONTAINER_LIMITS_MEMORY` | Memory limit |
 | `populator_container_requests_cpu` | `100m` | `POPULATOR_CONTAINER_REQUESTS_CPU` | CPU request |
 | `populator_container_requests_memory` | `512Mi` | `POPULATOR_CONTAINER_REQUESTS_MEMORY` | Memory request |
+
+---
+
+## Provider and Inventory API Settings
+
+| Setting | Default | Environment Variable | Description |
+|---------|---------|---------------------|-------------|
+| `controller_policy_agent_worker_limit` | `10` | `POLICY_AGENT_WORKER_LIMIT` | Policy agent worker limit |
+| `controller_provider_pending_timeout_seconds` | `120` | `PROVIDER_PENDING_TIMEOUT_SECONDS` | Provider validation pending timeout |
+| `controller_vsphere_tag_fetch_concurrency` | `10` | `VSPHERE_TAG_FETCH_CONCURRENCY` | vSphere tag fetch concurrency |
+| `controller_cors_allowed_origins` | empty | `CORS_ALLOWED_ORIGINS` | CORS allowed origins for the provider/inventory web API (space-separated) |
+| `inventory_service_scheme` | `https` | `INVENTORY_SERVICE_SCHEME` | Scheme used to reach the inventory service (`http` or `https`) |
 
 ---
 
