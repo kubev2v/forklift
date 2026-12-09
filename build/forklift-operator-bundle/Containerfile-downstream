@@ -31,7 +31,7 @@ ARG NBD_CONTAINER_IMAGE="registry.redhat.io/mtv-candidate/mtv-copy-appliance-nbd
 
 ARG OPENSTACK_POPULATOR_IMAGE="registry.redhat.io/mtv-candidate/mtv-openstack-populator-rhel9@sha256:a79b83e23140c4b592f40fbc9a1c0ee55ee209526c2abdab4521f51c69bca1b5"
 
-ARG OPERATOR_IMAGE="registry.redhat.io/mtv-candidate/mtv-rhel9-operator@sha256:84d1ca3d1739fabbd02c4a77b47f393191a26ed850894f03b799ba4c79f68a99"
+ARG OPERATOR_IMAGE="registry.redhat.io/mtv-candidate/mtv-rhel9-operator@sha256:cdb7d7d61188286377dacada0561fda9e5aa88ca2df5101ad133e165599de904"
 
 ARG OVA_PROVIDER_SERVER_IMAGE="registry.redhat.io/mtv-candidate/mtv-ova-provider-server-rhel9@sha256:d823109a3ad80825a3d320abd57bc2821aaf09d0203148a7b5db0f91817310f3"
 
