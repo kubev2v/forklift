@@ -2,8 +2,10 @@ package copyappliance
 
 import (
 	"testing"
+	"time"
 
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
+	libcnd "github.com/kubev2v/forklift/pkg/lib/condition"
 	"github.com/kubev2v/forklift/pkg/nbd/announce"
 	"github.com/vmware/govmomi"
 	"github.com/vmware/govmomi/vim25"
@@ -86,6 +88,20 @@ func TestCheckInstance(t *testing.T) {
 				t.Errorf("CheckInstance = %v, want error: %v", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestExportWaitUsesPersistedTransitionDuringReconcile(t *testing.T) {
+	ac := &ApplianceContext{Appliance: testAppliance()}
+	status := &ac.Appliance.Status
+	status.SetCondition(libcnd.Condition{Type: libcnd.Ready, Status: libcnd.False, Reason: api.PhaseWaitForExports})
+	if ac.exportWaitExpired() {
+		t.Fatal("export wait expired on entry")
+	}
+	status.FindCondition(libcnd.Ready).LastTransitionTime.Time = time.Now().Add(-exportWaitLimit)
+	status.BeginStagingConditions()
+	if !ac.exportWaitExpired() {
+		t.Fatal("staging conditions reset the export wait deadline")
 	}
 }
 

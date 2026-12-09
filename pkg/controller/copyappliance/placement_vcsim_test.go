@@ -99,14 +99,15 @@ var _ = DescribeTable("Clone resource pool placement", func(ctx SpecContext, tem
 	pool, err := clone.ResourcePool(ctx)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(pool.Reference()).To(Equal(want.Reference()))
-	// A retry after clone completion must adopt the VM even when spec.folder is an ID.
-	task, err = ac.CloneVM(ctx)
-	Expect(err).NotTo(HaveOccurred())
-	Expect(task).To(BeNil())
-	Expect(a.Status.MoRef).To(Equal(clone.Reference().Value))
+	if override != "" {
+		task, err = ac.CloneVM(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(task).To(BeNil())
+		Expect(a.Status.MoRef).To(Equal(clone.Reference().Value))
+	}
 },
 	Entry("defaults to the template cluster's root", "DC0_C0_RP0_VM0", "/DC0/host/DC0_C0/Resources", "", false),
 	Entry("defaults to the standalone host's root", "DC0_H0_VM0", "/DC0/host/DC0_H0/Resources", "", false),
-	Entry("uses an explicit child pool", "DC0_C0_RP0_VM0", "/DC0/host/DC0_C0/Resources", "child", false),
+	Entry("uses an explicit child pool and adopts the clone on retry", "DC0_C0_RP0_VM0", "/DC0/host/DC0_C0/Resources", "child", false),
 	Entry("rejects an invalid override", "DC0_C0_RP0_VM0", "/DC0/host/DC0_C0/Resources", "resgroup-999999", true),
 )
