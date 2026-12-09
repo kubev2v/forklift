@@ -237,11 +237,11 @@ type HostScsiTopology struct {
 	ScsiDiskKeys []string `json:"scsiDiskKeys"`
 }
 
-// HostPciDevice retains only the PCI identity needed to join an HBA to its
-// vendor. It must survive inventory reloads and independently ordered updates.
+// HostPciDevice retains hardware identity across independently ordered host updates.
 type HostPciDevice struct {
 	ID         string `json:"id"`
 	VendorName string `json:"vendorName,omitempty"`
+	DeviceName string `json:"deviceName,omitempty"`
 }
 
 // HostMultipathLun retains source references, not inferred disk placement.
@@ -358,6 +358,9 @@ type PNIC struct {
 	Key       string `json:"key"`
 	Device    string `json:"device,omitempty"`
 	LinkSpeed int32  `json:"linkSpeed"`
+	Pci       string `json:"pci,omitempty"`
+	Make      string `json:"make,omitempty"`
+	Model     string `json:"model,omitempty"`
 }
 
 type VNIC struct {
@@ -603,6 +606,8 @@ type NIC struct {
 	Index          int    `json:"order"`
 	DeviceKey      int32  `json:"deviceKey"`
 	PciAddress     string `json:"pciAddress"`
+	Label          string `json:"label,omitempty"`
+	Connected      *bool  `json:"connected,omitempty"`
 	StartConnected bool   `json:"startConnected"`
 }
 
