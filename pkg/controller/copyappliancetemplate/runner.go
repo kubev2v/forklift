@@ -98,9 +98,9 @@ func (run *Runner) ensureTemplate(ctx context.Context, sshSecretName, sshPublicK
 		return
 	}
 	if err = pctx.Client.ValidateInventory(ctx, templatevsphere.InventoryPreflight{
-		Folder:    run.context.CopyApplianceTemplate.Spec.Folder,
-		Datastore: run.context.CopyApplianceTemplate.Spec.Datastore,
-		Network:   run.context.CopyApplianceTemplate.Spec.Network,
+		Folder:    run.context.CopyApplianceTemplate.Spec.Folder.ID,
+		Datastore: run.context.CopyApplianceTemplate.Spec.Datastore.ID,
+		Network:   run.context.CopyApplianceTemplate.Spec.Network.ID,
 	}); err != nil {
 		return
 	}
@@ -108,9 +108,9 @@ func (run *Runner) ensureTemplate(ctx context.Context, sshSecretName, sshPublicK
 	diskHash := run.context.CopyApplianceTemplate.Status.Template.DiskHash
 	configHash := run.context.CopyApplianceTemplate.Status.Template.ConfigHash
 
-	ref, err := pctx.Client.FindVM(ctx, run.context.CopyApplianceTemplate.Spec.Folder, run.context.CopyApplianceTemplate.Spec.TemplateName, true)
+	ref, err := pctx.Client.FindVM(ctx, run.context.CopyApplianceTemplate.Spec.Folder.ID, run.context.CopyApplianceTemplate.Spec.TemplateName, true)
 	if err != nil {
-		_ = pctx.Client.DestroyIfExists(ctx, run.context.CopyApplianceTemplate.Spec.Folder, run.context.CopyApplianceTemplate.Spec.TemplateName)
+		_ = pctx.Client.DestroyIfExists(ctx, run.context.CopyApplianceTemplate.Spec.Folder.ID, run.context.CopyApplianceTemplate.Spec.TemplateName)
 		return run.requireBuild(ctx, pctx)
 	}
 	anns, err := pctx.Client.GetAnnotationMap(ctx, ref.VM)
@@ -119,7 +119,7 @@ func (run *Runner) ensureTemplate(ctx context.Context, sshSecretName, sshPublicK
 	}
 	storedDisk, storedConfig := anns[templatevsphere.DiskHashAnnotation], anns[templatevsphere.ConfigHashAnnotation]
 	if storedDisk == "" || storedDisk != diskHash {
-		_ = pctx.Client.DestroyIfExists(ctx, run.context.CopyApplianceTemplate.Spec.Folder, run.context.CopyApplianceTemplate.Spec.TemplateName)
+		_ = pctx.Client.DestroyIfExists(ctx, run.context.CopyApplianceTemplate.Spec.Folder.ID, run.context.CopyApplianceTemplate.Spec.TemplateName)
 		return run.requireBuild(ctx, pctx)
 	}
 
@@ -129,7 +129,7 @@ func (run *Runner) ensureTemplate(ctx context.Context, sshSecretName, sshPublicK
 			NumCPUs:  cpuCount(run.context.CopyApplianceTemplate),
 			MemoryMB: int64(memoryMiB(run.context.CopyApplianceTemplate)),
 		}
-		if err = pctx.Client.ReconfigureTemplateHardware(ctx, run.context.CopyApplianceTemplate.Spec.Folder, ref.VM, spec); err != nil {
+		if err = pctx.Client.ReconfigureTemplateHardware(ctx, run.context.CopyApplianceTemplate.Spec.Folder.ID, ref.VM, spec); err != nil {
 			return "", liberr.Wrap(err)
 		}
 		if err = pctx.Client.SetAnnotationMap(ctx, ref.VM, map[string]string{
@@ -155,9 +155,9 @@ func (run *Runner) requireBuild(ctx context.Context, pctx *providerContext) (api
 		return "", err
 	}
 	if err := pctx.Client.ValidateInventory(ctx, templatevsphere.InventoryPreflight{
-		Folder:       run.context.CopyApplianceTemplate.Spec.Folder,
-		Datastore:    run.context.CopyApplianceTemplate.Spec.Datastore,
-		Network:      run.context.CopyApplianceTemplate.Spec.Network,
+		Folder:       run.context.CopyApplianceTemplate.Spec.Folder.ID,
+		Datastore:    run.context.CopyApplianceTemplate.Spec.Datastore.ID,
+		Network:      run.context.CopyApplianceTemplate.Spec.Network.ID,
 		MinFreeBytes: templatevsphere.DefaultTemplateDatastoreFreeBytes,
 	}); err != nil {
 		return "", err
@@ -187,7 +187,7 @@ func (run *Runner) buildAndUpload(ctx context.Context, sshSecretName, sshPublicK
 		return false, err
 	}
 	defer func() { _ = pctx.Client.Close(ctx) }()
-	ref, err := pctx.Client.FindVM(ctx, run.context.CopyApplianceTemplate.Spec.Folder, run.context.CopyApplianceTemplate.Spec.TemplateName, true)
+	ref, err := pctx.Client.FindVM(ctx, run.context.CopyApplianceTemplate.Spec.Folder.ID, run.context.CopyApplianceTemplate.Spec.TemplateName, true)
 	if err != nil {
 		return false, fmt.Errorf("find template %q after build: %w", run.context.CopyApplianceTemplate.Spec.TemplateName, err)
 	}

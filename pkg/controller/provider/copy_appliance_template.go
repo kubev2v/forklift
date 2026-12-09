@@ -15,6 +15,7 @@ import (
 	"time"
 
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
+	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/ref"
 	"github.com/kubev2v/forklift/pkg/controller/copyappliance"
 	libcnd "github.com/kubev2v/forklift/pkg/lib/condition"
 	liberr "github.com/kubev2v/forklift/pkg/lib/error"
@@ -32,15 +33,11 @@ const copyApplianceCheckDeadline = 30 * time.Minute
 // applianceCheck verifies that a zero-disk clone can start the native NBD service
 // and answer the authenticated export request. The provider remains blocked until
 // the check passes. A change to the template MoRef, disk hash, configuration
-// hash, or provider resource pool override requires a new check.
+// hash, provider datacenter, or resource pool override requires a new check.
 type applianceCheck struct {
 	client     client.Client
 	appliances copyappliance.Ensurer
 	provider   *api.Provider
-	// build returns the appliance to deploy. A field because the real one reads
-	// the provider's inventory service over the network, which a unit test
-	// cannot do.
-	build func(*api.Provider, *api.CopyApplianceTemplate) (*api.CopyAppliance, error)
 }
 
 func newApplianceCheck(client client.Client, provider *api.Provider) *applianceCheck {
@@ -51,13 +48,6 @@ func newApplianceCheck(client client.Client, provider *api.Provider) *applianceC
 			Log:    logging.WithName("provider|appliance-check"),
 		},
 		provider: provider,
-		build: func(provider *api.Provider, copyApplianceTemplate *api.CopyApplianceTemplate) (*api.CopyAppliance, error) {
-			builder, err := copyappliance.NewBuilder(provider)
-			if err != nil {
-				return nil, liberr.Wrap(err)
-			}
-			return builder.Check(copyApplianceTemplate)
-		},
 	}
 }
 
@@ -93,12 +83,13 @@ func (c *applianceCheck) Run(ctx context.Context) (err error) {
 		return
 	}
 
-	pool := c.provider.Setting(api.CopyApplianceResourcePool)
+	pool := copyApplianceTemplate.Spec.ResourcePoolID()
 	items := []string{
 		copyApplianceTemplate.Status.Template.Moref,
 		copyApplianceTemplate.Status.Template.DiskHash,
 		copyApplianceTemplate.Status.Template.ConfigHash,
 		"resourcePool=" + pool,
+		"datacenter=" + c.provider.Setting(api.Datacenter),
 	}
 	describe := fmt.Sprintf("template %s (disk %s, config %s)", items[0], items[1], items[2])
 	if pool != "" {
@@ -128,7 +119,7 @@ func (c *applianceCheck) Run(ctx context.Context) (err error) {
 	switch {
 	case appliance == nil:
 		err = c.deploy(ctx, copyApplianceTemplate)
-	case appliance.Spec.ResourcePool != pool:
+	case appliance.Spec.ResourcePoolID() != pool:
 		c.block(CopyApplianceCheckPending, "Replacing the check appliance after a resource pool change.")
 		err = c.teardown(ctx, appliance)
 	case copyappliance.IsDeployReady(appliance) ||
@@ -161,7 +152,8 @@ func (c *applianceCheck) deploy(ctx context.Context, copyApplianceTemplate *api.
 		}
 	}()
 
-	appliance, err := c.build(c.provider, copyApplianceTemplate)
+	builder := copyappliance.Builder{Provider: c.provider}
+	appliance, err := builder.Check(copyApplianceTemplate)
 	if err != nil {
 		return liberr.Wrap(err)
 	}
@@ -245,10 +237,7 @@ func (c *applianceCheck) fail(items []string, describe, reason string) {
 		})
 }
 
-// copyApplianceTemplateSync keeps a provider's copy appliance template in step with the provider's
-// settings and the controller's own image settings. The template itself is
-// created by the console or the API; this only maintains one that is already
-// there. Built for a single reconcile pass and discarded.
+// copyApplianceTemplateSync maintains placement and build settings on an existing template.
 type copyApplianceTemplateSync struct {
 	client   client.Client
 	provider *api.Provider
@@ -258,7 +247,7 @@ func newCopyApplianceTemplateSync(client client.Client, provider *api.Provider) 
 	return &copyApplianceTemplateSync{client: client, provider: provider}
 }
 
-// Run applies the provider's settings to its copy appliance template.
+// Run applies the provider's placement IDs and the controller's build settings.
 func (s *copyApplianceTemplateSync) Run(ctx context.Context) error {
 	if !inventoryReady(s.provider) {
 		return nil
@@ -266,8 +255,7 @@ func (s *copyApplianceTemplateSync) Run(ctx context.Context) error {
 	datastore := s.provider.Setting(api.CopyApplianceDatastore)
 	folder := s.provider.Setting(api.CopyApplianceFolder)
 	network := s.provider.Setting(api.CopyApplianceNetwork)
-	if Settings.BaseDiskContainerImage == "" ||
-		datastore == "" || folder == "" || network == "" {
+	if Settings.BaseDiskContainerImage == "" || datastore == "" || folder == "" || network == "" {
 		return nil
 	}
 
@@ -286,9 +274,7 @@ func (s *copyApplianceTemplateSync) Run(ctx context.Context) error {
 	}
 
 	found := template.DeepCopy()
-	// Fields the provider dictates. The rest — TransferNetwork and
-	// NodeSelector — belong to whoever created the template and are left
-	// as found.
+	// Update only the fields managed by the provider.
 	template.Spec.Provider = v1.ObjectReference{
 		Name:      s.provider.Name,
 		Namespace: s.provider.Namespace,
@@ -301,10 +287,14 @@ func (s *copyApplianceTemplateSync) Run(ctx context.Context) error {
 		CPU:       Settings.TemplateCPU,
 		MemoryMiB: Settings.TemplateMemoryMiB,
 	}
-	template.Spec.Datastore = datastore
-	template.Spec.Folder = folder
-	template.Spec.Network = network
 	template.Spec.BuilderImage = Settings.BuilderImage
+	template.Spec.Datastore = ref.Ref{ID: datastore}
+	template.Spec.Folder = ref.Ref{ID: folder}
+	template.Spec.Network = ref.Ref{ID: network}
+	template.Spec.ResourcePool = nil
+	if pool := s.provider.Setting(api.CopyApplianceResourcePool); pool != "" {
+		template.Spec.ResourcePool = &ref.Ref{ID: pool}
+	}
 
 	if err = k8sutil.SetControllerReference(s.provider, template, s.client.Scheme()); err != nil {
 		return liberr.Wrap(err)

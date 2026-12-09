@@ -16,6 +16,7 @@ import (
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
 	apisplan "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/plan"
 	refapi "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/ref"
+	"github.com/kubev2v/forklift/pkg/controller/copyappliance"
 	hookutil "github.com/kubev2v/forklift/pkg/controller/hook"
 	"github.com/kubev2v/forklift/pkg/controller/plan/adapter"
 	planbase "github.com/kubev2v/forklift/pkg/controller/plan/adapter/base"
@@ -588,6 +589,16 @@ func (r *Reconciler) validateCopyAppliance(ctx *plancontext.Context) error {
 
 	provider := plan.Provider.Source
 	if provider == nil {
+		return nil
+	}
+	if _, err := copyappliance.GetDatacenter(provider); err != nil {
+		plan.Status.SetCondition(libcnd.Condition{
+			Type:     validation.SourceProviderNotValid,
+			Status:   True,
+			Category: api.CategoryCritical,
+			Reason:   NotSet,
+			Message:  err.Error(),
+		})
 		return nil
 	}
 	copyApplianceTemplate, err := copyApplianceTemplateForProvider(r.Client, provider)

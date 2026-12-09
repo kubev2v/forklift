@@ -10,7 +10,7 @@ import (
 func TestBuildCheck(t *testing.T) {
 	withSettings(t, testSettings())
 	provider := testProvider()
-	builder := &Builder{Provider: provider, Inventory: testInventory()}
+	builder := &Builder{Provider: provider}
 
 	appliance, err := builder.Check(testCopyApplianceTemplate())
 	if err != nil {
@@ -22,14 +22,14 @@ func TestBuildCheck(t *testing.T) {
 	if len(appliance.Spec.AttachDisks) != 0 {
 		t.Errorf("AttachDisks = %+v, want none", appliance.Spec.AttachDisks)
 	}
-	if appliance.Spec.Template != "/DC0/vm/templates/vcenter-copy-appliance-template" {
-		t.Errorf("Template = %q, want the copy appliance template's inventory path", appliance.Spec.Template)
+	if appliance.Spec.CopyApplianceTemplate.Name != "vcenter-copy-appliance-template" {
+		t.Errorf("CopyApplianceTemplate = %v, want the check's parent template", appliance.Spec.CopyApplianceTemplate)
 	}
 	// The same placement a migration appliance gets, which is the point: the
 	// check proves that placement works.
-	if appliance.Spec.Folder != "/DC0/vm/templates" || appliance.Spec.Datastore != "templates" {
+	if appliance.Spec.Folder.ID != "group-v20" || appliance.Spec.Datastore.ID != "datastore-41" {
 		t.Errorf("placement = (%q, %q), want the template's folder and datastore",
-			appliance.Spec.Folder, appliance.Spec.Datastore)
+			appliance.Spec.Folder.ID, appliance.Spec.Datastore.ID)
 	}
 	if appliance.Spec.Secret.Name != "copy-appliance-ssh-keys-vcenter-private" {
 		t.Errorf("Secret = %v, want the copyApplianceTemplate private secret", appliance.Spec.Secret)
@@ -65,13 +65,11 @@ func TestCheckPrefixFitsAVMName(t *testing.T) {
 	}
 }
 
-// Placement has nothing to work from without the template's moref, and a
-// blank one would send the finder looking for "the default" object.
 func TestBuildCheckRejectsAnUnimportedTemplate(t *testing.T) {
 	withSettings(t, testSettings())
 	copyApplianceTemplate := testCopyApplianceTemplate()
 	copyApplianceTemplate.Status.Template.Moref = ""
-	builder := &Builder{Provider: testProvider(), Inventory: testInventory()}
+	builder := &Builder{Provider: testProvider()}
 
 	_, err := builder.Check(copyApplianceTemplate)
 	if err == nil {

@@ -1,5 +1,5 @@
 ---
-# Example vSphere Provider with copyApplianceTemplate / copy-appliance placement settings.
+# Example datacenter-scoped vSphere provider for copy appliance migration.
 # Pair with forklift_v1beta1_forkliftcontroller_copy_appliance.yaml for template images and the feature gate.
 apiVersion: forklift.konveyor.io/v1beta1
 kind: Provider
@@ -13,8 +13,9 @@ spec:
     name: vsphere
     namespace: openshift-mtv
   settings:
-    copyApplianceDatastore: datastore1
-    copyApplianceFolder: /Datacenter/vm
-    copyApplianceNetwork: VM Network
-    # Optional: omit to use the root pool of the template host's compute resource.
-    # copyApplianceResourcePool: /Datacenter/host/my-cluster/Resources/my-pool
+    datacenter: Datacenter
+    copyApplianceDatastore: datastore-41
+    copyApplianceFolder: group-v20
+    copyApplianceNetwork: dvportgroup-77
+    # Optional clone resource pool. Omit to use the root pool of the template host.
+    # copyApplianceResourcePool: resgroup-75

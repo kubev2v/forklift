@@ -15,6 +15,7 @@ import (
 	vspheremodel "github.com/kubev2v/forklift/pkg/controller/provider/model/vsphere"
 	"github.com/kubev2v/forklift/pkg/controller/provider/web"
 	"github.com/kubev2v/forklift/pkg/controller/provider/web/vsphere"
+	"github.com/kubev2v/forklift/pkg/controller/validation"
 	libcnd "github.com/kubev2v/forklift/pkg/lib/condition"
 	liberr "github.com/kubev2v/forklift/pkg/lib/error"
 	"github.com/kubev2v/forklift/pkg/lib/logging"
@@ -63,6 +64,21 @@ var _ = ginkgo.Describe("Plan Validations", func() {
 		}
 		fakeClientSet = fake.NewSimpleClientset()
 	})
+
+	ginkgo.DescribeTable("datacenter requirement for an unscoped vSphere source", func(vddk string, blocked bool) {
+		previous := *Settings
+		ginkgo.DeferCleanup(func() { *Settings = previous })
+		Settings.Features.CopyAppliance = true
+		Settings.VddkImage = vddk
+		plan := &api.Plan{}
+		plan.Provider.Source = &api.Provider{Spec: api.ProviderSpec{Type: ptr.To(api.VSphere)}}
+		err := reconciler.validateCopyAppliance(&plancontext.Context{Plan: plan})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(plan.Status.HasCondition(validation.SourceProviderNotValid)).To(gomega.Equal(blocked))
+	},
+		ginkgo.Entry("blocks copy appliance migration", "", true),
+		ginkgo.Entry("permits VDDK migration", "vddk-image", false),
+	)
 
 	ginkgo.Describe("validateOCPVersion", func() {
 		ginkgo.DescribeTable("should validate OpenShift version correctly",

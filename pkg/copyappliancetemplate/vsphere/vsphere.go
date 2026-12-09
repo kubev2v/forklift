@@ -62,9 +62,9 @@ func NewClient(gc *govmomi.Client) (*Client, error) {
 // have enough free space when required, and have a suitable ESXi import host.
 func (c *Client) ValidateInventory(ctx context.Context, pf InventoryPreflight) error {
 	if pf.Datastore == "" {
-		return fmt.Errorf("datastore name is required")
+		return fmt.Errorf("datastore ID is required")
 	}
-	if _, err := c.findFolder(ctx, pf.Folder); err != nil {
+	if _, err := c.Finder.Folder(ctx, pf.Folder); err != nil {
 		return fmt.Errorf("folder %q: %w", pf.Folder, err)
 	}
 	var net object.NetworkReference
@@ -217,22 +217,12 @@ func (c *Client) SetDiskEnableUUID(ctx context.Context, vm *object.VirtualMachin
 	return nil
 }
 
-func (c *Client) findFolder(ctx context.Context, folderPath string) (*object.Folder, error) {
-	// Keep a leading "/": with Finder.SetDatacenter, "Datacenter/vm/child" fails
-	// while "/Datacenter/vm/child" and "vm/child" succeed.
-	path := strings.TrimSpace(folderPath)
-	if path == "" {
-		return c.Finder.DefaultFolder(ctx)
-	}
-	return c.Finder.Folder(ctx, path)
-}
-
-func (c *Client) findResourcePool(ctx context.Context, folderPath string) (*object.ResourcePool, error) {
+func (c *Client) findResourcePool(ctx context.Context, folderID string) (*object.ResourcePool, error) {
 	pool, err := c.Finder.ResourcePool(ctx, "Resources")
 	if err == nil {
 		return pool, nil
 	}
-	folder, err := c.findFolder(ctx, folderPath)
+	folder, err := c.Finder.Folder(ctx, folderID)
 	if err != nil {
 		return nil, err
 	}
@@ -253,7 +243,7 @@ func (c *Client) findResourcePool(ctx context.Context, folderPath string) (*obje
 			}
 		}
 	}
-	return nil, fmt.Errorf("resource pool not found under %q", folderPath)
+	return nil, fmt.Errorf("resource pool not found under %q", folderID)
 }
 
 func (c *Client) findImportHost(ctx context.Context, datastore *object.Datastore, net object.NetworkReference) (*object.HostSystem, error) {

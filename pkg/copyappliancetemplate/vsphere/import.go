@@ -19,13 +19,13 @@ import (
 
 // ImportOptions configures OVF import into vCenter.
 type ImportOptions struct {
-	FolderPath string
-	Datastore  string
-	Network    string
-	Name       string
-	VMDKPath   string
-	CPUs       int32
-	MemoryMiB  int32
+	FolderID  string
+	Datastore string
+	Network   string
+	Name      string
+	VMDKPath  string
+	CPUs      int32
+	MemoryMiB int32
 	// Template hashes and BaseContainerImage are stamped on the imported VM
 	// before it is marked as a template (vCenter rejects some reconfigure ops on templates).
 	TemplateDiskHash   string
@@ -56,7 +56,7 @@ func (c *Client) ImportOVF(ctx context.Context, opts ImportOptions) (*VMRef, err
 		"vmdk", opts.VMDKPath,
 		"streamSize", streamSize,
 		"capacity", diskCapacity,
-		"folder", opts.FolderPath,
+		"folder", opts.FolderID,
 		"datastore", opts.Datastore,
 		"network", opts.Network,
 		"cpus", opts.CPUs,
@@ -76,7 +76,7 @@ func (c *Client) ImportOVF(ctx context.Context, opts ImportOptions) (*VMRef, err
 		return nil, err
 	}
 
-	folder, err := c.findFolder(ctx, opts.FolderPath)
+	folder, err := c.Finder.Folder(ctx, opts.FolderID)
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +84,7 @@ func (c *Client) ImportOVF(ctx context.Context, opts ImportOptions) (*VMRef, err
 	if err != nil {
 		return nil, err
 	}
-	pool, err := c.findResourcePool(ctx, opts.FolderPath)
+	pool, err := c.findResourcePool(ctx, opts.FolderID)
 	if err != nil {
 		return nil, err
 	}
@@ -175,8 +175,8 @@ func (c *Client) ImportOVF(ctx context.Context, opts ImportOptions) (*VMRef, err
 		return nil, err
 	}
 
-	log.V(1).Info("Locating imported object", "name", opts.Name, "folder", opts.FolderPath)
-	vmRef, err := c.FindVM(ctx, opts.FolderPath, opts.Name, false)
+	log.V(1).Info("Locating imported object", "name", opts.Name, "folder", opts.FolderID)
+	vmRef, err := c.FindVM(ctx, opts.FolderID, opts.Name, false)
 	if err != nil {
 		return nil, err
 	}
@@ -208,7 +208,7 @@ func (c *Client) ImportOVF(ctx context.Context, opts ImportOptions) (*VMRef, err
 	if err = vmRef.VM.MarkAsTemplate(ctx); err != nil {
 		return nil, fmt.Errorf("mark %s as template: %w", vmRef.Moref, err)
 	}
-	ref, err := c.FindVM(ctx, opts.FolderPath, opts.Name, true)
+	ref, err := c.FindVM(ctx, opts.FolderID, opts.Name, true)
 	if err != nil {
 		return nil, err
 	}

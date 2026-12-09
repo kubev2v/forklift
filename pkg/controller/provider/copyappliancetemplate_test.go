@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
+	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/ref"
 	libcnd "github.com/kubev2v/forklift/pkg/lib/condition"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -12,8 +13,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
-// withSyncSettings adds the template settings the sync writes. The placement
-// comes from the provider; these come from the ForkliftController.
+// withSyncSettings configures the template image and hardware settings.
 func withSyncSettings(t *testing.T) {
 	t.Helper()
 	withCopyApplianceTemplateSettings(t)
@@ -26,6 +26,10 @@ func withSyncSettings(t *testing.T) {
 // is what the sync gates on.
 func syncProvider() *api.Provider {
 	provider := checkProvider()
+	provider.Spec.Settings[api.CopyApplianceDatastore] = "datastore-41"
+	provider.Spec.Settings[api.CopyApplianceFolder] = "group-v20"
+	provider.Spec.Settings[api.CopyApplianceNetwork] = "dvportgroup-77"
+	provider.Spec.Settings[api.CopyApplianceResourcePool] = "resgroup-75"
 	provider.Status.SetCondition(
 		libcnd.Condition{Type: ConnectionTestSucceeded, Status: True, Category: Required},
 		libcnd.Condition{Type: InventoryCreated, Status: True, Category: Required})
@@ -38,7 +42,10 @@ func syncTemplate() *api.CopyApplianceTemplate {
 	return &api.CopyApplianceTemplate{
 		ObjectMeta: meta.ObjectMeta{Namespace: "forklift", Name: "vcenter-copy-appliance-template"},
 		Spec: api.CopyApplianceTemplateSpec{
-			Datastore:       "the-old-datastore",
+			Datastore:       ref.Ref{ID: "datastore-1"},
+			Folder:          ref.Ref{ID: "group-v2"},
+			Network:         ref.Ref{ID: "network-3"},
+			ResourcePool:    &ref.Ref{ID: "resgroup-4"},
 			TransferNetwork: &core.ObjectReference{Name: "migration-net", Namespace: "openshift-mtv"},
 			NodeSelector:    map[string]string{"kubernetes.io/arch": "amd64"},
 		},
@@ -77,6 +84,9 @@ func TestCopyApplianceTemplateSyncPreservesFieldsTheProviderDoesNotOwn(t *testin
 	}
 
 	spec := getTemplate(t, s).Spec
+	if spec.ResourcePoolID() != "resgroup-75" || spec.Datastore.ID != "datastore-41" || spec.Folder.ID != "group-v20" || spec.Network.ID != "dvportgroup-77" {
+		t.Errorf("placement = %+v, want the provider's managed object IDs", spec)
+	}
 	if spec.TransferNetwork == nil || spec.TransferNetwork.Name != "migration-net" {
 		t.Errorf("TransferNetwork = %v, want it left alone", spec.TransferNetwork)
 	}
@@ -97,12 +107,21 @@ func TestCopyApplianceTemplateSyncPreservesFieldsTheProviderDoesNotOwn(t *testin
 	if spec.Resources.CPU != 4 || spec.Resources.MemoryMiB != 8192 {
 		t.Errorf("Resources = %+v", spec.Resources)
 	}
-	if spec.Datastore != "ds1" || spec.Folder != "/DC0/vm" || spec.Network != "VM Network" {
-		t.Errorf("placement = (%q, %q, %q), want the provider's settings",
-			spec.Datastore, spec.Folder, spec.Network)
-	}
 	if spec.BuilderImage != "builder:latest" {
 		t.Errorf("BuilderImage = %q", spec.BuilderImage)
+	}
+}
+
+func TestCopyApplianceTemplateSyncClearsResourcePool(t *testing.T) {
+	withSyncSettings(t)
+	provider := syncProvider()
+	delete(provider.Spec.Settings, api.CopyApplianceResourcePool)
+	s := testCopyApplianceTemplateSync(t, provider, provider, syncTemplate())
+	if err := s.Run(context.TODO()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if pool := getTemplate(t, s).Spec.ResourcePool; pool != nil {
+		t.Errorf("resourcePool = %v, want nil for the default pool", pool)
 	}
 }
 
@@ -185,8 +204,6 @@ func TestCopyApplianceTemplateSyncSetsOwnership(t *testing.T) {
 	})
 }
 
-// Writing placement the provider has not resolved yet would send the copyApplianceTemplate
-// controller off to build against empty strings.
 func TestCopyApplianceTemplateSyncWaitsForTheProvider(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -244,9 +261,6 @@ func TestCopyApplianceTemplateSyncWaitsForTheProvider(t *testing.T) {
 			template := getTemplate(t, s)
 			if template.ResourceVersion != before {
 				t.Errorf("the template was written, want it left alone")
-			}
-			if template.Spec.Datastore != "the-old-datastore" {
-				t.Errorf("Datastore = %q, want it untouched", template.Spec.Datastore)
 			}
 		})
 	}

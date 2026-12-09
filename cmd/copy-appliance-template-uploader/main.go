@@ -46,9 +46,9 @@ func run(ctx context.Context) error {
 	defer func() { _ = client.Close(ctx) }()
 
 	opts := templatevsphere.ImportOptions{
-		FolderPath:         settings.Lookup(settings.CopyApplianceFolder, ""),
-		Datastore:          settings.Lookup(settings.CopyApplianceDatastore, ""),
-		Network:            settings.Lookup(settings.CopyApplianceNetwork, settings.DefaultCopyApplianceNetwork),
+		FolderID:           os.Getenv(settings.CopyApplianceFolder),
+		Datastore:          os.Getenv(settings.CopyApplianceDatastore),
+		Network:            os.Getenv(settings.CopyApplianceNetwork),
 		Name:               os.Getenv(settings.CopyApplianceTemplateName),
 		VMDKPath:           settings.Lookup(settings.CopyApplianceTemplateVMDKPath, settings.DefaultBuildPodVMDKPath),
 		CPUs:               int32(settings.LookupInt(settings.CopyApplianceTemplateBuildPodCPUs, int(version.DefaultCPU))),
@@ -57,7 +57,9 @@ func run(ctx context.Context) error {
 		TemplateConfigHash: os.Getenv(settings.CopyApplianceTemplateConfigHash),
 		BaseContainerImage: os.Getenv(settings.CopyApplianceTemplateBaseContainerImage),
 	}
-	_ = client.DestroyIfExists(ctx, opts.FolderPath, opts.Name)
+	if err = client.DestroyIfExists(ctx, opts.FolderID, opts.Name); err != nil {
+		return err
+	}
 	ref, err := client.ImportOVF(ctx, opts)
 	if err != nil {
 		return err

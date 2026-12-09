@@ -28,16 +28,14 @@ type GuestIP struct {
 	IP      string
 }
 
-// FindVM locates a VM or template by folder+name.
-func (s *Session) FindVM(ctx context.Context, folderPath, name string, asTemplate bool) (*VMRef, error) {
-	path := strings.TrimSpace(folderPath)
-	lookup := name
-	if path != "" {
-		lookup = path + "/" + name
-	}
-	vm, err := s.Finder.VirtualMachine(ctx, lookup)
+// FindVM locates a VM or template by name in the folder with the given managed object ID.
+func (s *Session) FindVM(ctx context.Context, folderID, name string, asTemplate bool) (*VMRef, error) {
+	vm, err := s.childVM(ctx, folderID, name)
 	if err != nil {
 		return nil, err
+	}
+	if vm == nil {
+		return nil, liberr.New(fmt.Sprintf("VM %q not found in folder %q", name, folderID))
 	}
 	var o mo.VirtualMachine
 	if err = vm.Properties(ctx, vm.Reference(), []string{"config.template", "name"}, &o); err != nil {
@@ -53,30 +51,27 @@ func (s *Session) FindVM(ctx context.Context, folderPath, name string, asTemplat
 	return &VMRef{Name: o.Name, Moref: vm.Reference().Value, VM: vm}, nil
 }
 
-// DestroyIfExists removes VMs matching name under optional folderPath.
-func (s *Session) DestroyIfExists(ctx context.Context, folderPath, name string) error {
-	patterns := []string{name, "*/" + name}
-	if path := strings.TrimSpace(folderPath); path != "" {
-		patterns = append(patterns, path+"/"+name)
+// DestroyIfExists removes the named VM or template from the specified folder.
+func (s *Session) DestroyIfExists(ctx context.Context, folderID, name string) error {
+	vm, err := s.childVM(ctx, folderID, name)
+	if err != nil || vm == nil {
+		return err
 	}
-	seen := map[string]struct{}{}
-	for _, pattern := range patterns {
-		vms, err := s.Finder.VirtualMachineList(ctx, pattern)
-		if err != nil {
-			continue
-		}
-		for _, vm := range vms {
-			id := vm.Reference().Value
-			if _, ok := seen[id]; ok {
-				continue
-			}
-			seen[id] = struct{}{}
-			if err := Destroy(ctx, vm); err != nil {
-				return err
-			}
-		}
+	return Destroy(ctx, vm)
+}
+
+func (s *Session) childVM(ctx context.Context, folderID, name string) (*object.VirtualMachine, error) {
+	client := s.Client.Client
+	folder := object.NewFolder(client, types.ManagedObjectReference{Type: "Folder", Value: folderID})
+	child, err := object.NewSearchIndex(client).FindChild(ctx, folder, name)
+	if err != nil || child == nil {
+		return nil, err
 	}
-	return nil
+	vm, ok := child.(*object.VirtualMachine)
+	if !ok {
+		return nil, liberr.New(fmt.Sprintf("%q in folder %q is not a VM", name, folderID))
+	}
+	return vm, nil
 }
 
 // Destroy powers off if needed and destroys a VM/template.
