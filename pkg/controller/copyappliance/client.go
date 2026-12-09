@@ -39,18 +39,32 @@ type ApplianceContext struct {
 	VCenter         *govmomi.Client
 	Log             logging.LevelLogger
 	// NbdSsl requires mutual TLS on nbdkit exports (provider copyApplianceNbdSsl).
-	NbdSsl     bool
-	finder     *find.Finder
-	folder     *object.Folder
-	datacenter *object.Datacenter
+	NbdSsl        bool
+	finder        *find.Finder
+	folder        *object.Folder
+	templateMoRef string
+}
+
+// GetDatacenter returns the provider setting required for copy appliance placement.
+func GetDatacenter(provider *api.Provider) (string, error) {
+	name := provider.Setting(api.Datacenter)
+	if name == "" {
+		return "", liberr.New("copy appliances require spec.settings.datacenter on the source provider", "provider", provider.Name)
+	}
+	return name, nil
 }
 
 // NewApplianceContext connects to the source vCenter and resolves the
-// appliance's datacenter and inventory folder. The caller owns the returned
+// provider's datacenter and the appliance's inventory folder. The caller owns the returned
 // context and must Close it.
-func NewApplianceContext(ctx context.Context, appliance *api.CopyAppliance, provider *api.Provider, secret, applianceSecret *core.Secret, log logging.LevelLogger) (ac *ApplianceContext, err error) {
+func NewApplianceContext(ctx context.Context, appliance *api.CopyAppliance, templateMoRef string, provider *api.Provider, secret, applianceSecret *core.Secret, log logging.LevelLogger) (ac *ApplianceContext, err error) {
+	name, err := GetDatacenter(provider)
+	if err != nil {
+		return
+	}
 	ac = &ApplianceContext{
 		Appliance:       appliance,
+		templateMoRef:   templateMoRef,
 		Secret:          secret,
 		ApplianceSecret: applianceSecret,
 		Log:             log,
@@ -67,19 +81,14 @@ func NewApplianceContext(ctx context.Context, appliance *api.CopyAppliance, prov
 		err = liberr.Wrap(err)
 		return
 	}
-	s, err := libvsphere.NewSession(ctx, ac.VCenter, false)
+	ac.finder = find.NewFinder(ac.VCenter.Client, false)
+	dc, err := ac.finder.Datacenter(ctx, name)
 	if err != nil {
 		err = liberr.Wrap(err)
 		return
 	}
-	ac.finder = s.Finder
-	ac.datacenter, err = ac.finder.DatacenterOrDefault(ctx, ac.Appliance.Spec.Datacenter)
-	if err != nil {
-		err = liberr.Wrap(err)
-		return
-	}
-	ac.finder.SetDatacenter(ac.datacenter)
-	ac.folder, err = ac.finder.FolderOrDefault(ctx, ac.Appliance.Spec.Folder)
+	ac.finder.SetDatacenter(dc)
+	ac.folder, err = ac.finder.Folder(ctx, ac.Appliance.Spec.Folder.ID)
 	if err != nil {
 		err = liberr.Wrap(err)
 		return
@@ -136,22 +145,22 @@ func (r *ApplianceContext) CheckInstance() (err error) {
 func (r *ApplianceContext) CloneVM(ctx context.Context) (task *object.Task, err error) {
 	// A concurrent reconcile may already have created the VM. Adopt it instead
 	// of starting a second CloneVM_Task (DuplicateName / permission races).
-	if existing, findErr := r.finder.VirtualMachine(ctx, r.Appliance.Spec.Folder+"/"+r.Appliance.Name); findErr == nil {
+	if existing, findErr := r.finder.VirtualMachine(ctx, r.folder.InventoryPath+"/"+r.Appliance.Name); findErr == nil {
 		r.Appliance.Status.MoRef = existing.Reference().Value
 		r.Log.Info("Adopting existing appliance VM.", "name", r.Appliance.Name, "moref", r.Appliance.Status.MoRef)
 		return
 	}
 
-	template, err := r.finder.VirtualMachine(ctx, r.Appliance.Spec.Template)
+	template, err := r.finder.VirtualMachine(ctx, r.templateMoRef)
 	if err != nil {
-		err = liberr.Wrap(err, "template", r.Appliance.Spec.Template)
+		err = liberr.Wrap(err, "template", r.templateMoRef)
 		return
 	}
 	pool, err := r.clonePool(ctx, template)
 	if err != nil {
 		return
 	}
-	ds, err := r.finder.Datastore(ctx, r.Appliance.Spec.Datastore)
+	ds, err := r.finder.Datastore(ctx, r.Appliance.Spec.Datastore.ID)
 	if err != nil {
 		err = liberr.Wrap(err)
 		return
@@ -192,7 +201,7 @@ func (r *ApplianceContext) CloneVM(ctx context.Context) (task *object.Task, err 
 	cloneSpec.Config.DeviceChange = changes
 	task, err = template.Clone(ctx, r.folder, r.Appliance.Name, cloneSpec)
 	if err != nil {
-		err = liberr.Wrap(err, "template", r.Appliance.Spec.Template)
+		err = liberr.Wrap(err, "template", template.Reference().Value)
 		return
 	}
 	r.Log.Info("Cloning appliance VM.", "name", r.Appliance.Name)
@@ -201,16 +210,16 @@ func (r *ApplianceContext) CloneVM(ctx context.Context) (task *object.Task, err 
 
 // clonePool resolves an explicit pool or the root pool of the template host's compute resource.
 func (r *ApplianceContext) clonePool(ctx context.Context, template *object.VirtualMachine) (pool *object.ResourcePool, err error) {
-	if override := r.Appliance.Spec.ResourcePool; override != "" {
-		pool, err = r.finder.ResourcePool(ctx, override)
+	if override := r.Appliance.Spec.ResourcePool; override != nil {
+		pool, err = r.finder.ResourcePool(ctx, override.ID)
 		if err != nil {
-			err = liberr.Wrap(err, "resourcePool", override)
+			err = liberr.Wrap(err, "resourcePool", override.ID)
 		}
 		return
 	}
 	host, err := template.HostSystem(ctx)
 	if err != nil {
-		err = liberr.Wrap(err, "template", r.Appliance.Spec.Template)
+		err = liberr.Wrap(err, "template", template.Reference().Value)
 		return
 	}
 	pool, err = host.ResourcePool(ctx)

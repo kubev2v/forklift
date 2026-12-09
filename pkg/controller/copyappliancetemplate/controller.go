@@ -177,7 +177,7 @@ func (r Reconciler) finalize(ctx context.Context, copyApplianceTemplate *api.Cop
 	tc := &CopyApplianceTemplateContext{Client: r.Client, Scheme: r.Scheme, CopyApplianceTemplate: copyApplianceTemplate}
 	if pctx, err := tc.providerContext(ctx); err == nil {
 		defer func() { _ = pctx.Client.Close(ctx) }()
-		if ref, findErr := pctx.Client.FindVM(ctx, copyApplianceTemplate.Spec.Folder, copyApplianceTemplate.Spec.TemplateName, true); findErr == nil {
+		if ref, findErr := pctx.Client.FindVM(ctx, copyApplianceTemplate.Spec.Folder.ID, copyApplianceTemplate.Spec.TemplateName, true); findErr == nil {
 			_ = libvsphere.Destroy(ctx, ref.VM)
 		}
 	}
@@ -245,14 +245,17 @@ func (r Reconciler) validate(ctx context.Context, copyApplianceTemplate *api.Cop
 	if copyApplianceTemplate.Spec.TemplateName == "" {
 		return liberr.New("spec.templateName is required")
 	}
-	if copyApplianceTemplate.Spec.Datastore == "" {
-		return liberr.New("spec.datastore is required")
+	if copyApplianceTemplate.Spec.Datastore.ID == "" {
+		return liberr.New("spec.datastore.id is required")
 	}
-	if copyApplianceTemplate.Spec.Folder == "" {
-		return liberr.New("spec.folder is required")
+	if copyApplianceTemplate.Spec.Folder.ID == "" {
+		return liberr.New("spec.folder.id is required")
 	}
-	if copyApplianceTemplate.Spec.Network == "" {
-		return liberr.New("spec.network is required")
+	if copyApplianceTemplate.Spec.Network.ID == "" {
+		return liberr.New("spec.network.id is required")
+	}
+	if pool := copyApplianceTemplate.Spec.ResourcePool; pool != nil && pool.ID == "" {
+		return liberr.New("spec.resourcePool.id is required when resourcePool is set")
 	}
 	provider := &api.Provider{}
 	err := r.Get(ctx, types.NamespacedName{

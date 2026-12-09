@@ -236,9 +236,9 @@ func (c *CopyApplianceTemplateContext) ensureBuildPod(ctx context.Context, sshSe
 					}}},
 					Env: []core.EnvVar{
 						{Name: settings.CopyApplianceTemplateName, Value: copyApplianceTemplate.Spec.TemplateName},
-						{Name: settings.CopyApplianceDatastore, Value: copyApplianceTemplate.Spec.Datastore},
-						{Name: settings.CopyApplianceFolder, Value: copyApplianceTemplate.Spec.Folder},
-						{Name: settings.CopyApplianceNetwork, Value: copyApplianceTemplate.Spec.Network},
+						{Name: settings.CopyApplianceDatastore, Value: copyApplianceTemplate.Spec.Datastore.ID},
+						{Name: settings.CopyApplianceFolder, Value: copyApplianceTemplate.Spec.Folder.ID},
+						{Name: settings.CopyApplianceNetwork, Value: copyApplianceTemplate.Spec.Network.ID},
 						{Name: settings.CopyApplianceTemplateBuildPodCPUs, Value: fmt.Sprint(cpus)},
 						{Name: settings.CopyApplianceTemplateBuildPodMemoryMiB, Value: fmt.Sprint(memMiB)},
 						{Name: settings.CopyApplianceTemplateConfigHash, Value: version.ConfigHash(copyApplianceTemplate.Spec)},

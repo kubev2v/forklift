@@ -9,6 +9,7 @@ import (
 	"time"
 
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
+	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/ref"
 	"github.com/kubev2v/forklift/pkg/controller/copyappliance"
 	libcnd "github.com/kubev2v/forklift/pkg/lib/condition"
 	"github.com/kubev2v/forklift/pkg/settings"
@@ -41,9 +42,7 @@ func checkProvider() *api.Provider {
 		Spec: api.ProviderSpec{
 			Type: &vsphere,
 			Settings: map[string]string{
-				api.CopyApplianceDatastore: "ds1",
-				api.CopyApplianceFolder:    "/DC0/vm",
-				api.CopyApplianceNetwork:   "VM Network",
+				api.Datacenter: "DC0",
 			},
 		},
 		Status: api.ProviderStatus{
@@ -57,7 +56,7 @@ func checkProvider() *api.Provider {
 func checkTemplate() *api.CopyApplianceTemplate {
 	return &api.CopyApplianceTemplate{
 		ObjectMeta: meta.ObjectMeta{Namespace: "forklift", Name: "vcenter-copy-appliance-template"},
-		Spec:       api.CopyApplianceTemplateSpec{TemplateName: "vcenter-copy-appliance-template", Folder: "/DC0/vm"},
+		Spec:       api.CopyApplianceTemplateSpec{TemplateName: "vcenter-copy-appliance-template", Folder: ref.Ref{ID: "group-v3"}},
 		Status: api.CopyApplianceTemplateStatus{
 			Phase: api.CopyApplianceTemplatePhaseSucceeded,
 			Template: api.TemplateStatus{
@@ -110,27 +109,6 @@ func testCheckScheme(t *testing.T) *runtime.Scheme {
 	return scheme
 }
 
-// testCheckOn builds a check over a client the caller has made, for tests that
-// need the client to misbehave.
-func testCheckOn(t *testing.T, cl client.Client, provider *api.Provider) *applianceCheck {
-	t.Helper()
-	check := newApplianceCheck(cl, provider)
-	// Stands in for the real builder, which reads the inventory service. Only
-	// the appliance's identity matters to the check.
-	check.build = func(provider *api.Provider, _ *api.CopyApplianceTemplate) (*api.CopyAppliance, error) {
-		labeler := copyappliance.Labeler{}
-		return &api.CopyAppliance{
-			ObjectMeta: meta.ObjectMeta{
-				Namespace:    provider.Namespace,
-				GenerateName: "forklift-copy-check-",
-				Labels:       labeler.CheckLabels(provider),
-			},
-			Spec: api.CopyApplianceSpec{ResourcePool: provider.Setting(api.CopyApplianceResourcePool)},
-		}, nil
-	}
-	return check
-}
-
 // testCheck builds a check over a fake client holding objs.
 func testCheck(t *testing.T, provider *api.Provider, objs ...client.Object) *applianceCheck {
 	t.Helper()
@@ -140,7 +118,7 @@ func testCheck(t *testing.T, provider *api.Provider, objs ...client.Object) *app
 		WithObjects(objs...).
 		WithStatusSubresource(&api.Provider{}, &api.CopyAppliance{}, &api.CopyApplianceTemplate{}).
 		Build()
-	return testCheckOn(t, cl, provider)
+	return newApplianceCheck(cl, provider)
 }
 
 // runPass runs the check the way Reconcile does, inside a staging window. The
@@ -293,7 +271,7 @@ func TestCopyApplianceTemplateApplianceCheck(t *testing.T) {
 			name: "a recorded pass for the same inputs deploys nothing",
 			recorded: &libcnd.Condition{
 				Reason: CopyApplianceCheckPassed,
-				Items:  []string{"vm-900", "disk-1", "config-1", "resourcePool="},
+				Items:  []string{"vm-900", "disk-1", "config-1", "resourcePool=", "datacenter=DC0"},
 			},
 			wantRecorded:  CopyApplianceCheckPassed,
 			wantAppliance: "gone",
@@ -303,7 +281,7 @@ func TestCopyApplianceTemplateApplianceCheck(t *testing.T) {
 			recorded: &libcnd.Condition{
 				Reason:  CopyApplianceCheckFailed,
 				Message: "the guest never reported an address",
-				Items:   []string{"vm-900", "disk-1", "config-1", "resourcePool="},
+				Items:   []string{"vm-900", "disk-1", "config-1", "resourcePool=", "datacenter=DC0"},
 			},
 			wantBlockedBy: CopyApplianceCheckFailed,
 			wantRecorded:  CopyApplianceCheckFailed,
@@ -312,7 +290,7 @@ func TestCopyApplianceTemplateApplianceCheck(t *testing.T) {
 		},
 		{
 			name:          "a check for the previous pool cannot pass for the new override",
-			pool:          "/DC0/host/cluster/Resources/child",
+			pool:          "resgroup-75",
 			objects:       []client.Object{readyCheckAppliance()},
 			wantBlockedBy: CopyApplianceCheckPending,
 			wantAppliance: "terminating",
@@ -321,7 +299,16 @@ func TestCopyApplianceTemplateApplianceCheck(t *testing.T) {
 			name: "removing a failed resource pool override starts a fresh check",
 			recorded: &libcnd.Condition{
 				Reason: CopyApplianceCheckFailed,
-				Items:  []string{"vm-900", "disk-1", "config-1", "resourcePool=/DC0/host/old"},
+				Items:  []string{"vm-900", "disk-1", "config-1", "resourcePool=resgroup-75", "datacenter=DC0"},
+			},
+			wantBlockedBy: CopyApplianceCheckPending,
+			wantAppliance: "present",
+		},
+		{
+			name: "a recorded pass for another datacenter starts a fresh check",
+			recorded: &libcnd.Condition{
+				Reason: CopyApplianceCheckPassed,
+				Items:  []string{"vm-900", "disk-1", "config-1", "resourcePool=", "datacenter=DC1"},
 			},
 			wantBlockedBy: CopyApplianceCheckPending,
 			wantAppliance: "present",
@@ -330,7 +317,7 @@ func TestCopyApplianceTemplateApplianceCheck(t *testing.T) {
 			name: "a rebuilt template invalidates the recorded pass",
 			recorded: &libcnd.Condition{
 				Reason: CopyApplianceCheckPassed,
-				Items:  []string{"vm-800", "disk-0", "config-1", "resourcePool="},
+				Items:  []string{"vm-800", "disk-0", "config-1", "resourcePool=", "datacenter=DC0"},
 			},
 			wantBlockedBy: CopyApplianceCheckPending,
 			wantMessage:   "started",
@@ -354,7 +341,6 @@ func TestCopyApplianceTemplateApplianceCheck(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			withCopyApplianceTemplateSettings(t)
 			provider := checkProvider()
-			provider.Spec.Settings[api.CopyApplianceResourcePool] = tt.pool
 			if tt.recorded != nil {
 				recorded := *tt.recorded
 				recorded.Type = CopyApplianceChecked
@@ -368,6 +354,9 @@ func TestCopyApplianceTemplateApplianceCheck(t *testing.T) {
 				template := tt.template
 				if template == nil {
 					template = checkTemplate()
+				}
+				if tt.pool != "" {
+					template.Spec.ResourcePool = &ref.Ref{ID: tt.pool}
 				}
 				objects = append(objects, template)
 			}
@@ -490,7 +479,7 @@ func TestCopyApplianceTemplateCheckDoesNotDeleteWhatIsNotThere(t *testing.T) {
 		Reason:   CopyApplianceCheckPassed,
 		Category: Advisory,
 		Durable:  true,
-		Items:    []string{"vm-900", "disk-1", "config-1", "resourcePool="},
+		Items:    []string{"vm-900", "disk-1", "config-1", "resourcePool=", "datacenter=DC0"},
 	})
 
 	deletes := 0
@@ -506,7 +495,7 @@ func TestCopyApplianceTemplateCheckDoesNotDeleteWhatIsNotThere(t *testing.T) {
 			},
 		}).
 		Build()
-	c := testCheckOn(t, cl, provider)
+	c := newApplianceCheck(cl, provider)
 
 	for i := range 2 {
 		if err := runPass(t, c); err != nil {
@@ -538,7 +527,7 @@ func TestCopyApplianceTemplateCheckReportsATemplateReadFailure(t *testing.T) {
 			},
 		}).
 		Build()
-	c := testCheckOn(t, cl, provider)
+	c := newApplianceCheck(cl, provider)
 
 	err := runPass(t, c)
 
@@ -574,7 +563,7 @@ func TestCopyApplianceTemplateCheckReportsAnApplianceReadFailure(t *testing.T) {
 			},
 		}).
 		Build()
-	c := testCheckOn(t, cl, provider)
+	c := newApplianceCheck(cl, provider)
 
 	err := runPass(t, c)
 
