@@ -1,21 +1,27 @@
 package hyperv
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
 
+	k8snet "github.com/k8snetworkplumbingwg/network-attachment-definition-client/pkg/apis/k8s.cni.cncf.io/v1"
 	v1beta1 "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
 	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/ref"
+	planbase "github.com/kubev2v/forklift/pkg/controller/plan/adapter/base"
 	plancontext "github.com/kubev2v/forklift/pkg/controller/plan/context"
 	"github.com/kubev2v/forklift/pkg/controller/provider/model/hyperv"
 	model "github.com/kubev2v/forklift/pkg/controller/provider/web/hyperv"
 	"github.com/kubev2v/forklift/pkg/lib/logging"
+	"github.com/kubev2v/forklift/pkg/settings"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	core "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	cnv "kubevirt.io/api/core/v1"
 	cdi "kubevirt.io/containerized-data-importer-api/pkg/apis/core/v1beta1"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
 func TestBuildNICKeys(t *testing.T) {
@@ -672,4 +678,147 @@ func createBuilder() *Builder {
 			Log: builderLog,
 		},
 	}
+}
+
+func mapNetworksTestBuilder(hasUDN, preserveStaticIPs bool) *Builder {
+	scheme := runtime.NewScheme()
+	_ = core.AddToScheme(scheme)
+	_ = k8snet.AddToScheme(scheme)
+
+	ns := &core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "test-ns"}}
+	objs := []runtime.Object{ns}
+	if hasUDN {
+		ns.Labels = map[string]string{"k8s.ovn.org/primary-user-defined-network": ""}
+		objs = append(objs, &k8snet.NetworkAttachmentDefinition{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "udn-nad",
+				Namespace: "test-ns",
+				Labels:    map[string]string{"k8s.ovn.org/user-defined-network": ""},
+			},
+		})
+	}
+
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(objs...).Build()
+	networkMap := &v1beta1.NetworkMap{
+		Spec: v1beta1.NetworkMapSpec{
+			Map: []v1beta1.NetworkPair{{
+				Source:      v1beta1.NetworkSourceRef{Ref: ref.Ref{Name: "network-a"}},
+				Destination: v1beta1.DestinationNetwork{Type: Pod},
+			}},
+		},
+	}
+	builder := &Builder{
+		Context: &plancontext.Context{
+			Plan: &v1beta1.Plan{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-plan", Namespace: "test-ns"},
+				Spec: v1beta1.PlanSpec{
+					TargetNamespace:   "test-ns",
+					PreserveStaticIPs: preserveStaticIPs,
+				},
+			},
+			Destination: plancontext.Destination{Client: cl},
+			Source: plancontext.Source{
+				Inventory: &stubInventory{
+					networksByName: map[string]model.Network{
+						"network-a": {Resource: model.Resource{ID: "net-A"}},
+					},
+				},
+			},
+			Log: builderLog,
+		},
+	}
+	builder.Map.Network = networkMap
+	return builder
+}
+
+func TestMapNetworksUDN(t *testing.T) {
+	origStatic := settings.Settings.StaticUdnIpAddresses
+	origMac := settings.Settings.UdnSupportsMac
+	t.Cleanup(func() {
+		settings.Settings.StaticUdnIpAddresses = origStatic
+		settings.Settings.UdnSupportsMac = origMac
+	})
+
+	vm := &model.VM{}
+	vm.NICs = []hyperv.NIC{{MAC: "00:15:5d:7a:44:00", Network: hyperv.Ref{ID: "net-A"}}}
+	vm.GuestNetworks = []hyperv.GuestNetwork{
+		{MAC: "00:15:5d:7a:44:00", IP: "10.201.0.10", Origin: hyperv.OriginManual, PrefixLength: 24},
+	}
+	spec := func() *cnv.VirtualMachineSpec {
+		return &cnv.VirtualMachineSpec{
+			Template: &cnv.VirtualMachineInstanceTemplateSpec{},
+		}
+	}
+
+	t.Run("pod destination without UDN uses masquerade", func(t *testing.T) {
+		settings.Settings.StaticUdnIpAddresses = true
+		settings.Settings.UdnSupportsMac = true
+		builder := mapNetworksTestBuilder(false, true)
+		object := spec()
+		if err := builder.mapNetworks(vm, object); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		ifaces := object.Template.Spec.Domain.Devices.Interfaces
+		if len(ifaces) != 1 {
+			t.Fatalf("expected 1 interface, got %d", len(ifaces))
+		}
+		if ifaces[0].Masquerade == nil {
+			t.Fatal("expected masquerade binding")
+		}
+		if ifaces[0].Binding != nil {
+			t.Fatalf("expected no plugin binding, got %+v", ifaces[0].Binding)
+		}
+		if ifaces[0].MacAddress != "00:15:5d:7a:44:00" {
+			t.Fatalf("MacAddress = %q, want source MAC", ifaces[0].MacAddress)
+		}
+	})
+
+	t.Run("pod destination with UDN uses l2bridge", func(t *testing.T) {
+		settings.Settings.StaticUdnIpAddresses = true
+		settings.Settings.UdnSupportsMac = false
+		builder := mapNetworksTestBuilder(true, true)
+		object := spec()
+		if err := builder.mapNetworks(vm, object); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		ifaces := object.Template.Spec.Domain.Devices.Interfaces
+		if len(ifaces) != 1 {
+			t.Fatalf("expected 1 interface, got %d", len(ifaces))
+		}
+		if ifaces[0].Masquerade != nil {
+			t.Fatal("expected no masquerade on UDN")
+		}
+		if ifaces[0].Binding == nil || ifaces[0].Binding.Name != planbase.UdnL2bridge {
+			t.Fatalf("expected l2bridge binding, got %+v", ifaces[0].Binding)
+		}
+		if ifaces[0].MacAddress != "" {
+			t.Fatalf("expected empty MAC when UdnSupportsMac=false, got %q", ifaces[0].MacAddress)
+		}
+		ann := object.Template.ObjectMeta.Annotations[planbase.AnnStaticUdnIp]
+		if ann == "" {
+			t.Fatal("expected static UDN IP annotation")
+		}
+		var parsed map[string][]string
+		if err := json.Unmarshal([]byte(ann), &parsed); err != nil {
+			t.Fatalf("unmarshal annotation: %v", err)
+		}
+		if got := parsed["net-0"]; len(got) != 1 || got[0] != "10.201.0.10" {
+			t.Fatalf("annotation net-0 = %v, want [10.201.0.10]", got)
+		}
+	})
+
+	t.Run("UDN without PreserveStaticIPs skips annotation", func(t *testing.T) {
+		settings.Settings.StaticUdnIpAddresses = true
+		settings.Settings.UdnSupportsMac = true
+		builder := mapNetworksTestBuilder(true, false)
+		object := spec()
+		if err := builder.mapNetworks(vm, object); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if object.Template.ObjectMeta.Annotations != nil {
+			if _, ok := object.Template.ObjectMeta.Annotations[planbase.AnnStaticUdnIp]; ok {
+				t.Fatal("did not expect static UDN IP annotation")
+			}
+		}
+	})
 }
