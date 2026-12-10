@@ -1,6 +1,7 @@
 package v1beta1
 
 import (
+	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/ref"
 	libcnd "github.com/kubev2v/forklift/pkg/lib/condition"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -27,10 +28,6 @@ const (
 	SubappCheck     = "copy-appliance-check"
 )
 
-// LabelCopyApplianceSetup marks setup pods owned by a CopyAppliance (value is
-// the CopyAppliance name, which is in the pod's own namespace).
-const LabelCopyApplianceSetup = "forklift.konveyor.io/copy-appliance-setup"
-
 // Phases of the CopyAppliance deploy, export, and teardown itineraries.
 // Written to Status.Phase; terminal values are DeployCompleted, DeployFailed,
 // Released, TeardownCompleted, and TeardownFailed.
@@ -49,7 +46,10 @@ const (
 	PhaseWaitForReleaseDisks = "WaitForReleaseDisks"
 	PhaseAttachDisks         = "AttachDisks"
 	PhaseWaitForAttachDisks  = "WaitForAttachDisks"
-	PhaseRestartOrchestrator = "RestartOrchestrator"
+	PhaseShutdownGuest       = "ShutdownGuest"
+	PhaseWaitForShutdown     = "WaitForShutdown"
+	PhasePowerOn             = "PowerOn"
+	PhaseWaitForPowerOn      = "WaitForPowerOn"
 	PhasePowerOff            = "PowerOff"
 	PhaseDetachDisks         = "DetachDisks"
 	PhaseWaitForDetachDisks  = "WaitForDetachDisks"
@@ -60,23 +60,18 @@ const (
 	PhaseTeardownFailed      = "TeardownFailed"
 )
 
-// Phases an older controller could have left in Status.Phase. Loading the image
-// and installing the supervisor ran here, one phase each; both now run in a
-// setup pod under PhaseSetupAppliance. The deploy itinerary no longer contains
-// these, and an appliance found on either is sent to PhaseSetupAppliance.
+// Appliances left in either phase by an older controller resume at PhaseSetupAppliance.
 const (
 	PhaseConfigure = "Configure"
 	PhaseLoadImage = "LoadImage"
 )
 
-// CopyAppliance specification.
-//
-// The appliance VM is a clone of Template, named after the CopyAppliance
-// itself, and that name is how an operator recognizes the VM in the vSphere
-// inventory. The controller finds it again by the moRef recorded in the status.
+// CopyApplianceSpec configures an appliance VM named after the CopyAppliance.
 type CopyApplianceSpec struct {
-	// Source provider in which the appliance VM is created.
-	Provider core.ObjectReference `json:"provider" ref:"Provider"`
+	// CopyApplianceTemplate that supplies the source provider and the vSphere VM template to clone. Namespace defaults to the appliance namespace.
+	// +kubebuilder:validation:XValidation:rule="has(self.name) && size(self.name) > 0",message="copyApplianceTemplate.name is required"
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="copyApplianceTemplate is immutable"
+	CopyApplianceTemplate core.ObjectReference `json:"copyApplianceTemplate" ref:"CopyApplianceTemplate"`
 	// Secret holding everything the controller reaches the appliance with.
 	// Name is required; Namespace defaults to the CopyAppliance namespace.
 	//
@@ -85,30 +80,23 @@ type CopyApplianceSpec struct {
 	//
 	// The mutual-TLS material the appliance serves its exports with is read from
 	// the data keys named for the files the appliance expects (see
-	// pkg/nbd-container/announce). The controller installs the CA and the
+	// pkg/nbd/announce). The controller installs the CA and the
 	// server half on the appliance and keeps the client half to query the
 	// exports with.
 	//
 	// Server cert is minted at setup with DNS SAN "nbd-server" and an IP SAN for
 	// the guest address (nbds://). CA key stays in this secret for that mint.
 	Secret core.ObjectReference `json:"secret" ref:"Secret"`
-	// Fully qualified pull spec for the container image loaded into the
-	// appliance's podman store. A setup pod reads the image and streams it to
-	// the appliance over SSH, so the appliance needs no registry access of its
-	// own. The pod carries no credential, so the image has to be readable
-	// without one.
-	// +kubebuilder:validation:MinLength=1
-	ContainerImage string `json:"containerImage"`
-	// Datacenter in which the appliance VM is created.
+	// Datastore for the appliance VM home directory, identified by managed object ID.
+	// +kubebuilder:validation:XValidation:rule="has(self.id) && size(self.id) > 0",message="datastore.id is required"
+	Datastore ref.Ref `json:"datastore"`
+	// Resource pool for the clone, identified by managed object ID. If omitted, the clone uses the root pool of the template host's compute resource.
+	// +kubebuilder:validation:XValidation:rule="has(self.id) && size(self.id) > 0",message="resourcePool.id is required"
 	// +optional
-	Datacenter string `json:"datacenter,omitempty"`
-	// Datastore that holds the appliance VM home directory.
-	Datastore string `json:"datastore"`
-	// Resource pool in which the appliance VM is created.
-	// +kubebuilder:validation:MinLength=1
-	ResourcePool string `json:"resourcePool"`
-	// Inventory folder in which the appliance VM is created.
-	Folder string `json:"folder"`
+	ResourcePool *ref.Ref `json:"resourcePool,omitempty"`
+	// Target VM folder, identified by managed object ID.
+	// +kubebuilder:validation:XValidation:rule="has(self.id) && size(self.id) > 0",message="folder.id is required"
+	Folder ref.Ref `json:"folder"`
 	// Disks to attach to the appliance VM for export. Each entry names an
 	// existing VMDK and carries the VMware identifiers needed to correlate
 	// guest exports with source inventory. Empty means disks should be
@@ -121,12 +109,14 @@ type CopyApplianceSpec struct {
 	// +kubebuilder:validation:MaxItems=59
 	// +optional
 	AttachDisks []AttachedDisk `json:"attachDisks,omitempty"`
-	// Inventory path of the VM template the appliance is cloned from. The
-	// template supplies the root disk, so it must support the controller its
-	// disks are attached to, and the one network the appliance is reached on,
-	// which the clone inherits as-is.
-	// +kubebuilder:validation:MinLength=1
-	Template string `json:"template"`
+}
+
+// ResourcePoolID returns the clone resource pool ID, or empty for the default pool.
+func (s *CopyApplianceSpec) ResourcePoolID() string {
+	if s.ResourcePool == nil {
+		return ""
+	}
+	return s.ResourcePool.ID
 }
 
 // AttachedDisk is an existing VMDK to attach to the copy appliance.
@@ -194,10 +184,6 @@ type CopyApplianceStatus struct {
 	// must not be trusted when this does not match the connected instance.
 	// +optional
 	VCenterInstanceUUID string `json:"vcenterInstanceUUID,omitempty"`
-	// The digest-tagged reference the container image is loaded under in the
-	// appliance's podman store. The orchestrator unit is rendered to run it.
-	// +optional
-	ExporterImage string `json:"exporterImage,omitempty"`
 	// The disk exports the appliance publishes, one per attached disk. Empty
 	// until the appliance is serving all of them.
 	// +optional

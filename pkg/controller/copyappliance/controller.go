@@ -18,7 +18,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
-	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	"sigs.k8s.io/controller-runtime/pkg/source"
 )
@@ -51,36 +50,7 @@ func Add(mgr manager.Manager) error {
 		log.Trace(err)
 		return err
 	}
-	// The appliance is set up by a pod, so the pod's progress is what the
-	// PhaseSetupAppliance step is waiting on.
-	err = cnt.Watch(
-		source.Kind(mgr.GetCache(), &core.Pod{}, applianceForSetupPodMapper(),
-			predicate.NewTypedPredicateFuncs(func(obj *core.Pod) bool {
-				_, ok := obj.Labels[api.LabelCopyApplianceSetup]
-				return ok
-			})))
-	if err != nil {
-		log.Trace(err)
-		return err
-	}
 	return nil
-}
-
-// applianceForSetupPodMapper maps a setup pod to the CopyAppliance it was
-// created for, which is in the pod's own namespace.
-func applianceForSetupPodMapper() handler.TypedEventHandler[*core.Pod, reconcile.Request] {
-	return handler.TypedEnqueueRequestsFromMapFunc(func(_ context.Context, pod *core.Pod) []reconcile.Request {
-		name := pod.Labels[api.LabelCopyApplianceSetup]
-		if name == "" {
-			return nil
-		}
-		return []reconcile.Request{{
-			NamespacedName: types.NamespacedName{
-				Namespace: pod.Namespace,
-				Name:      name,
-			},
-		}}
-	})
 }
 
 var _ reconcile.Reconciler = &Reconciler{}
@@ -128,10 +98,18 @@ func (r Reconciler) Reconcile(ctx context.Context, request reconcile.Request) (r
 	}
 
 	var reQ time.Duration
+	needsClone := !deleting && (appliance.Status.Phase == "" || appliance.Status.Phase == api.PhaseCloneVM)
 	appliance.Status.BeginStagingConditions()
-	if deleting {
-		reQ, err = r.Teardown(ctx, appliance)
-	} else {
+	template, err := r.resolveTemplate(ctx, appliance, needsClone)
+	switch {
+	case err != nil:
+		appliance.Status.SetCondition(libcnd.Condition{
+			Type: libcnd.Ready, Status: libcnd.False, Category: libcnd.Error,
+			Reason: "TemplateNotResolved", Message: err.Error(),
+		})
+	case deleting:
+		reQ, err = r.Teardown(ctx, appliance, template)
+	default:
 		patch := client.MergeFrom(appliance.DeepCopy())
 		if controllerutil.AddFinalizer(appliance, api.CopyApplianceFinalizer) {
 			err = r.Patch(ctx, appliance, patch)
@@ -148,18 +126,18 @@ func (r Reconciler) Reconcile(ctx context.Context, request reconcile.Request) (r
 		switch appliance.Status.Phase {
 		case api.PhaseReleaseDisks, api.PhaseWaitForReleaseDisks,
 			api.PhaseAttachDisks, api.PhaseWaitForAttachDisks,
-			api.PhaseRestartOrchestrator,
+			api.PhaseShutdownGuest, api.PhaseWaitForShutdown, api.PhasePowerOn, api.PhaseWaitForPowerOn,
 			api.PhaseDeployCompleted, api.PhaseReleased:
-			reQ, err = r.Export(ctx, appliance)
+			reQ, err = r.Export(ctx, appliance, template)
 		case api.PhaseWaitForExports:
 			// Shared with deploy; AttachDisks means export owns this wait.
 			if wantExport(appliance) {
-				reQ, err = r.Export(ctx, appliance)
+				reQ, err = r.Export(ctx, appliance, template)
 			} else {
-				reQ, err = r.Deploy(ctx, appliance)
+				reQ, err = r.Deploy(ctx, appliance, template)
 			}
 		default:
-			reQ, err = r.Deploy(ctx, appliance)
+			reQ, err = r.Deploy(ctx, appliance, template)
 		}
 	}
 	appliance.Status.EndStagingConditions()
@@ -211,13 +189,34 @@ func (r *Reconciler) RemoveFinalizer(ctx context.Context, appliance *api.CopyApp
 	return
 }
 
-// ApplianceContext resolves the referenced provider and its secret and connects
-// to the source provider. The caller owns the returned context and must Close
-// it.
-func (r *Reconciler) ApplianceContext(ctx context.Context, appliance *api.CopyAppliance) (ac *ApplianceContext, err error) {
-	providerKey := types.NamespacedName{
-		Namespace: appliance.Spec.Provider.Namespace,
-		Name:      appliance.Spec.Provider.Name,
+func (r *Reconciler) resolveTemplate(ctx context.Context, appliance *api.CopyAppliance, needsClone bool) (*api.CopyApplianceTemplate, error) {
+	ref := appliance.Spec.CopyApplianceTemplate
+	key := client.ObjectKey{Namespace: ref.Namespace, Name: ref.Name}
+	if key.Namespace == "" {
+		key.Namespace = appliance.Namespace
+	}
+	template := &api.CopyApplianceTemplate{}
+	if err := r.Get(ctx, key, template); err != nil {
+		return nil, liberr.Wrap(err, "copyApplianceTemplate", key.String())
+	}
+	if ref.UID != "" && ref.UID != template.UID {
+		return nil, liberr.New("the referenced copy appliance template has been replaced", "copyApplianceTemplate", key.String())
+	}
+	if template.Spec.Provider.Name == "" {
+		return nil, liberr.New("the copy appliance template has no source provider", "copyApplianceTemplate", key.String())
+	}
+	if needsClone && template.Status.Template.Moref == "" {
+		return nil, liberr.New("the copy appliance template has no imported VM moref", "copyApplianceTemplate", key.String())
+	}
+	return template, nil
+}
+
+// ApplianceContext connects to the template's source provider. The caller must close the context.
+func (r *Reconciler) ApplianceContext(ctx context.Context, appliance *api.CopyAppliance, template *api.CopyApplianceTemplate) (ac *ApplianceContext, err error) {
+	ref := template.Spec.Provider
+	providerKey := types.NamespacedName{Namespace: ref.Namespace, Name: ref.Name}
+	if providerKey.Namespace == "" {
+		providerKey.Namespace = template.Namespace
 	}
 	provider := &api.Provider{}
 	err = r.Get(ctx, providerKey, provider)
@@ -239,7 +238,7 @@ func (r *Reconciler) ApplianceContext(ctx context.Context, appliance *api.CopyAp
 	if err != nil {
 		return
 	}
-	ac, err = NewApplianceContext(ctx, appliance, provider, secret, applianceSecret, r.Log)
+	ac, err = NewApplianceContext(ctx, appliance, template.Status.Template.Moref, provider, secret, applianceSecret, r.Log)
 	if err != nil {
 		return
 	}
@@ -286,8 +285,8 @@ func (r *Reconciler) applianceSecret(ctx context.Context, appliance *api.CopyApp
 // it wants to be polled at, rather than blocking the worker on a poll loop.
 // A pass that never reached the runner has no interval to report, so the
 // backoff for a failed connection is chosen here.
-func (r *Reconciler) Deploy(ctx context.Context, appliance *api.CopyAppliance) (reQ time.Duration, err error) {
-	applianceContext, err := r.ApplianceContext(ctx, appliance)
+func (r *Reconciler) Deploy(ctx context.Context, appliance *api.CopyAppliance, template *api.CopyApplianceTemplate) (reQ time.Duration, err error) {
+	applianceContext, err := r.ApplianceContext(ctx, appliance, template)
 	if err != nil {
 		r.setFailed(appliance, api.PhaseDeployFailed, "ConnectFailed", err)
 		reQ = base.LongReQ
@@ -298,7 +297,7 @@ func (r *Reconciler) Deploy(ctx context.Context, appliance *api.CopyAppliance) (
 
 	r.forgetForeignVM(appliance, applianceContext.InstanceUUID())
 
-	runner := DeployRunner{context: applianceContext, client: r.Client}
+	runner := DeployRunner{context: applianceContext}
 	reQ, err = runner.Run(ctx)
 	if err != nil {
 		r.setFailed(appliance, api.PhaseDeployFailed, "DeployFailed", err)
@@ -310,8 +309,8 @@ func (r *Reconciler) Deploy(ctx context.Context, appliance *api.CopyAppliance) (
 }
 
 // Export drives disk release or re-export on a deployed appliance.
-func (r *Reconciler) Export(ctx context.Context, appliance *api.CopyAppliance) (reQ time.Duration, err error) {
-	applianceContext, err := r.ApplianceContext(ctx, appliance)
+func (r *Reconciler) Export(ctx context.Context, appliance *api.CopyAppliance, template *api.CopyApplianceTemplate) (reQ time.Duration, err error) {
+	applianceContext, err := r.ApplianceContext(ctx, appliance, template)
 	if err != nil {
 		r.setFailed(appliance, api.PhaseDeployFailed, "ConnectFailed", err)
 		reQ = base.LongReQ
@@ -336,8 +335,8 @@ func (r *Reconciler) Export(ctx context.Context, appliance *api.CopyAppliance) (
 // Teardown drives the appliance VM one step closer to gone and returns. Each
 // step that has to wait on vSphere leaves a phase behind and names the interval
 // it wants to be polled at, rather than blocking the worker on a poll loop.
-func (r *Reconciler) Teardown(ctx context.Context, appliance *api.CopyAppliance) (reQ time.Duration, err error) {
-	applianceContext, err := r.ApplianceContext(ctx, appliance)
+func (r *Reconciler) Teardown(ctx context.Context, appliance *api.CopyAppliance, template *api.CopyApplianceTemplate) (reQ time.Duration, err error) {
+	applianceContext, err := r.ApplianceContext(ctx, appliance, template)
 	if err != nil {
 		r.setFailed(appliance, api.PhaseTeardownFailed, "ConnectFailed", err)
 		reQ = base.LongReQ
@@ -348,7 +347,7 @@ func (r *Reconciler) Teardown(ctx context.Context, appliance *api.CopyAppliance)
 
 	r.forgetForeignVM(appliance, applianceContext.InstanceUUID())
 
-	runner := TeardownRunner{context: applianceContext, client: r.Client}
+	runner := TeardownRunner{context: applianceContext}
 	reQ, err = runner.Run(ctx)
 	if err != nil {
 		r.setFailed(appliance, api.PhaseTeardownFailed, "TeardownFailed", err)

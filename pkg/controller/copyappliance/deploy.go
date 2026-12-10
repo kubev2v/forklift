@@ -10,9 +10,8 @@ import (
 	libcnd "github.com/kubev2v/forklift/pkg/lib/condition"
 	liberr "github.com/kubev2v/forklift/pkg/lib/error"
 	libitr "github.com/kubev2v/forklift/pkg/lib/itinerary"
+	"github.com/vmware/govmomi/vim25/mo"
 	"github.com/vmware/govmomi/vim25/types"
-	core "k8s.io/api/core/v1"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // DeployRunner drives the appliance VM from nothing to running. It holds no
@@ -20,7 +19,6 @@ import (
 // and leaves the next phase behind.
 type DeployRunner struct {
 	context *ApplianceContext
-	client  client.Client
 }
 
 // begin seeds the deploy pipeline and records the vCenter the appliance VM
@@ -160,14 +158,8 @@ func (r *DeployRunner) execute(ctx context.Context) (reQ time.Duration, err erro
 			r.NextPhase()
 			return
 		}
-		// The pod watch requeues on every change the pod makes, so this is a
-		// backstop for a missed event rather than the poll that drives the
-		// step.
-		reQ = base.LongReQ
+		reQ = base.SlowReQ
 	case api.PhaseLoadImage, api.PhaseConfigure:
-		// Both steps now run in the setup pod, which does the whole job and is
-		// safe to re-enter whatever state the appliance is in. An appliance an
-		// older controller left on either phase restarts there.
 		r.context.Appliance.Status.Phase = api.PhaseSetupAppliance
 	case api.PhaseWaitForExports:
 		done, waitErr := r.context.WaitForExports(ctx)
@@ -187,7 +179,7 @@ func (r *DeployRunner) execute(ctx context.Context) (reQ time.Duration, err erro
 			})
 			return
 		}
-		// Waiting on the guest to enumerate its disks and bring up a container
+		// Waiting on the guest to enumerate its disks and start an exporter
 		// for each, which is tens of seconds. Same reasoning as
 		// api.PhaseWaitForNetwork.
 		reQ = base.LongReQ
@@ -245,22 +237,25 @@ func (r *DeployRunner) WaitForClone(ctx context.Context) (done bool, err error) 
 	return
 }
 
-// WaitForNetwork reports whether the appliance can be reached, and records the
-// addresses the guest reports itself on. CloneSpec.PowerOn is asynchronous to
-// the clone task, so a powered-off VM may still be coming up; a failed power-on
-// task is reported instead of waiting forever for an address.
+// WaitForNetwork records the guest addresses once VMware Tools is running.
+// Power-on can finish after the clone task, so a powered-off VM is pending
+// unless vCenter reports a failed task.
 func (r *DeployRunner) WaitForNetwork(ctx context.Context) (done bool, err error) {
 	vm := r.context.VM(r.context.Appliance.Status.MoRef)
 
-	state, err := vm.PowerState(ctx)
+	var properties mo.VirtualMachine
+	err = vm.Properties(ctx, vm.Reference(), []string{"runtime.powerState", "guest.toolsRunningStatus"}, &properties)
 	if err != nil {
 		err = liberr.Wrap(err, "vm", r.context.Appliance.Status.MoRef)
 		return
 	}
-	if state == types.VirtualMachinePowerStatePoweredOff {
+	if properties.Runtime.PowerState == types.VirtualMachinePowerStatePoweredOff {
 		if fault := r.context.recentTaskFault(ctx, vm); fault != "" {
 			err = liberr.New("appliance VM failed to power on: " + fault)
 		}
+		return
+	}
+	if properties.Guest == nil || properties.Guest.ToolsRunningStatus != string(types.VirtualMachineToolsRunningStatusGuestToolsRunning) {
 		return
 	}
 
@@ -274,53 +269,12 @@ func (r *DeployRunner) WaitForNetwork(ctx context.Context) (done bool, err error
 	return
 }
 
-// SetupAppliance loads the appliance's container image into its podman store
-// and installs the supervisor, in a pod, and reports whether that pod has
-// finished. The pod is found by label, so it is created once and then only
-// read.
+// SetupAppliance activates the preinstalled supervisor once sshd is ready.
 func (r *DeployRunner) SetupAppliance(ctx context.Context) (done bool, err error) {
-	pod, err := r.setupPod(ctx)
-	if err != nil {
+	orch, ready, err := NewOrchestrator(ctx, r.context)
+	if err != nil || !ready {
 		return
 	}
-	if pod == nil {
-		err = r.startSetup(ctx)
-		return
-	}
-	switch pod.Status.Phase {
-	case core.PodSucceeded:
-		done = true
-	case core.PodFailed:
-		err = liberr.New(
-			"setting the appliance up failed",
-			"pod", pod.Name,
-			"reason", setupFailure(pod))
-	}
-	return
-}
-
-// startSetup resolves the appliance's container image and starts the pod that
-// loads it. The image is resolved here rather than in the pod so that one that
-// is missing or unreadable is reported on the CopyAppliance as an error rather
-// than as a pod that failed, and so the pod can be handed a digest.
-func (r *DeployRunner) startSetup(ctx context.Context) (err error) {
-	img, spec, err := resolveImage(ctx, r.context.Appliance.Spec.ContainerImage)
-	if err != nil {
-		return
-	}
-	tag, err := makeTag(img)
-	if err != nil {
-		return
-	}
-	// Recorded before the pod exists. The orchestrator unit the pod installs
-	// runs this reference, and the export steps read it back.
-	r.context.Appliance.Status.ExporterImage = tag.Name()
-	err = r.createSetupPod(ctx, spec, tag.Name())
-	if err != nil {
-		return
-	}
-	r.context.Log.Info("Setting the appliance up in a pod.",
-		"image", r.context.Appliance.Spec.ContainerImage,
-		"as", tag.Name())
-	return
+	defer func() { _ = orch.Close() }()
+	return orch.EnsureStarted()
 }

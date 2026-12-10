@@ -102,11 +102,11 @@ const (
 	// (see DiskTransferMethod values). "nfs" reads disks over NFS via the
 	// volume populator; empty/"default" uses the CDI HTTP import.
 	NutanixDiskTransferMethod = "diskTransferMethod"
-	// vSphere copyApplianceTemplate / copy-appliance placement (per provider).
+	CopyApplianceNbdSsl       = "copyApplianceNbdSsl"
+	// vSphere managed object IDs for copy appliance placement. The resource pool is optional.
 	CopyApplianceDatastore    = "copyApplianceDatastore"
 	CopyApplianceFolder       = "copyApplianceFolder"
 	CopyApplianceNetwork      = "copyApplianceNetwork"
-	CopyApplianceNbdSsl       = "copyApplianceNbdSsl"
 	CopyApplianceResourcePool = "copyApplianceResourcePool"
 )
 

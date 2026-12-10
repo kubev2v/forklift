@@ -24,7 +24,7 @@ const slowTaskDelay = time.Second
 //
 // The delay is a package global that the goroutine running a task reads, so the
 // task the appliance is left waiting on is waited out before it is restored.
-func slowTasks(t *testing.T, ctx context.Context, applianceContext *ApplianceContext) {
+func slowTasks(t testing.TB, ctx context.Context, applianceContext *ApplianceContext) {
 	t.Helper()
 	previous := simulator.TaskDelay
 	t.Cleanup(func() {
@@ -40,7 +40,7 @@ func slowTasks(t *testing.T, ctx context.Context, applianceContext *ApplianceCon
 }
 
 // awaitTask blocks until the task the appliance last recorded has finished.
-func awaitTask(t *testing.T, ctx context.Context, applianceContext *ApplianceContext) {
+func awaitTask(t testing.TB, ctx context.Context, applianceContext *ApplianceContext) {
 	t.Helper()
 	deadline := time.Now().Add(slowTaskDelay * 10)
 	for {
@@ -64,7 +64,7 @@ func awaitTask(t *testing.T, ctx context.Context, applianceContext *ApplianceCon
 // it, along with the model, whose registry is how a test reaches behind the
 // API to set what the simulator would otherwise never report. The server is
 // closed when the test ends.
-func simulatedVCenter(t *testing.T) (ctx context.Context, model *simulator.Model, client *govmomi.Client) {
+func simulatedVCenter(t testing.TB) (ctx context.Context, model *simulator.Model, client *govmomi.Client) {
 	t.Helper()
 	ctx = context.Background()
 	model = simulator.VPX()
@@ -83,7 +83,7 @@ func simulatedVCenter(t *testing.T) (ctx context.Context, model *simulator.Model
 }
 
 // simulatedAppliance adopts one of the simulator's VMs as the appliance VM.
-func simulatedAppliance(t *testing.T, ctx context.Context, client *govmomi.Client) (*ApplianceContext, *object.VirtualMachine) {
+func simulatedAppliance(t testing.TB, ctx context.Context, client *govmomi.Client) (*ApplianceContext, *object.VirtualMachine) {
 	t.Helper()
 	vm, err := find.NewFinder(client.Client, false).VirtualMachine(ctx, "/DC0/vm/DC0_H0_VM0")
 	if err != nil {
@@ -140,7 +140,7 @@ func TestTeardownAgainstSimulatedVCenter(t *testing.T) {
 	t.Run("teardown runs to completion and leaves no VM behind", func(t *testing.T) {
 		ctx, _, client := simulatedVCenter(t)
 		applianceContext, vm := simulatedAppliance(t, ctx, client)
-		runner := TeardownRunner{context: applianceContext, client: testClient(t)}
+		runner := TeardownRunner{context: applianceContext}
 
 		// No begin: an appliance that has never been torn down is seeded by
 		// the first pass, which is how the reconciler drives it.
@@ -164,7 +164,6 @@ func TestTeardownAgainstSimulatedVCenter(t *testing.T) {
 		appliance := testAppliance()
 		runner := TeardownRunner{
 			context: &ApplianceContext{Appliance: appliance, VCenter: client, Log: testLog()},
-			client:  testClient(t),
 		}
 
 		if err := runner.begin(); err != nil {
@@ -191,7 +190,7 @@ func TestTeardownAgainstSimulatedVCenter(t *testing.T) {
 		ctx, _, client := simulatedVCenter(t)
 		applianceContext, _ := simulatedAppliance(t, ctx, client)
 		slowTasks(t, ctx, applianceContext)
-		runner := TeardownRunner{context: applianceContext, client: testClient(t)}
+		runner := TeardownRunner{context: applianceContext}
 		status := &applianceContext.Appliance.Status
 
 		err := runner.begin()
@@ -232,7 +231,7 @@ func TestTeardownAgainstSimulatedVCenter(t *testing.T) {
 	t.Run("a step with nothing to do starts no task", func(t *testing.T) {
 		ctx, _, client := simulatedVCenter(t)
 		applianceContext, vm := simulatedAppliance(t, ctx, client)
-		runner := TeardownRunner{context: applianceContext, client: testClient(t)}
+		runner := TeardownRunner{context: applianceContext}
 		status := &applianceContext.Appliance.Status
 
 		powerOff, err := vm.PowerOff(ctx)
@@ -276,7 +275,7 @@ func TestTeardownAgainstSimulatedVCenter(t *testing.T) {
 	t.Run("a VM that is already gone completes teardown", func(t *testing.T) {
 		ctx, _, client := simulatedVCenter(t)
 		applianceContext, vm := simulatedAppliance(t, ctx, client)
-		runner := TeardownRunner{context: applianceContext, client: testClient(t)}
+		runner := TeardownRunner{context: applianceContext}
 
 		// vSphere refuses to destroy a running VM, so the simulator does too.
 		powerOff, err := vm.PowerOff(ctx)
@@ -313,7 +312,7 @@ func TestTeardownAgainstSimulatedVCenter(t *testing.T) {
 		ctx, _, client := simulatedVCenter(t)
 		applianceContext, vm := simulatedAppliance(t, ctx, client)
 		applianceContext.Appliance.Status.VCenterInstanceUUID = "some-other-vcenter"
-		runner := TeardownRunner{context: applianceContext, client: testClient(t)}
+		runner := TeardownRunner{context: applianceContext}
 
 		if err := runner.begin(); err != nil {
 			t.Fatalf("begin: %v", err)

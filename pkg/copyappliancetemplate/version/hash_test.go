@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
+	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/ref"
 )
 
 func TestDiskHashStable(t *testing.T) {
@@ -11,7 +12,7 @@ func TestDiskHashStable(t *testing.T) {
 		BaseDisk: api.CopyApplianceTemplateBaseDisk{
 			ContainerImage: "registry.example/rhel-guest-image:9.8",
 		},
-		Network:   "VM Network",
+		Network:   ref.Ref{ID: "network-1"},
 		Resources: api.CopyApplianceTemplateResources{CPU: 2, MemoryMiB: 4096},
 	}
 	h1 := DiskHash(spec, "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAAB")
@@ -32,10 +33,19 @@ func TestDiskHashStable(t *testing.T) {
 
 func TestConfigHashStable(t *testing.T) {
 	spec := api.CopyApplianceTemplateSpec{
-		Network:   "VM Network",
+		Network:   ref.Ref{ID: "network-1"},
 		Resources: api.CopyApplianceTemplateResources{CPU: 2, MemoryMiB: 4096},
 	}
 	h1 := ConfigHash(spec)
+	spec.Network.Name = "renamed network"
+	if ConfigHash(spec) != h1 {
+		t.Fatal("network name changed the config hash")
+	}
+	spec.Network.ID = "network-2"
+	if ConfigHash(spec) == h1 {
+		t.Fatal("network ID did not change the config hash")
+	}
+	h1 = ConfigHash(spec)
 	spec.Resources.CPU = 4
 	h2 := ConfigHash(spec)
 	if h1 == h2 {

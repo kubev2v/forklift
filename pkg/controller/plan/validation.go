@@ -16,6 +16,7 @@ import (
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
 	apisplan "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/plan"
 	refapi "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/ref"
+	"github.com/kubev2v/forklift/pkg/controller/copyappliance"
 	hookutil "github.com/kubev2v/forklift/pkg/controller/hook"
 	"github.com/kubev2v/forklift/pkg/controller/plan/adapter"
 	planbase "github.com/kubev2v/forklift/pkg/controller/plan/adapter/base"
@@ -70,7 +71,6 @@ const (
 	VMMissingGuestIPs               = "VMMissingGuestIPs"
 	VMIpNotMatchingUdnSubnet        = "VMIpNotMatchingUdnSubnet"
 	VMMissingChangedBlockTracking   = "VMMissingChangedBlockTracking"
-	CopyApplianceNotReady           = "CopyApplianceNotReady"
 	CopyApplianceTemplateNotReady   = "CopyApplianceTemplateNotReady"
 	VMHasSnapshots                  = "VMHasSnapshots"
 	VMConsolidationNeeded           = "VMConsolidationNeeded"
@@ -587,17 +587,19 @@ func (r *Reconciler) validateCopyAppliance(ctx *plancontext.Context) error {
 		return nil
 	}
 
-	if settings.Settings.ContainerImage == "" {
+	provider := plan.Provider.Source
+	if provider == nil {
+		return nil
+	}
+	if _, err := copyappliance.GetDatacenter(provider); err != nil {
 		plan.Status.SetCondition(libcnd.Condition{
-			Type:     CopyApplianceNotReady,
+			Type:     validation.SourceProviderNotValid,
 			Status:   True,
 			Category: api.CategoryCritical,
 			Reason:   NotSet,
-			Message:  "Copy appliance container image is not configured on the ForkliftController.",
+			Message:  err.Error(),
 		})
-	}
-	provider := plan.Provider.Source
-	if provider == nil {
+		//nolint:nilerr
 		return nil
 	}
 	copyApplianceTemplate, err := copyApplianceTemplateForProvider(r.Client, provider)

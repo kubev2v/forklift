@@ -86,14 +86,88 @@ spec:
                   Defaults to the controller COPY_APPLIANCE_TEMPLATE_BUILDER_IMAGE setting when empty.
                 type: string
               datastore:
-                description: Target vCenter datastore.
-                type: string
+                description: Target vCenter datastore, identified by managed object
+                  ID.
+                properties:
+                  id:
+                    description: |-
+                      The object ID.
+                      vsphere:
+                        The managed object ID.
+                    type: string
+                  name:
+                    description: |-
+                      An object Name.
+                      vsphere:
+                        A qualified name.
+                    type: string
+                  namespace:
+                    description: |-
+                      The VM Namespace
+                      Only relevant for an openshift source.
+                    type: string
+                  type:
+                    description: Type used to qualify the name.
+                    type: string
+                type: object
+                x-kubernetes-validations:
+                - message: datastore.id is required
+                  rule: has(self.id) && size(self.id) > 0
               folder:
-                description: vCenter folder path (e.g. /Datacenter/vm).
-                type: string
+                description: Target VM folder, identified by managed object ID.
+                properties:
+                  id:
+                    description: |-
+                      The object ID.
+                      vsphere:
+                        The managed object ID.
+                    type: string
+                  name:
+                    description: |-
+                      An object Name.
+                      vsphere:
+                        A qualified name.
+                    type: string
+                  namespace:
+                    description: |-
+                      The VM Namespace
+                      Only relevant for an openshift source.
+                    type: string
+                  type:
+                    description: Type used to qualify the name.
+                    type: string
+                type: object
+                x-kubernetes-validations:
+                - message: folder.id is required
+                  rule: has(self.id) && size(self.id) > 0
               network:
-                description: Port group for OVF network mapping.
-                type: string
+                description: Port group for OVF network mapping, identified by managed
+                  object ID.
+                properties:
+                  id:
+                    description: |-
+                      The object ID.
+                      vsphere:
+                        The managed object ID.
+                    type: string
+                  name:
+                    description: |-
+                      An object Name.
+                      vsphere:
+                        A qualified name.
+                    type: string
+                  namespace:
+                    description: |-
+                      The VM Namespace
+                      Only relevant for an openshift source.
+                    type: string
+                  type:
+                    description: Type used to qualify the name.
+                    type: string
+                type: object
+                x-kubernetes-validations:
+                - message: network.id is required
+                  rule: has(self.id) && size(self.id) > 0
               nodeSelector:
                 additionalProperties:
                   type: string
@@ -142,6 +216,35 @@ spec:
                     type: string
                 type: object
                 x-kubernetes-map-type: atomic
+              resourcePool:
+                description: Resource pool for appliance clones, identified by managed
+                  object ID. If omitted, clones use the root pool of the template
+                  host's compute resource.
+                properties:
+                  id:
+                    description: |-
+                      The object ID.
+                      vsphere:
+                        The managed object ID.
+                    type: string
+                  name:
+                    description: |-
+                      An object Name.
+                      vsphere:
+                        A qualified name.
+                    type: string
+                  namespace:
+                    description: |-
+                      The VM Namespace
+                      Only relevant for an openshift source.
+                    type: string
+                  type:
+                    description: Type used to qualify the name.
+                    type: string
+                type: object
+                x-kubernetes-validations:
+                - message: resourcePool.id is required
+                  rule: has(self.id) && size(self.id) > 0
               resources:
                 description: OVF hardware descriptor overrides.
                 properties:
