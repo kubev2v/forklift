@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
-	"syscall"
 	"time"
 
 	liberr "github.com/kubev2v/forklift/pkg/lib/error"
@@ -44,7 +43,7 @@ func (c *config) serve(ctx context.Context, srv *announce.Server, log *slog.Logg
 	// Serve the open device even if the guest later reassigns its name.
 	cmd := exec.CommandContext(ctx, "nbdkit", append(args, "file", "fd=3")...)
 	cmd.ExtraFiles = []*os.File{disk, notify}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+	setPdeathsig(cmd)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	err = cmd.Start()
 	_ = notify.Close()
