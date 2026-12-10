@@ -13,7 +13,7 @@ ARG OCP_VERSIONS
 
 ARG API_IMAGE="registry.redhat.io/mtv-candidate/mtv-api-rhel9@sha256:3e7edfcd8217a49016f93478c4170e2d445135c781ce951c3485e3ed1102057a"
 
-ARG CLI_DOWNLOAD_IMAGE="registry.redhat.io/mtv-candidate/mtv-cli-download-rhel9@sha256:f05cf8416f153e00076fe124e72f23fcbcea3dab6bc776a077ac22f54968625d"
+ARG CLI_DOWNLOAD_IMAGE="registry.redhat.io/mtv-candidate/mtv-cli-download-rhel9@sha256:f1a32c96ae520947d69c3f64d7c8e718840c6bdb20666da2a8a310c2b66cea90"
 
 ARG CONTROLLER_IMAGE="registry.redhat.io/mtv-candidate/mtv-controller-rhel9@sha256:a7ab3ab3a8faada9761403faf3dc6ba0bdddbb3d973b91396040ae39c15c8686"
 
