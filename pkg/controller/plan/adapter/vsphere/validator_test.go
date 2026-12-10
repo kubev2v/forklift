@@ -24,6 +24,8 @@ var ErrNotImplemented = errors.New("not implemented")
 
 // Mock inventory struct and methods for testing
 type mockInventory struct {
+	host           *model.Host
+	cluster        model.Cluster
 	ds             model.Datastore
 	datastores     map[string]model.Datastore // keyed by ID; used when tests need more than one datastore
 	vm             model.VM
@@ -139,6 +141,17 @@ func (m *mockInventory) Finder() web.Finder {
 }
 
 func (m *mockInventory) Get(resource interface{}, id string) error {
+	switch r := resource.(type) {
+	case *model.Host:
+		if m.host != nil {
+			*r = *m.host
+		} else {
+			r.ID = id
+			r.Path = "/Datacenter/host/test-cluster/test-host"
+		}
+	case *model.Cluster:
+		*r = m.cluster
+	}
 	return nil
 }
 
