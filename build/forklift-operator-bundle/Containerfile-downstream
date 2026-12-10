@@ -15,7 +15,7 @@ ARG API_IMAGE="registry.redhat.io/mtv-candidate/mtv-api-rhel9@sha256:3e7edfcd821
 
 ARG CLI_DOWNLOAD_IMAGE="registry.redhat.io/mtv-candidate/mtv-cli-download-rhel9@sha256:f1a32c96ae520947d69c3f64d7c8e718840c6bdb20666da2a8a310c2b66cea90"
 
-ARG CONTROLLER_IMAGE="registry.redhat.io/mtv-candidate/mtv-controller-rhel9@sha256:a7ab3ab3a8faada9761403faf3dc6ba0bdddbb3d973b91396040ae39c15c8686"
+ARG CONTROLLER_IMAGE="registry.redhat.io/mtv-candidate/mtv-controller-rhel9@sha256:c644a68790448877152783e4770e18cc841f9ff4fa076b779460603ed8c84ee7"
 
 ARG COPY_APPLIANCE_TEMPLATE_BUILDER_IMAGE="registry.redhat.io/mtv-candidate/mtv-copy-appliance-builder-rhel9@sha256:db78981f541d7f888d45be9a5881e8ec5200d13ad9a9e018ba64733fddc4b0ed"
 
