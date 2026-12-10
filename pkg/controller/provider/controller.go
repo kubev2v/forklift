@@ -330,7 +330,14 @@ func (r *Reconciler) updateProvider(provider *api.Provider) (err error) {
 
 // Update the container.
 func (r *Reconciler) updateContainer(provider *api.Provider) (err error) {
-	// Get the secret first to check if credentials have changed
+	if provider.Status.HasBlockerCondition() ||
+		!provider.Status.HasCondition(ConnectionTestSucceeded) {
+		r.Log.V(1).Info(
+			"Provider not ready, postponing.")
+		return
+	}
+
+	// Get the secret to check if credentials have changed.
 	secret, err := r.getSecret(provider)
 	if err != nil {
 		return
@@ -346,15 +353,6 @@ func (r *Reconciler) updateContainer(provider *api.Provider) (err error) {
 				return
 			}
 		}
-
-		// Only build a new collector if connection test succeeded
-		if provider.Status.HasBlockerCondition() ||
-			!provider.Status.HasCondition(ConnectionTestSucceeded) {
-			r.Log.V(1).Info(
-				"Provider not ready, postponing.")
-			return
-		}
-
 	} else {
 		r.Log.V(1).Info(
 			"Detected Secret change.",
@@ -416,12 +414,17 @@ func (r *Reconciler) getSecret(provider *api.Provider) (*v1.Secret, error) {
 	if provider.IsHost() {
 		return secret, nil
 	}
-	ref := provider.Spec.Secret
-	key := client.ObjectKey{
-		Namespace: ref.Namespace,
-		Name:      ref.Name,
+	key, err := provider.SecretKey()
+	if err != nil {
+		// happy flow, no need to wrap the err
+		return nil, err
 	}
-	err := r.Get(context.TODO(), key, secret)
+
+	err = r.Get(context.TODO(), key, secret)
+	if k8serr.IsNotFound(err) {
+		// happy flow, no need to wrap the err
+		return nil, err
+	}
 	if err != nil {
 		return nil, liberr.Wrap(err)
 	}

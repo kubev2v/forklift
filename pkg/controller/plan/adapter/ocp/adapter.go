@@ -84,9 +84,13 @@ func createClient(sourceProvider *api.Provider) (sourceClient k8sclient.Client, 
 	if sourceProvider.IsHost() {
 		sourceClient = client
 	} else {
-		ref := sourceProvider.Spec.Secret
 		secret := &core.Secret{}
-		err = client.Get(context.TODO(), k8sclient.ObjectKey{Namespace: ref.Namespace, Name: ref.Name}, secret)
+		key, keyErr := sourceProvider.SecretKey()
+		if keyErr != nil {
+			err = keyErr
+			return
+		}
+		err = client.Get(context.TODO(), key, secret)
 		if err != nil {
 			return
 		}
