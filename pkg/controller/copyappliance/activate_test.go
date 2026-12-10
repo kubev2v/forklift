@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +27,9 @@ func (s checkStatus) ExitCode() int { return int(s) }
 
 var _ = Describe("Service activation over SSH", func() {
 	It("repairs incomplete configuration and preserves a valid invocation after a lost reply", func() {
+		if runtime.GOOS != "linux" {
+			Skip("emulated appliance commands use GNU userland (install /dev/stdin, ln/mv -T); runs on Linux")
+		}
 		t := GinkgoTB()
 		private, public := testKeyPair(t)
 		server := startSSHServer(t, public)
