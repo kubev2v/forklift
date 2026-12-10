@@ -470,6 +470,7 @@ func (r *Reconciler) validateCopyAppliance(ctx *plancontext.Context) error {
 			Reason:   NotSet,
 			Message:  err.Error(),
 		})
+		//nolint:nilerr
 		return nil
 	}
 	copyApplianceTemplate, err := copyApplianceTemplateForProvider(r.Client, provider)
