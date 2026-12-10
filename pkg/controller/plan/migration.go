@@ -677,6 +677,30 @@ func (r *Migration) deleteStaleConversionWorkloads(vm *plan.VMStatus) (done bool
 	return true, nil
 }
 
+// pausedWarmAction decides what a warm migration paused between precopies
+// should do next: run the next (due) precopy and/or start the cutover.
+//
+// When the cutover time has arrived while a precopy was already scheduled
+// but not yet executed (for example because the reconcile was delayed), the
+// pending precopy still runs first: it was scheduled before the cutover time
+// and shrinks the final delta that has to be copied after the source VM is
+// powered off, keeping the downtime window minimal. A precopy scheduled
+// after the cutover time does not delay the cutover (MTV-5534).
+func pausedWarmAction(cutover, nextPrecopyAt *meta.Time, now time.Time) (runPrecopy, startCutover bool) {
+	precopyDue := nextPrecopyAt != nil && !nextPrecopyAt.After(now)
+	cutoverDue := cutover != nil && !cutover.After(now)
+	switch {
+	case cutoverDue && precopyDue && !nextPrecopyAt.After(cutover.Time):
+		// Precopy scheduled before (or at) the cutover time: run it first.
+		return true, false
+	case cutoverDue:
+		return false, true
+	case precopyDue:
+		return true, false
+	}
+	return false, false
+}
+
 func (r *Migration) removeLastWarmSnapshot(vm *plan.VMStatus) {
 	if vm.Warm == nil {
 		return
@@ -1596,10 +1620,12 @@ func (r *Migration) execute(vm *plan.VMStatus) (err error) {
 			}
 		case api.PhaseCopyingPaused:
 			cutover := r.Migration.Spec.CutoverFor(vm.Ref)
-			if cutover != nil && !cutover.After(time.Now()) {
-				vm.Phase = api.PhaseStorePowerState
-			} else if vm.Warm.NextPrecopyAt != nil && !vm.Warm.NextPrecopyAt.After(time.Now()) {
+			runPrecopy, startCutover := pausedWarmAction(cutover, vm.Warm.NextPrecopyAt, time.Now())
+			switch {
+			case runPrecopy:
 				r.NextPhase(vm)
+			case startCutover:
+				vm.Phase = api.PhaseStorePowerState
 			}
 		case api.PhaseRemovePreviousSnapshot, api.PhaseRemovePenultimateSnapshot, api.PhaseRemoveFinalSnapshot:
 			step, found := vm.FindStep(r.migrator.Step(vm))
