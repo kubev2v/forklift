@@ -14543,6 +14543,17 @@ spec:
     namespace: ""
 ---
 apiVersion: forklift.konveyor.io/v1beta1
+kind: NutanixNfsVolumePopulator
+metadata:
+  name: example-nnvp
+  namespace: konveyor-forklift
+spec:
+  diskSizeBytes: 0
+  export: ""
+  serverIP: ""
+  sourcePath: ""
+---
+apiVersion: forklift.konveyor.io/v1beta1
 kind: OpenstackVolumePopulator
 metadata:
   name: example-openstack
@@ -15301,6 +15312,11 @@ spec:
       kind: OpenstackVolumePopulator
       name: openstackvolumepopulators.forklift.konveyor.io
       version: v1beta1
+    - description: Nutanix NFS Volume Populator
+      displayName: NutanixNfsVolumePopulator
+      kind: NutanixNfsVolumePopulator
+      name: nutanixnfsvolumepopulators.forklift.konveyor.io
+      version: v1beta1
     - description: OVA Provider Server
       displayName: OVAProviderServer
       kind: OVAProviderServer
@@ -15438,6 +15454,8 @@ spec:
     name: virt_v2v
   - image: ${OPENSTACK_POPULATOR_IMAGE}
     name: openstack_populator
+  - image: ${NUTANIX_NFS_POPULATOR_IMAGE}
+    name: nutanix_nfs_populator
   - image: ${UI_PLUGIN_IMAGE}
     name: ui_plugin
   - image: ${OVA_PROVIDER_SERVER_IMAGE}

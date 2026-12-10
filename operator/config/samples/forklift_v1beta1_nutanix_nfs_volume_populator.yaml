@@ -1,0 +1,10 @@
+apiVersion: forklift.konveyor.io/v1beta1
+kind: NutanixNfsVolumePopulator
+metadata:
+  name: example-nnvp
+  namespace: ${NAMESPACE}
+spec:
+  serverIP: ""
+  export: ""
+  sourcePath: ""
+  diskSizeBytes: 0

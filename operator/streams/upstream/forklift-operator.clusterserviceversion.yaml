@@ -779,6 +779,11 @@ spec:
         kind: OpenstackVolumePopulator
         name: openstackvolumepopulators.forklift.konveyor.io
         version: v1beta1
+      - description: Nutanix NFS Volume Populator
+        displayName: NutanixNfsVolumePopulator
+        kind: NutanixNfsVolumePopulator
+        name: nutanixnfsvolumepopulators.forklift.konveyor.io
+        version: v1beta1
       - description: OVA Provider Server
         displayName: OVAProviderServer
         kind: OVAProviderServer
@@ -843,6 +848,8 @@ spec:
       image: "${VIRT_V2V_IMAGE}"
     - name: openstack_populator
       image: "${OPENSTACK_POPULATOR_IMAGE}"
+    - name: nutanix_nfs_populator
+      image: "${NUTANIX_NFS_POPULATOR_IMAGE}"
     - name: ui_plugin
       image: "${UI_PLUGIN_IMAGE}"
     - name: ova_provider_server
