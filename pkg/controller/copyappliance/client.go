@@ -545,6 +545,7 @@ const exportWaitLimit = 5 * time.Minute
 // exportWaitExpired measures the current wait from its persisted Ready transition.
 func (r *ApplianceContext) exportWaitExpired() bool {
 	// FindCondition omits the previous pass's condition while staging its replacement.
+	//nolint:staticcheck
 	for _, c := range r.Appliance.Status.Conditions.List {
 		if c.Type == libcnd.Ready && c.Reason == api.PhaseWaitForExports {
 			return time.Since(c.LastTransitionTime.Time) >= exportWaitLimit
