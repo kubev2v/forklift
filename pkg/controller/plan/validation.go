@@ -1900,12 +1900,11 @@ func createVddkCheckJob(plan *api.Plan) *batchv1.Job {
 }
 
 func (r *Reconciler) setupSecret(plan *api.Plan) (err error) {
-	key := client.ObjectKey{
-		Namespace: plan.Referenced.Provider.Source.Spec.Secret.Namespace,
-		Name:      plan.Referenced.Provider.Source.Spec.Secret.Name,
-	}
-
 	secret := core.Secret{}
+	key, err := plan.Provider.Source.SecretKey()
+	if err != nil {
+		return
+	}
 	err = r.Get(context.TODO(), key, &secret)
 	if err != nil {
 		return
