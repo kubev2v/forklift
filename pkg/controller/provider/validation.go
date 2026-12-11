@@ -463,6 +463,17 @@ func (r *Reconciler) validateSecret(provider *api.Provider) (secret *core.Secret
 	return
 }
 
+// authFailureStopper is implemented by collectors that stop contacting the
+// source once it rejects their credentials, so that repeated failed logins do
+// not lock the account.
+type authFailureStopper interface {
+	// AuthFailure returns the error that stopped collection, or nil.
+	AuthFailure() error
+	// StopForAuthFailure stops collection after the source rejected the
+	// credentials.
+	StopForAuthFailure(err error)
+}
+
 // Test connection.
 func (r *Reconciler) testConnection(provider *api.Provider, secret *core.Secret) error {
 	if provider.Status.HasBlockerCondition() {
@@ -479,6 +490,22 @@ func (r *Reconciler) testConnection(provider *api.Provider, secret *core.Secret)
 	// For HyperV providers, check if the provider-server pod (SMB mount) is ready
 	if provider.Type() == api.HyperV {
 		if !r.checkHyperVServiceReady(provider) {
+			return nil
+		}
+	}
+
+	var stopper authFailureStopper
+	if collector, found := r.container.Get(provider); found {
+		stopper, _ = collector.(authFailureStopper)
+	}
+	// The running collector was built from the Secret version recorded in
+	// status. If it already stopped because the source rejected that Secret,
+	// report the failure instead of trying the same credentials again.
+	// Host providers have no Secret (secret is nil).
+	sameSecret := secret != nil && secret.ResourceVersion == provider.Status.SecretResourceVersion
+	if stopper != nil && sameSecret {
+		if authErr := stopper.AuthFailure(); authErr != nil {
+			setAuthFailureConditions(provider, authErr)
 			return nil
 		}
 	}
@@ -507,6 +534,9 @@ func (r *Reconciler) testConnection(provider *api.Provider, secret *core.Secret)
 		// When the status is unauthorized controller stops the reconciliation, so the user account does not get locked.
 		// Providing bad credentials when requesting the token results in 400, and not 401.
 		if status == http.StatusUnauthorized || status == http.StatusBadRequest {
+			if stopper != nil && sameSecret {
+				stopper.StopForAuthFailure(err)
+			}
 			setAuthFailureConditions(provider, err)
 			return nil
 		}
@@ -1538,6 +1568,9 @@ func (r *Reconciler) setForkliftNotInstalled(provider *api.Provider) {
 // For HyperV, it also sets ConnectionAuthRetry because a 401 may indicate
 // disabled WinRM Basic auth rather than wrong credentials.
 func setAuthFailureConditions(provider *api.Provider, connErr error) {
+	log.Info(
+		"Connection auth failed. Not retrying the stored credentials.",
+		"reason", connErr.Error())
 	provider.Status.Phase = ConnectionFailed
 	provider.Status.SetCondition(
 		libcnd.Condition{
@@ -1545,9 +1578,7 @@ func setAuthFailureConditions(provider *api.Provider, connErr error) {
 			Status:   True,
 			Reason:   Tested,
 			Category: Critical,
-			Message: fmt.Sprintf(
-				"Connection auth failed, error: %s",
-				connErr.Error()),
+			Message:  "Authentication failed. Forklift stopped retrying the stored credentials. Update the provider's credentials Secret to resume inventory collection.",
 		})
 	if provider.Type() == api.HyperV {
 		provider.Status.SetCondition(

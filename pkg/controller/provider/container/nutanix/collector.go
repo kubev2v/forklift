@@ -5,11 +5,13 @@ import (
 	"net/http"
 	liburl "net/url"
 	libpath "path"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
 	model "github.com/kubev2v/forklift/pkg/controller/provider/model/nutanix"
+	nutanixweb "github.com/kubev2v/forklift/pkg/lib/client/nutanix"
 	liberr "github.com/kubev2v/forklift/pkg/lib/error"
 	libmodel "github.com/kubev2v/forklift/pkg/lib/inventory/model"
 	"github.com/kubev2v/forklift/pkg/lib/logging"
@@ -51,6 +53,9 @@ type Collector struct {
 	client *Client
 	// cancel function.
 	cancel func()
+	// Set when collection stopped because Prism rejected the credentials.
+	authMu  sync.Mutex
+	authErr error
 	// Phase
 	phase string
 	// Context
@@ -117,6 +122,37 @@ func (r *Collector) DB() libmodel.DB {
 // Reset.
 func (r *Collector) Reset() {
 	r.parity.Store(false)
+}
+
+// AuthFailure returns the error that stopped collection after Prism rejected
+// the credentials, or nil if collection has not stopped for that reason.
+func (r *Collector) AuthFailure() error {
+	r.authMu.Lock()
+	defer r.authMu.Unlock()
+	return r.authErr
+}
+
+// StopForAuthFailure stops collection after Prism rejected the credentials.
+// Retrying would only make more failed login attempts, which can lock the
+// account, so the collector stays stopped. It is replaced when the provider
+// Secret or spec changes.
+func (r *Collector) StopForAuthFailure(err error) {
+	r.authMu.Lock()
+	if r.authErr == nil {
+		r.authErr = err
+		r.log.Error(err, "Authentication failed; stopping inventory collection until the provider credentials change.")
+	}
+	r.authMu.Unlock()
+
+	r.parity.Store(false)
+	if r.cancel != nil {
+		r.cancel()
+	}
+}
+
+func isAuthFailure(err error) bool {
+	status, ok := nutanixweb.StatusCode(err)
+	return ok && status == http.StatusUnauthorized
 }
 
 // Has parity.
@@ -211,6 +247,10 @@ func (r *Collector) run() (err error) {
 		}
 	default:
 		err = liberr.New("Phase unknown.")
+	}
+	if isAuthFailure(err) {
+		r.StopForAuthFailure(err)
+		return
 	}
 	if err != nil {
 		r.log.Error(
@@ -455,6 +495,14 @@ func (r *Collector) storageContainers() (err error) {
 
 	entities, err := r.client.listStorageContainers()
 	if err != nil {
+		if isAuthFailure(err) {
+			r.log.Error(err, "Storage container collection authentication failed")
+			return err
+		}
+		// Storage endpoints are not uniformly available across Prism
+		// versions and permission sets, so keep this best-effort for non-auth
+		// failures. Revisit making storage fatal (or surfacing partial inventory
+		// more explicitly) once endpoint coverage and permissions are verified.
 		r.log.Error(err, "Storage container collection failed; continuing without storage inventory")
 		return nil
 	}
