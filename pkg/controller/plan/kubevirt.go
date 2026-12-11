@@ -42,7 +42,7 @@ import (
 	libcnd "github.com/kubev2v/forklift/pkg/lib/condition"
 	liberr "github.com/kubev2v/forklift/pkg/lib/error"
 	libref "github.com/kubev2v/forklift/pkg/lib/ref"
-	"github.com/kubev2v/forklift/pkg/nbd-container/announce"
+	"github.com/kubev2v/forklift/pkg/nbd/announce"
 	"github.com/kubev2v/forklift/pkg/settings"
 	v2vconfig "github.com/kubev2v/forklift/pkg/virt-v2v/config"
 	template "github.com/openshift/api/template/v1"

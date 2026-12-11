@@ -19,6 +19,7 @@ WORKDIR /build
 COPY . .
 ENV GOFLAGS="-mod=vendor"
 RUN CGO_ENABLED=0 GOOS=linux go build -buildvcs=false -ldflags="-w -s" -o /copy-appliance-template-uploader ./cmd/copy-appliance-template-uploader
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOAMD64=v1 GOEXPERIMENT=none go build -buildvcs=false -trimpath -ldflags="-w -s" -o /nbd-orchestrator ./cmd/nbd-orchestrator
 
 FROM registry.redhat.io/ubi9:9.9-1796198050 as runtime
 
@@ -35,18 +36,17 @@ ENV LIBGUESTFS_BACKEND=direct
 
 COPY --from=appliance /usr/lib64/guestfs/appliance /usr/lib64/guestfs/appliance
 COPY --from=gobuild /copy-appliance-template-uploader /usr/local/bin/copy-appliance-template-uploader
+COPY --from=gobuild /nbd-orchestrator /usr/local/bin/nbd-orchestrator
 COPY build/copy-appliance-template/scripts/extract-appliance-root.sh /usr/local/bin/extract-appliance-root
 COPY build/copy-appliance-template/scripts/copy-appliance-template-build.sh /usr/local/bin/copy-appliance-template-build
 COPY build/copy-appliance-template/scripts/bake-appliance-tarball.sh /usr/local/bin/bake-appliance-tarball
 COPY build/copy-appliance-template/scripts/copy-appliance-template-publish-guestinfo.sh /usr/local/bin/copy-appliance-template-publish-guestinfo.sh
-COPY build/copy-appliance-template/scripts/copy-appliance-template-podman.sh /usr/local/bin/copy-appliance-template-podman.sh
 COPY build/copy-appliance-template/systemd/ /usr/share/copy-appliance-template/systemd/
 RUN chmod +x /usr/local/bin/extract-appliance-root \
         /usr/local/bin/copy-appliance-template-build \
         /usr/local/bin/copy-appliance-template-uploader \
         /usr/local/bin/bake-appliance-tarball \
         /usr/local/bin/copy-appliance-template-publish-guestinfo.sh \
-        /usr/local/bin/copy-appliance-template-podman.sh \
     && bake-appliance-tarball
 
 ENTRYPOINT ["/usr/libexec/catatonit/catatonit", "/usr/local/bin/copy-appliance-template-build"]
@@ -70,4 +70,3 @@ LABEL \
     version="$MTV_VERSION" \
     cpe="cpe:/a:redhat:migration_toolkit_virtualization:${CPE}::el9" \
     revision="$REVISION"
-
