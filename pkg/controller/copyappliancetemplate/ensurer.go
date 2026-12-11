@@ -141,10 +141,6 @@ func (c *CopyApplianceTemplateContext) ensureBuildPod(ctx context.Context, sshSe
 		return nil, err
 	}
 
-	builderImage := Settings.BuilderImage
-	if copyApplianceTemplate.Spec.BuilderImage != "" {
-		builderImage = copyApplianceTemplate.Spec.BuilderImage
-	}
 	activeDeadline := int64(7200)
 	nodeSelector := map[string]string{"node-role.kubernetes.io/worker": ""}
 	for k, v := range copyApplianceTemplate.Spec.NodeSelector {
@@ -225,7 +221,7 @@ func (c *CopyApplianceTemplateContext) ensureBuildPod(ctx context.Context, sshSe
 			Containers: []core.Container{
 				{
 					Name:            "build",
-					Image:           builderImage,
+					Image:           Settings.BuilderImage,
 					ImagePullPolicy: core.PullAlways,
 					SecurityContext: &core.SecurityContext{
 						AllowPrivilegeEscalation: &allowPrivilegeEscalation,

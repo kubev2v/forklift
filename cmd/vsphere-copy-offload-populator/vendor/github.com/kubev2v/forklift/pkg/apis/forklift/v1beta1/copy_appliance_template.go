@@ -92,10 +92,6 @@ type CopyApplianceTemplateSpec struct {
 	// OVF hardware descriptor overrides.
 	// +optional
 	Resources CopyApplianceTemplateResources `json:"resources,omitempty"`
-	// Override for the copy appliance template builder container image.
-	// Defaults to the controller COPY_APPLIANCE_TEMPLATE_BUILDER_IMAGE setting when empty.
-	// +optional
-	BuilderImage string `json:"builderImage,omitempty"`
 }
 
 // ResourcePoolID returns the clone resource pool ID, or empty for the default pool.

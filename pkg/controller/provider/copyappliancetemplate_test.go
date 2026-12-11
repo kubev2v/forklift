@@ -19,7 +19,6 @@ func withSyncSettings(t *testing.T) {
 	withCopyApplianceTemplateSettings(t)
 	Settings.TemplateCPU = 4
 	Settings.TemplateMemoryMiB = 8192
-	Settings.BuilderImage = "builder:latest"
 }
 
 // syncProvider is a provider that has connected and built its inventory, which
@@ -106,9 +105,6 @@ func TestCopyApplianceTemplateSyncPreservesFieldsTheProviderDoesNotOwn(t *testin
 	}
 	if spec.Resources.CPU != 4 || spec.Resources.MemoryMiB != 8192 {
 		t.Errorf("Resources = %+v", spec.Resources)
-	}
-	if spec.BuilderImage != "builder:latest" {
-		t.Errorf("BuilderImage = %q", spec.BuilderImage)
 	}
 }
 

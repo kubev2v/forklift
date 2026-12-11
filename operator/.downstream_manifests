@@ -5311,11 +5311,6 @@ spec:
                     format: int64
                     type: integer
                 type: object
-              builderImage:
-                description: |-
-                  Override for the copy appliance template builder container image.
-                  Defaults to the controller COPY_APPLIANCE_TEMPLATE_BUILDER_IMAGE setting when empty.
-                type: string
               datastore:
                 description: Target vCenter datastore, identified by managed object
                   ID.
