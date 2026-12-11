@@ -202,3 +202,104 @@ func TestValidateForkliftInstalled_SkippedWithoutConnection(t *testing.T) {
 		t.Fatal("should skip the check until the connection test has succeeded")
 	}
 }
+
+// fakeRBACReview stubs reviewOCPRBAC for the duration of a test.
+func fakeRBACReview(t *testing.T, missing []string, checked bool, err error) {
+	t.Helper()
+	orig := reviewOCPRBAC
+	t.Cleanup(func() { reviewOCPRBAC = orig })
+	reviewOCPRBAC = func(_ *api.Provider, _ *core.Secret) ([]string, bool, error) {
+		return missing, checked, err
+	}
+}
+
+func TestValidateOCPRBAC_MissingPermissionsWarns(t *testing.T) {
+	fakeRBACReview(t, []string{"list core/pods", "list batch/jobs"}, true, nil)
+	r := newOpenshiftReconciler(t)
+	p := remoteOpenShiftProvider()
+
+	if err := r.ValidateOCPRBAC(p, &core.Secret{}); err != nil {
+		t.Fatal(err)
+	}
+	cnd := p.Status.FindCondition(InsufficientPrivileges)
+	if cnd == nil {
+		t.Fatal("expected InsufficientPrivileges condition")
+	}
+	if cnd.Category != Warn {
+		t.Fatalf("expected warning category, got %s", cnd.Category)
+	}
+	if len(cnd.Items) != 2 {
+		t.Fatalf("expected 2 missing items, got %v", cnd.Items)
+	}
+}
+
+func TestValidateOCPRBAC_AllPermissionsGranted(t *testing.T) {
+	fakeRBACReview(t, nil, true, nil)
+	r := newOpenshiftReconciler(t)
+	p := remoteOpenShiftProvider()
+	p.Status.SetCondition(libcnd.Condition{
+		Type:     InsufficientPrivileges,
+		Status:   True,
+		Category: Warn,
+	})
+
+	if err := r.ValidateOCPRBAC(p, &core.Secret{}); err != nil {
+		t.Fatal(err)
+	}
+	if cnd := p.Status.FindCondition(InsufficientPrivileges); cnd != nil {
+		t.Fatalf("expected stale condition cleared, got %+v", cnd)
+	}
+}
+
+func TestValidateOCPRBAC_NotCheckedIsSilent(t *testing.T) {
+	fakeRBACReview(t, nil, false, nil)
+	r := newOpenshiftReconciler(t)
+	p := remoteOpenShiftProvider()
+
+	if err := r.ValidateOCPRBAC(p, &core.Secret{}); err != nil {
+		t.Fatal(err)
+	}
+	if cnd := p.Status.FindCondition(InsufficientPrivileges); cnd != nil {
+		t.Fatalf("expected no condition, got %+v", cnd)
+	}
+}
+
+func TestValidateOCPRBAC_HostProviderSkipped(t *testing.T) {
+	fakeRBACReview(t, []string{"list core/pods"}, true, nil)
+	r := newOpenshiftReconciler(t)
+	pt := api.OpenShift
+	// A host provider has no URL (it is the cluster Forklift runs on).
+	p := &api.Provider{
+		ObjectMeta: metav1.ObjectMeta{Name: "host", Namespace: openshiftTestNamespace},
+		Spec:       api.ProviderSpec{Type: &pt},
+	}
+	p.Status.SetCondition(libcnd.Condition{
+		Type:     ConnectionTestSucceeded,
+		Status:   True,
+		Category: Required,
+	})
+
+	if err := r.ValidateOCPRBAC(p, &core.Secret{}); err != nil {
+		t.Fatal(err)
+	}
+	if cnd := p.Status.FindCondition(InsufficientPrivileges); cnd != nil {
+		t.Fatalf("expected no condition for host provider, got %+v", cnd)
+	}
+}
+
+func TestValidateOCPRBAC_SkippedWithoutConnection(t *testing.T) {
+	fakeRBACReview(t, []string{"list core/pods"}, true, nil)
+	r := newOpenshiftReconciler(t)
+	pt := api.OpenShift
+	p := &api.Provider{
+		ObjectMeta: metav1.ObjectMeta{Name: "unreachable", Namespace: openshiftTestNamespace},
+		Spec:       api.ProviderSpec{Type: &pt, URL: "https://unreachable.example.com:6443"},
+	}
+
+	if err := r.ValidateOCPRBAC(p, &core.Secret{}); err != nil {
+		t.Fatal(err)
+	}
+	if cnd := p.Status.FindCondition(InsufficientPrivileges); cnd != nil {
+		t.Fatalf("expected no condition without successful connection test, got %+v", cnd)
+	}
+}
