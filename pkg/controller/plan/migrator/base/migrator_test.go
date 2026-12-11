@@ -8,7 +8,9 @@ import (
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
 	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/plan"
 	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/ref"
+	"github.com/kubev2v/forklift/pkg/controller/plan/adapter"
 	plancontext "github.com/kubev2v/forklift/pkg/controller/plan/context"
+	"github.com/kubev2v/forklift/pkg/lib/logging"
 	"github.com/kubev2v/forklift/pkg/settings"
 	storagev1 "k8s.io/api/storage/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -470,5 +472,50 @@ func TestReset_NormalWarm_SetsWarm(t *testing.T) {
 
 	if vmStatus.Warm == nil {
 		t.Fatal("expected Warm to be set during normal warm reset")
+	}
+}
+
+// noDiskBuilder builds no disk tasks, which is all Pipeline needs from it.
+type noDiskBuilder struct {
+	adapter.Builder
+}
+
+func (noDiskBuilder) Tasks(ref.Ref) ([]*plan.Task, error) {
+	return nil, nil
+}
+
+func TestRetryAfterHookRemovedFollowsTheSpec(t *testing.T) {
+	failed := &plan.VMStatus{
+		VM: plan.VM{
+			Ref:   ref.Ref{ID: "vm-1"},
+			Hooks: []plan.HookRef{{Step: api.PhasePostHook}},
+		},
+		Phase: api.PhasePostHook,
+	}
+	p := &api.Plan{}
+	p.Status.Migration.VMs = []*plan.VMStatus{failed}
+	migrator := newBaseMigratorWithProvider(t, p, nil)
+	migrator.builder = noDiskBuilder{}
+	migrator.Log = logging.WithName("test")
+
+	vm := plan.VM{Ref: ref.Ref{ID: "vm-1"}}
+	status := migrator.Status(vm)
+	pipeline, err := migrator.Pipeline(vm)
+	if err != nil {
+		t.Fatalf("pipeline: %v", err)
+	}
+	migrator.Reset(status, pipeline)
+
+	for i := 0; status.Phase != api.PhaseCompleted; i++ {
+		if i > 100 {
+			t.Fatalf("migration did not reach %q", api.PhaseCompleted)
+		}
+		NextPhase(migrator, status)
+		if status.Error != nil {
+			t.Fatalf("phase %q: %v", status.Phase, status.Error.Reasons)
+		}
+	}
+	if len(status.Hooks) != 0 {
+		t.Fatalf("expected the removed hook to be dropped from the status, got %v", status.Hooks)
 	}
 }

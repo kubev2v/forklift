@@ -49,6 +49,9 @@ func (r *BaseMigrator) Status(vm plan.VM) (status *plan.VMStatus) {
 		}
 	} else {
 		status = current
+		// The itinerary reads the hooks from the status while the pipeline is
+		// built from the spec, so a hook removed before a retry must go here too.
+		status.Hooks = vm.Hooks
 	}
 	return
 }
