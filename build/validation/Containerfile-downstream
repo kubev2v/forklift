@@ -1,4 +1,4 @@
-FROM registry.redhat.io/ubi9/go-toolset:1.27.4-1796287627 AS mtv-opa
+FROM registry.redhat.io/ubi9/go-toolset:9.9-1796920965 AS mtv-opa
 USER 0
 WORKDIR /app/opa
 ENV GOFLAGS="-tags=strictfipsruntime"
