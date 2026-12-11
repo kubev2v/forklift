@@ -27,6 +27,8 @@ ARG HYPERV_PROVIDER_SERVER_IMAGE="registry.redhat.io/mtv-candidate/mtv-hyperv-pr
 
 ARG MUST_GATHER_IMAGE="registry.redhat.io/mtv-candidate/mtv-must-gather-rhel9@sha256:6cc63b548fec2a4536090aa144579f155113b0ed6734d89289dfc9f398b673d2"
 
+ARG NUTANIX_NFS_POPULATOR_IMAGE="registry.redhat.io/mtv-candidate/mtv-nutanix-nfs-populator-rhel9@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+
 ARG OPENSTACK_POPULATOR_IMAGE="registry.redhat.io/mtv-candidate/mtv-openstack-populator-rhel9@sha256:a79b83e23140c4b592f40fbc9a1c0ee55ee209526c2abdab4521f51c69bca1b5"
 
 ARG OPERATOR_IMAGE="registry.redhat.io/mtv-candidate/mtv-rhel9-operator@sha256:b124741ab60fe65d34dfb3ea5fcf825dd0ff1c778c309b0cd632540c9a827636"
