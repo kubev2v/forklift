@@ -1568,6 +1568,9 @@ func (r *Reconciler) setForkliftNotInstalled(provider *api.Provider) {
 // For HyperV, it also sets ConnectionAuthRetry because a 401 may indicate
 // disabled WinRM Basic auth rather than wrong credentials.
 func setAuthFailureConditions(provider *api.Provider, connErr error) {
+	log.Info(
+		"Connection auth failed. Not retrying the stored credentials.",
+		"reason", connErr.Error())
 	provider.Status.Phase = ConnectionFailed
 	provider.Status.SetCondition(
 		libcnd.Condition{
@@ -1575,9 +1578,7 @@ func setAuthFailureConditions(provider *api.Provider, connErr error) {
 			Status:   True,
 			Reason:   Tested,
 			Category: Critical,
-			Message: fmt.Sprintf(
-				"Connection auth failed, error: %s",
-				connErr.Error()),
+			Message:  "Authentication failed. Forklift stopped retrying the stored credentials. Update the provider's credentials Secret to resume inventory collection.",
 		})
 	if provider.Type() == api.HyperV {
 		provider.Status.SetCondition(
