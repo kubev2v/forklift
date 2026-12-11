@@ -245,10 +245,14 @@ func (r *Builder) DataVolumes(vmRef ref.Ref, secret *core.Secret, configMap *cor
 						StorageClassName: &storageClass,
 					},
 				}
-				// set the access mode and volume mode if they were specified in the storage map.
-				// otherwise, let the storage profile decide the default values.
+				// Set the access mode and volume mode if they were specified in the storage map.
+				// Otherwise derive them from the StorageProfile, preferring ReadWriteMany
+				// and matching any volumeMode override so the pair stays advertised.
 				if mapped.Destination.AccessMode != "" {
 					dvSpec.Storage.AccessModes = []core.PersistentVolumeAccessMode{mapped.Destination.AccessMode}
+				} else if modes, mode, profileErr := utils.ResolveVolumeAndAccessMode(r.Destination.Client, storageClass, "", mapped.Destination.VolumeMode); profileErr == nil {
+					dvSpec.Storage.AccessModes = modes
+					dvSpec.Storage.VolumeMode = mode
 				}
 				if mapped.Destination.VolumeMode != "" {
 					dvSpec.Storage.VolumeMode = &mapped.Destination.VolumeMode
@@ -880,7 +884,7 @@ func (r *Builder) PopulatorVolumes(vmRef ref.Ref, annotations map[string]string,
 		return
 	}
 
-	var sdToStorageClass map[string]string
+	var storagesByDomain map[string]api.DestinationStorage
 	diskIndex := 0
 	for _, diskAttachment := range workload.DiskAttachments {
 		if diskAttachment.Disk.StorageType == "lun" {
@@ -901,16 +905,16 @@ func (r *Builder) PopulatorVolumes(vmRef ref.Ref, annotations map[string]string,
 				return
 			}
 			var pvc *core.PersistentVolumeClaim
-			if sdToStorageClass == nil {
-				if sdToStorageClass, err = r.mapStorageDomainToStorageClass(); err != nil {
+			if storagesByDomain == nil {
+				if storagesByDomain, err = r.mapStorageDomainToStorageClass(); err != nil {
 					return
 				}
 			}
-			storageClassName := sdToStorageClass[diskAttachment.Disk.StorageDomain]
-			pvc, err = r.persistentVolumeClaimWithSourceRef(diskAttachment, storageClassName, populatorName, annotations, vmRef, diskIndex)
+			destination := storagesByDomain[diskAttachment.Disk.StorageDomain]
+			pvc, err = r.persistentVolumeClaimWithSourceRef(diskAttachment, destination, populatorName, annotations, vmRef, diskIndex)
 			if err != nil {
 				if !k8serr.IsAlreadyExists(err) {
-					err = liberr.Wrap(err, "disk attachment", diskAttachment.ID, "storage class", storageClassName, "populator", populatorName)
+					err = liberr.Wrap(err, "disk attachment", diskAttachment.ID, "storage class", destination.StorageClass, "populator", populatorName)
 					return
 				}
 				err = nil
@@ -927,16 +931,16 @@ func (r *Builder) PopulatorVolumes(vmRef ref.Ref, annotations map[string]string,
 	return
 }
 
-func (r *Builder) mapStorageDomainToStorageClass() (map[string]string, error) {
-	sdToStorageClass := make(map[string]string)
+func (r *Builder) mapStorageDomainToStorageClass() (map[string]api.DestinationStorage, error) {
+	storagesByDomain := make(map[string]api.DestinationStorage)
 	for _, mapped := range r.Map.Storage.Spec.Map {
 		sd := &model.StorageDomain{}
 		if err := r.Source.Inventory.Find(sd, mapped.Source); err != nil {
 			return nil, liberr.Wrap(err)
 		}
-		sdToStorageClass[sd.ID] = mapped.Destination.StorageClass
+		storagesByDomain[sd.ID] = mapped.Destination
 	}
-	return sdToStorageClass, nil
+	return storagesByDomain, nil
 }
 
 // Get the OvirtVolumePopulator CustomResource based on the disk ID.
@@ -1007,39 +1011,19 @@ func (r *Builder) createVolumePopulatorCR(diskAttachment model.XDiskAttachment, 
 	return
 }
 
-func (r *Builder) getDefaultVolumeAndAccessMode(storageClassName string) ([]core.PersistentVolumeAccessMode, *core.PersistentVolumeMode, error) {
-	var filesystemMode = core.PersistentVolumeFilesystem
-	storageProfile := &cdi.StorageProfile{}
-	err := r.Get(context.TODO(), types.NamespacedName{Name: storageClassName}, storageProfile)
-	if err != nil {
-		return nil, nil, liberr.Wrap(err)
-	}
-
-	if len(storageProfile.Status.ClaimPropertySets) > 0 &&
-		len(storageProfile.Status.ClaimPropertySets[0].AccessModes) > 0 {
-		accessModes := storageProfile.Status.ClaimPropertySets[0].AccessModes
-		volumeMode := storageProfile.Status.ClaimPropertySets[0].VolumeMode
-		if volumeMode == nil {
-			// volumeMode is an optional API parameter. Filesystem is the default mode used when volumeMode parameter is omitted.
-			volumeMode = &filesystemMode
-		}
-		return accessModes, volumeMode, nil
-	}
-	// no accessMode configured on storageProfile
-	return nil, nil, liberr.New("no accessMode defined on StorageProfile for StorageClass", "storageName", storageClassName)
-}
-
 // Build a PersistentVolumeClaim with DataSourceRef for VolumePopulator
 func (r *Builder) persistentVolumeClaimWithSourceRef(diskAttachment model.XDiskAttachment,
-	storageClassName string,
+	destination api.DestinationStorage,
 	populatorName string,
 	annotations map[string]string,
 	vmRef ref.Ref,
 	diskIndex int) (pvc *core.PersistentVolumeClaim, err error) {
 	diskSize := diskAttachment.Disk.ProvisionedSize
+	storageClassName := destination.StorageClass
 	var accessModes []core.PersistentVolumeAccessMode
 	var volumeMode *core.PersistentVolumeMode
-	accessModes, volumeMode, err = r.getDefaultVolumeAndAccessMode(storageClassName)
+	accessModes, volumeMode, err = utils.ResolveVolumeAndAccessMode(
+		r.Destination.Client, storageClassName, destination.AccessMode, destination.VolumeMode)
 	if err != nil {
 		err = liberr.Wrap(err)
 		return

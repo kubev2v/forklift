@@ -515,9 +515,10 @@ var _ = Describe("OpenStack builder persistentVolumeClaimWithSourceRef", func() 
 		return &Builder{
 			Context: &plancontext.Context{
 				// Host client used by r.Get (storage profile lookup) and r.Create (PVC creation).
-				Client: cl,
-				Plan:   createPlan(),
-				Log:    builderLog,
+				Client:      cl,
+				Destination: plancontext.Destination{Client: cl},
+				Plan:        createPlan(),
+				Log:         builderLog,
 				Migration: &v1beta1.Migration{
 					ObjectMeta: metav1.ObjectMeta{UID: types.UID("migration1")},
 				},
@@ -533,7 +534,7 @@ var _ = Describe("OpenStack builder persistentVolumeClaimWithSourceRef", func() 
 		}
 		vmRef := ref.Ref{ID: "vm-1", Name: "vm-1"}
 
-		pvc, err := builder.persistentVolumeClaimWithSourceRef(image, storageClassName, "populator-1", nil, vmRef, 0)
+		pvc, err := builder.persistentVolumeClaimWithSourceRef(image, v1beta1.DestinationStorage{StorageClass: storageClassName}, "populator-1", nil, vmRef, 0)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(pvc).NotTo(BeNil())
 		Expect(pvc.Annotations).To(HaveKeyWithValue(annImageName, "my-image"))
@@ -547,7 +548,7 @@ var _ = Describe("OpenStack builder persistentVolumeClaimWithSourceRef", func() 
 		}
 		vmRef := ref.Ref{ID: "vm-2", Name: "vm-2"}
 
-		pvc, err := builder.persistentVolumeClaimWithSourceRef(image, storageClassName, "populator-2", nil, vmRef, 0)
+		pvc, err := builder.persistentVolumeClaimWithSourceRef(image, v1beta1.DestinationStorage{StorageClass: storageClassName}, "populator-2", nil, vmRef, 0)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("cannot create PVC: openstack image has empty name"))
 		Expect(pvc).To(BeNil())
