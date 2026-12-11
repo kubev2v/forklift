@@ -14543,6 +14543,17 @@ spec:
     namespace: ""
 ---
 apiVersion: forklift.konveyor.io/v1beta1
+kind: NutanixNfsVolumePopulator
+metadata:
+  name: example-nnvp
+  namespace: openshift-mtv
+spec:
+  diskSizeBytes: 0
+  export: ""
+  serverIP: ""
+  sourcePath: ""
+---
+apiVersion: forklift.konveyor.io/v1beta1
 kind: OpenstackVolumePopulator
 metadata:
   name: example-openstack
@@ -15300,6 +15311,11 @@ spec:
       displayName: OpenstackVolumePopulator
       kind: OpenstackVolumePopulator
       name: openstackvolumepopulators.forklift.konveyor.io
+      version: v1beta1
+    - description: Nutanix NFS Volume Populator
+      displayName: NutanixNfsVolumePopulator
+      kind: NutanixNfsVolumePopulator
+      name: nutanixnfsvolumepopulators.forklift.konveyor.io
       version: v1beta1
     - description: OVA Provider Server
       displayName: OVAProviderServer
