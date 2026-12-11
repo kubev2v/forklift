@@ -84,10 +84,6 @@ type CopyApplianceTemplateSpec struct {
 	// OVF hardware descriptor overrides.
 	// +optional
 	Resources CopyApplianceTemplateResources `json:"resources,omitempty"`
-	// Override for the copy appliance template builder container image.
-	// Defaults to the controller COPY_APPLIANCE_TEMPLATE_BUILDER_IMAGE setting when empty.
-	// +optional
-	BuilderImage string `json:"builderImage,omitempty"`
 }
 
 // TemplateStatus tracks the vCenter template artifact.

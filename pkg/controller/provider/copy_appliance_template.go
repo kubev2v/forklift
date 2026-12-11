@@ -301,10 +301,13 @@ func (s *copyApplianceTemplateSync) Run(ctx context.Context) error {
 		CPU:       Settings.TemplateCPU,
 		MemoryMiB: Settings.TemplateMemoryMiB,
 	}
-	template.Spec.Datastore = datastore
-	template.Spec.Folder = folder
-	template.Spec.Network = network
-	template.Spec.BuilderImage = Settings.BuilderImage
+	template.Spec.Datastore = ref.Ref{ID: datastore}
+	template.Spec.Folder = ref.Ref{ID: folder}
+	template.Spec.Network = ref.Ref{ID: network}
+	template.Spec.ResourcePool = nil
+	if pool := s.provider.Setting(api.CopyApplianceResourcePool); pool != "" {
+		template.Spec.ResourcePool = &ref.Ref{ID: pool}
+	}
 
 	if err = k8sutil.SetControllerReference(s.provider, template, s.client.Scheme()); err != nil {
 		return liberr.Wrap(err)
