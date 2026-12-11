@@ -287,7 +287,6 @@ func (s *copyApplianceTemplateSync) Run(ctx context.Context) error {
 		CPU:       Settings.TemplateCPU,
 		MemoryMiB: Settings.TemplateMemoryMiB,
 	}
-	template.Spec.BuilderImage = Settings.BuilderImage
 	template.Spec.Datastore = ref.Ref{ID: datastore}
 	template.Spec.Folder = ref.Ref{ID: folder}
 	template.Spec.Network = ref.Ref{ID: network}
