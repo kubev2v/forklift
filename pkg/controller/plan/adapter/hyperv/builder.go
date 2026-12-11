@@ -144,6 +144,10 @@ func (r *Builder) mapDisks(vm *model.VM, pvcs []*core.PersistentVolumeClaim, obj
 	for i, disk := range vm.Disks {
 		pvc := r.findPVC(disk.ID, pvcs)
 		if pvc == nil {
+			// Fall back to the legacy positional ID for pre-upgrade PVCs.
+			pvc = r.findPVC(fmt.Sprintf("%s-disk-%d", vm.ID, i), pvcs)
+		}
+		if pvc == nil {
 			r.Log.Info("PVC not found for disk, skipping",
 				"diskID", disk.ID,
 				"vmName", vm.Name)

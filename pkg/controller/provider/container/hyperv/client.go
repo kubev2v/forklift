@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"net"
 	"net/http"
 	"strconv"
@@ -16,6 +17,7 @@ import (
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
 	hvutil "github.com/kubev2v/forklift/pkg/controller/hyperv"
 	types "github.com/kubev2v/forklift/pkg/controller/provider/model/hyperv/types"
+	liberr "github.com/kubev2v/forklift/pkg/lib/error"
 	"github.com/kubev2v/forklift/pkg/lib/hyperv/driver"
 	ps "github.com/kubev2v/forklift/pkg/lib/hyperv/powershell"
 	"github.com/kubev2v/forklift/pkg/lib/logging"
@@ -65,6 +67,7 @@ type batchVMDetail struct {
 	HasCheckpoint bool         `json:"HasCheckpoint"`
 	Disks         []struct {
 		Path           string `json:"Path"`
+		Root           string `json:"Root"`
 		Capacity       int64  `json:"Capacity"`
 		RCTEnabled     bool   `json:"RCTEnabled"`
 		ControllerType int    `json:"CT"`
@@ -453,7 +456,9 @@ func (r *Client) listAndEnrichClusterVMs(networks []types.Network) ([]types.VM, 
 		for i := range allVMs {
 			allIdx[i] = i
 		}
-		r.applyBatchDetails(allVMs, allIdx, allDetails, networks)
+		// Combined-script details are always light: placeholder security,
+		// no per-disk capacity/RCT.
+		r.applyBatchDetails(allVMs, allIdx, allDetails, false, networks)
 	}
 
 	return allVMs, nil
@@ -707,10 +712,11 @@ func (r *Client) enrichVMDetails(vms []types.VM, networks []types.Network) {
 		}
 
 		type nodeResult struct {
-			node     string
-			indices  []int
-			batchMap map[string]*batchVMDetail
-			err      error
+			node                 string
+			indices              []int
+			batchMap             map[string]*batchVMDetail
+			securityVHDCollected bool
+			err                  error
 		}
 		launched := 0
 		results := make(chan nodeResult, len(nodeVMs))
@@ -721,8 +727,8 @@ func (r *Client) enrichVMDetails(vms []types.VM, networks []types.Network) {
 			}
 			launched++
 			go func(n string, idx []int) {
-				bm, err := r.collectBatchVMDetails(n)
-				results <- nodeResult{node: n, indices: idx, batchMap: bm, err: err}
+				bm, sv, err := r.collectBatchVMDetails(n)
+				results <- nodeResult{node: n, indices: idx, batchMap: bm, securityVHDCollected: sv, err: err}
 			}(node, indices)
 		}
 		for j := 0; j < launched; j++ {
@@ -733,42 +739,52 @@ func (r *Client) enrichVMDetails(vms []types.VM, networks []types.Network) {
 				r.fallbackPerVMDetails(vms, res.indices, networks)
 				continue
 			}
-			r.applyBatchDetails(vms, res.indices, res.batchMap, networks)
+			r.applyBatchDetails(vms, res.indices, res.batchMap, res.securityVHDCollected, networks)
 		}
 	} else {
 		allIndices := make([]int, len(vms))
 		for i := range vms {
 			allIndices[i] = i
 		}
-		batchMap, err := r.collectBatchVMDetails("")
+		batchMap, securityVHDCollected, err := r.collectBatchVMDetails("")
 		if err != nil {
 			r.Log.Error(err, "Batch detail collection failed, falling back to per-VM")
 			r.fallbackPerVMDetails(vms, allIndices, networks)
 			return
 		}
-		r.applyBatchDetails(vms, allIndices, batchMap, networks)
+		r.applyBatchDetails(vms, allIndices, batchMap, securityVHDCollected, networks)
 	}
 }
 
 // fallbackPerVMDetails collects details individually for the given VM indices.
 // Used when the batch script fails (e.g., older Windows versions).
+// Callers always pass freshly-listed base VMs, so disks/NICs start empty.
 func (r *Client) fallbackPerVMDetails(vms []types.VM, indices []int, networks []types.Network) {
 	for _, idx := range indices {
 		vm := &vms[idx]
 		computerName := vm.OwnerNode
 
-		// If disks/NICs weren't populated (cluster mode with getVMBaseFromDomain),
-		// collect them per-VM as fallback.
-		if len(vm.Disks) == 0 {
-			vm.Disks = r.collectPerVMDisks(vm.Name, vm.UUID, computerName)
+		disks, dErr := r.collectPerVMDisks(vm.Name, vm.UUID, computerName)
+		if dErr != nil {
+			r.Log.Error(dErr, "Failed to get disks per-VM", "vm", vm.Name)
+		} else {
+			vm.Disks = disks
+			vm.DisksCollected = true
 		}
-		if len(vm.NICs) == 0 {
-			vm.NICs = r.collectPerVMNICs(vm.Name, computerName, networks)
+		nics, nErr := r.collectPerVMNICs(vm.Name, computerName, networks)
+		if nErr != nil {
+			r.Log.Error(nErr, "Failed to get NICs per-VM", "vm", vm.Name)
+		} else {
+			vm.NICs = nics
+			vm.NICsCollected = true
 		}
 
+		// A BIOS VM has no TPM/secure boot; only UEFI needs the query.
+		vm.SecurityCollected = true
 		if vm.Firmware == "uefi" {
 			si, err := r.collectSecurityInfo(vm.Name, computerName)
 			if err != nil {
+				vm.SecurityCollected = false
 				r.Log.V(1).Info("Failed to collect security info", "vm", vm.Name, "error", err)
 			} else {
 				vm.TpmEnabled = si.TpmEnabled
@@ -781,11 +797,14 @@ func (r *Client) fallbackPerVMDetails(vms []types.VM, indices []int, networks []
 			r.Log.V(1).Info("Failed to check for checkpoints", "vm", vm.Name, "error", err)
 		} else {
 			vm.HasCheckpoint = hasCheckpoint
+			vm.CheckpointCollected = true
 		}
 
+		// The fallback always queries capacity/RCT per collected disk.
 		for j := range vm.Disks {
 			vm.Disks[j].Capacity = r.getDiskCapacity(vm.Disks[j].WindowsPath, computerName)
 			vm.Disks[j].RCTEnabled = r.getDiskRCTEnabled(vm.Disks[j].WindowsPath, computerName)
+			vm.Disks[j].VHDCollected = true
 		}
 
 		if vm.PowerState == "On" {
@@ -826,12 +845,15 @@ func (r *Client) enrichVMsWithOwnerNode(vms []types.VM) {
 }
 
 // collectBatchVMDetails runs batch PowerShell on the given node.
-// In LightMode (initial staging), it uses BatchGetVMDetailsLight which skips
-// the expensive Get-VHD per disk. The full script is used during refresh.
-func (r *Client) collectBatchVMDetails(computerName string) (map[string]*batchVMDetail, error) {
+// In LightMode (initial staging), it uses BatchGetVMDetailsLight, whose
+// per-disk capacity/RCT values are placeholders. The full script is used
+// during refresh.
+func (r *Client) collectBatchVMDetails(computerName string) (map[string]*batchVMDetail, bool, error) {
 	script := ps.BatchGetVMDetails
+	vhdCollected := true
 	if r.LightMode {
 		script = ps.BatchGetVMDetailsLight
+		vhdCollected = false
 	}
 	out, err := r.driver.RunOnNodeWithTimeout(script, computerName, longCommandTimeout)
 	if err != nil {
@@ -846,59 +868,65 @@ func (r *Client) collectBatchVMDetails(computerName string) (map[string]*batchVM
 			return r.collectBatchVMDetailsSplit(computerName)
 		}
 	}
-	return result, nil
+	return result, vhdCollected, nil
 }
 
 // collectBatchVMDetailsSplit is the legacy two-call path: hardware first, then guest.
 // Used as a fallback if the merged script exceeds the host's WinRM command limit.
-func (r *Client) collectBatchVMDetailsSplit(computerName string) (map[string]*batchVMDetail, error) {
+// The hardware script reads real capacity/RCT and security values.
+func (r *Client) collectBatchVMDetailsSplit(computerName string) (map[string]*batchVMDetail, bool, error) {
 	hwOut, err := r.driver.RunOnNodeWithTimeout(ps.BatchGetVMHardware, computerName, longCommandTimeout)
 	if err != nil {
-		return nil, fmt.Errorf("batch hardware details failed: %w", err)
+		return nil, false, fmt.Errorf("batch hardware details failed: %w", err)
 	}
 	hwOut = strings.TrimSpace(hwOut)
 	result := make(map[string]*batchVMDetail)
 	if hwOut != "" && hwOut != "{}" && hwOut != "null" {
 		if err := json.Unmarshal([]byte(hwOut), &result); err != nil {
-			return nil, fmt.Errorf("parse batch hardware details: %w", err)
+			return nil, false, fmt.Errorf("parse batch hardware details: %w", err)
 		}
 	}
 
 	guestOut, err := r.driver.RunOnNodeWithTimeout(ps.BatchGetVMGuest, computerName, longCommandTimeout)
 	if err != nil {
 		r.Log.V(1).Info("Batch guest details failed, hardware details still usable", "node", computerName, "error", err)
-		return result, nil
+		return result, true, nil
 	}
 	guestOut = strings.TrimSpace(guestOut)
 	if guestOut == "" || guestOut == "{}" || guestOut == "null" {
-		return result, nil
+		return result, true, nil
 	}
 	var guestMap map[string]*batchVMDetail
 	if err := json.Unmarshal([]byte(guestOut), &guestMap); err != nil {
 		r.Log.V(1).Info("Parse batch guest details failed", "node", computerName, "error", err)
-		return result, nil
+		return result, true, nil
 	}
 
+	// Merge guest data only for VMs the hardware script reported: one absent
+	// from the hardware result was skipped mid-collection and must stay uncollected.
 	for vmName, guest := range guestMap {
 		if hw, exists := result[vmName]; exists {
 			hw.GuestOS = guest.GuestOS
 			hw.GuestNetworks = guest.GuestNetworks
-		} else {
-			result[vmName] = guest
 		}
 	}
-	return result, nil
+	return result, true, nil
 }
 
 // applyBatchDetails enriches the VMs at the given indices with details from the batch script result.
 // Builds full Disk and NIC arrays from batch data when empty (normal path for both standalone and cluster).
 // Falls back to enriching capacity/RCT on pre-populated disks if present.
-func (r *Client) applyBatchDetails(vms []types.VM, indices []int, batchMap map[string]*batchVMDetail, networks []types.Network) {
+func (r *Client) applyBatchDetails(vms []types.VM, indices []int, batchMap map[string]*batchVMDetail, securityVHDCollected bool, networks []types.Network) {
 	for _, i := range indices {
 		detail, found := batchMap[vms[i].Name]
 		if !found {
 			continue
 		}
+		vms[i].DisksCollected = true
+		vms[i].NICsCollected = true
+		vms[i].CheckpointCollected = true
+		// The light script hardcodes placeholder security and per-disk capacity/RCT.
+		vms[i].SecurityCollected = securityVHDCollected
 
 		vms[i].TpmEnabled = detail.Security.TpmEnabled
 		vms[i].SecureBoot = detail.Security.SecureBoot
@@ -910,7 +938,7 @@ func (r *Client) applyBatchDetails(vms []types.VM, indices []int, batchMap map[s
 
 		if len(vms[i].Disks) == 0 && len(detail.Disks) > 0 {
 			// Build full disk array from batch data.
-			for j, bd := range detail.Disks {
+			for _, bd := range detail.Disks {
 				if bd.Path == "" {
 					continue
 				}
@@ -920,12 +948,13 @@ func (r *Client) applyBatchDetails(vms []types.VM, indices []int, batchMap map[s
 					format = "vhd"
 				}
 				vms[i].Disks = append(vms[i].Disks, types.Disk{
-					ID:          fmt.Sprintf("%s-disk-%d", vms[i].UUID, j),
-					WindowsPath: bd.Path,
-					SMBPath:     smbPath,
-					Capacity:    bd.Capacity,
-					RCTEnabled:  bd.RCTEnabled,
-					Format:      format,
+					ID:           diskID(vms[i].UUID, bd.Root, bd.Path),
+					WindowsPath:  bd.Path,
+					SMBPath:      smbPath,
+					Capacity:     bd.Capacity,
+					RCTEnabled:   bd.RCTEnabled,
+					VHDCollected: securityVHDCollected,
+					Format:       format,
 				})
 			}
 		} else {
@@ -937,6 +966,7 @@ func (r *Client) applyBatchDetails(vms []types.VM, indices []int, batchMap map[s
 						strings.ReplaceAll(bd.Path, "\\", "/")) {
 						vms[i].Disks[j].Capacity = bd.Capacity
 						vms[i].Disks[j].RCTEnabled = bd.RCTEnabled
+						vms[i].Disks[j].VHDCollected = true
 						break
 					}
 				}
@@ -1566,30 +1596,42 @@ func (r *Client) getVMBaseFromDomain(domain driver.Domain) (*types.VM, error) {
 	}, nil
 }
 
+// diskID builds a stable disk ID anchored to the chain-invariant root VHD:
+// warm-migration checkpoints rewrite the active path, so identity derives
+// from the root and only falls back to the active path when unreported.
+func diskID(vmUUID, rootPath, activePath string) string {
+	path := rootPath
+	if path == "" {
+		path = activePath
+	}
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(strings.ToLower(path)))
+	return fmt.Sprintf("%s-disk-%x", vmUUID, h.Sum64())
+}
+
 // collectPerVMDisks fetches disk info for a single VM on a specific node.
 // Used as fallback in cluster mode when the batch script fails.
-func (r *Client) collectPerVMDisks(vmName, vmUUID, computerName string) []types.Disk {
+func (r *Client) collectPerVMDisks(vmName, vmUUID, computerName string) ([]types.Disk, error) {
 	stdout, err := r.driver.RunOnNodeWithTimeout(ps.BuildCommand(ps.GetVMDisks, vmName), computerName, longCommandTimeout)
 	if err != nil {
-		r.Log.Error(err, "Failed to get disks per-VM", "vm", vmName)
-		return []types.Disk{}
+		return nil, liberr.Wrap(err)
 	}
 	if stdout == "" {
-		return []types.Disk{}
+		return nil, nil
 	}
 	type diskData struct {
 		Path               string `json:"Path"`
+		Root               string `json:"Root"`
 		ControllerType     int    `json:"ControllerType"`
 		ControllerNumber   int    `json:"ControllerNumber"`
 		ControllerLocation int    `json:"ControllerLocation"`
 	}
 	disksData, err := driver.UnmarshalArrayOrSingle[diskData]([]byte(stdout))
 	if err != nil {
-		r.Log.Error(err, "Failed to parse disks JSON", "vm", vmName)
-		return []types.Disk{}
+		return nil, liberr.Wrap(err)
 	}
 	var disks []types.Disk
-	for i, dd := range disksData {
+	for _, dd := range disksData {
 		if dd.Path == "" {
 			continue
 		}
@@ -1599,25 +1641,24 @@ func (r *Client) collectPerVMDisks(vmName, vmUUID, computerName string) []types.
 			format = "vhd"
 		}
 		disks = append(disks, types.Disk{
-			ID:          fmt.Sprintf("%s-disk-%d", vmUUID, i),
+			ID:          diskID(vmUUID, dd.Root, dd.Path),
 			WindowsPath: dd.Path,
 			SMBPath:     smbPath,
 			Format:      format,
 		})
 	}
-	return disks
+	return disks, nil
 }
 
 // collectPerVMNICs fetches NIC info for a single VM on a specific node.
 // Used as fallback in cluster mode when the batch script fails.
-func (r *Client) collectPerVMNICs(vmName, computerName string, networks []types.Network) []types.NIC {
+func (r *Client) collectPerVMNICs(vmName, computerName string, networks []types.Network) ([]types.NIC, error) {
 	stdout, err := r.driver.RunOnNodeWithTimeout(ps.BuildCommand(ps.GetVMNICs, vmName), computerName, longCommandTimeout)
 	if err != nil {
-		r.Log.Error(err, "Failed to get NICs per-VM", "vm", vmName)
-		return []types.NIC{}
+		return nil, liberr.Wrap(err)
 	}
 	if stdout == "" {
-		return []types.NIC{}
+		return nil, nil
 	}
 	type nicData struct {
 		Name       string `json:"Name"`
@@ -1627,8 +1668,7 @@ func (r *Client) collectPerVMNICs(vmName, computerName string, networks []types.
 	}
 	nicsData, err := driver.UnmarshalArrayOrSingle[nicData]([]byte(stdout))
 	if err != nil {
-		r.Log.Error(err, "Failed to parse NICs JSON", "vm", vmName)
-		return []types.NIC{}
+		return nil, liberr.Wrap(err)
 	}
 	var nics []types.NIC
 	for i, nd := range nicsData {
@@ -1642,7 +1682,7 @@ func (r *Client) collectPerVMNICs(vmName, computerName string, networks []types.
 			VlanId:      nd.VlanId,
 		})
 	}
-	return nics
+	return nics, nil
 }
 
 func formatMAC(mac string) string {

@@ -237,6 +237,49 @@ var _ = Describe("apply", func() {
 		Expect(vm.CustomValues).To(Equal(customValues))
 	})
 
+	It("should preserve stored guest data when an Enter update re-applies an existing VM", func() {
+		const vmID = "vm-reenter"
+		applyUpdate := func(kind types.ObjectUpdateKind, changes ...types.PropertyChange) *model.VM {
+			tx, err := db.Begin()
+			Expect(err).NotTo(HaveOccurred())
+			// End rolls back if an assertion aborts before Commit.
+			defer func() {
+				Expect(tx.End()).To(Succeed())
+			}()
+			err = collector.apply(ctx, tx, []types.ObjectUpdate{{
+				Kind:      kind,
+				Obj:       types.ManagedObjectReference{Type: VirtualMachine, Value: vmID},
+				ChangeSet: changes,
+			}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(tx.Commit()).To(Succeed())
+
+			vm := &model.VM{Base: model.Base{ID: vmID}}
+			Expect(db.Get(vm)).To(Succeed())
+			return vm
+		}
+
+		// First collection: VM running, tools reporting guest data.
+		vm := applyUpdate(types.ObjectUpdateKindEnter,
+			types.PropertyChange{Op: Assign, Name: fToolsRunningStatus, Val: "guestToolsRunning"},
+			types.PropertyChange{Op: Assign, Name: fPowerState, Val: types.VirtualMachinePowerState("poweredOn")},
+			types.PropertyChange{Op: Assign, Name: fHostName, Val: "win-host"},
+			types.PropertyChange{Op: Assign, Name: fVmIpAddress, Val: "192.168.0.1"},
+		)
+		Expect(vm.HostName).To(Equal("win-host"))
+		Expect(vm.IpAddress).To(Equal("192.168.0.1"))
+
+		// Watch re-established while the VM is off: the Enter update is re-sent
+		// with tools stopped and must not wipe the stored guest data.
+		vm = applyUpdate(types.ObjectUpdateKindEnter,
+			types.PropertyChange{Op: Assign, Name: fToolsRunningStatus, Val: "guestToolsNotRunning"},
+			types.PropertyChange{Op: Assign, Name: fPowerState, Val: types.VirtualMachinePowerState("poweredOff")},
+		)
+		Expect(vm.PowerState).To(Equal("poweredOff"))
+		Expect(vm.HostName).To(Equal("win-host"))
+		Expect(vm.IpAddress).To(Equal("192.168.0.1"))
+	})
+
 	It("should delete a VM on Leave event", func() {
 		err := db.Insert(&model.VM{Base: model.Base{ID: "vm-300"}})
 		Expect(err).NotTo(HaveOccurred())
