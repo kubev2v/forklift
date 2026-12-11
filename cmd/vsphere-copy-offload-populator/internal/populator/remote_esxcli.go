@@ -14,6 +14,7 @@ import (
 	"github.com/kubev2v/forklift/cmd/vsphere-copy-offload-populator/internal/vmware"
 	vmkfstoolswrapper "github.com/kubev2v/forklift/cmd/vsphere-copy-offload-populator/vmkfstools-wrapper"
 	"github.com/kubev2v/forklift/pkg/lib/util"
+	"github.com/vmware/govmomi/cli/esx"
 	"github.com/vmware/govmomi/object"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/klog/v2"
@@ -275,10 +276,11 @@ func (p *RemoteEsxcliPopulator) Populate(ctx context.Context, vmId string, migra
 	}()
 
 	mapLog.Info("mapping volume to initiator group", "initiator_group", xcopyInitiatorGroup, "lun", lun.Name)
-	lun, err = p.StorageApi.MapTarget(lun, mappingContext)
+	mappedLUN, err := p.StorageApi.MapTarget(lun, mappingContext)
 	if err != nil {
 		return fmt.Errorf("failed to map lun %s to initiator group %s: %w", lun, xcopyInitiatorGroup, err)
 	}
+	lun = mappedLUN
 
 	targetLUN := fmt.Sprintf("/vmfs/devices/disks/%s", lun.NAA)
 	mapLog.Info("volume mapped to initiator group", "initiator_group", xcopyInitiatorGroup, "device", targetLUN)
@@ -304,18 +306,18 @@ func (p *RemoteEsxcliPopulator) Populate(ctx context.Context, vmId string, migra
 		}
 
 		// set device state to off and prevents any i/o to it
-		_, err = p.VSphereClient.RunEsxCommand(cleanupCtx, host, []string{"storage", "core", "device", "set", "--state", "off", "-d", lun.NAA})
-		if err != nil {
-			cleanupLog.Info("failed to set device state off", "device", lun.Name, "err", err)
+		_, cleanupErr := p.VSphereClient.RunEsxCommand(cleanupCtx, host, []string{"storage", "core", "device", "set", "--state", "off", "-d", lun.NAA})
+		if cleanupErr != nil {
+			cleanupLog.Info("failed to set device state off", "device", lun.Name, "err", cleanupErr)
 		} else {
-			err = waitForDeviceStateOff(cleanupCtx, p.VSphereClient, host, lun.NAA)
-			if err != nil {
-				cleanupLog.Info("timeout waiting for device off", "device", lun.Name, "err", err)
+			cleanupErr = waitForDeviceStateOff(cleanupCtx, p.VSphereClient, host, lun.NAA)
+			if cleanupErr != nil {
+				cleanupLog.Info("timeout waiting for device off", "device", lun.Name, "err", cleanupErr)
 			}
 		}
-		_, err = p.VSphereClient.RunEsxCommand(cleanupCtx, host, []string{"storage", "core", "device", "detached", "remove", "-d", lun.NAA})
-		if err != nil {
-			cleanupLog.Info("failed to remove device from detached list", "device", lun.Name, "err", err)
+		_, cleanupErr = p.VSphereClient.RunEsxCommand(cleanupCtx, host, []string{"storage", "core", "device", "detached", "remove", "-d", lun.NAA})
+		if cleanupErr != nil {
+			cleanupLog.Info("failed to remove device from detached list", "device", lun.Name, "err", cleanupErr)
 		}
 		// finaly after the kernel have it detached and not having any i/o we can unmap
 		mapLog.Info("volume unmapped from initiatorgroup", "initiator_group", xcopyInitiatorGroup, "device", targetLUN)
@@ -447,18 +449,15 @@ func rescan(ctx context.Context, client vmware.Client, host *object.HostSystem, 
 		}
 
 		result, err := client.RunEsxCommand(ctx, host, []string{"storage", "core", "device", "list", "-d", targetLUN})
-		if err == nil {
-			status := ""
-			if result != nil && result[0] != nil && len(result[0]["Status"]) > 0 {
-				status = result[0]["Status"][0]
-			}
+		if err == nil && len(result) > 0 {
+			status := deviceStatus(result)
 			log.V(2).Info("device list", "device", targetLUN, "status", status)
-			if status == "off" || status == "dead timeout" {
-				log.V(2).Info("removing device from detached list (restart or same volume)")
-				_, _ = client.RunEsxCommand(ctx, host, []string{"storage", "core", "device", "detached", "remove", "-d", targetLUN})
-				continue
+			if !deviceUnusable(status) {
+				return nil
 			}
-			return nil
+			log.V(2).Info("removing device from detached list (restart or same volume)")
+			_, _ = client.RunEsxCommand(ctx, host, []string{"storage", "core", "device", "detached", "remove", "-d", targetLUN})
+			_, _ = client.RunEsxCommand(ctx, host, []string{"storage", "core", "device", "set", "--state", "on", "-d", targetLUN})
 		}
 		_, err = client.RunEsxCommand(ctx, host, []string{"storage", "core", "adapter", "rescan", "-t", "add", "-a", "1"})
 		if err != nil {
@@ -476,12 +475,29 @@ func rescan(ctx context.Context, client vmware.Client, host *object.HostSystem, 
 		return fmt.Errorf("rescan aborted before final attempt (lease lost): %w", ctx.Err())
 	}
 
-	_, err := client.RunEsxCommand(ctx, host, []string{"storage", "core", "device", "list", "-d", targetLUN})
+	result, err := client.RunEsxCommand(ctx, host, []string{"storage", "core", "device", "list", "-d", targetLUN})
+	if err == nil && len(result) == 0 {
+		return fmt.Errorf("device %s not found: empty device list", targetLUN)
+	}
 	if err == nil {
+		if status := deviceStatus(result); deviceUnusable(status) {
+			return fmt.Errorf("device %s is not usable after rescan, status %q", targetLUN, status)
+		}
 		log.Info("found device", "device", targetLUN)
 		return nil
 	}
 	return fmt.Errorf("failed to find device %s: %w", targetLUN, err)
+}
+
+func deviceStatus(result []esx.Values) string {
+	if len(result) > 0 && result[0] != nil && len(result[0]["Status"]) > 0 {
+		return result[0]["Status"][0]
+	}
+	return ""
+}
+
+func deviceUnusable(status string) bool {
+	return status == "off" || status == "dead timeout"
 }
 
 func deleteDeadDevices(ctx context.Context, client vmware.Client, host *object.HostSystem, hostAdapters []vmware.HostAdapter) error {
