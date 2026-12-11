@@ -115,6 +115,11 @@ var (
 			resource:           api.NutanixNfsVolumePopulatorResource,
 			regexKey:           "nutanix_nfs_populator",
 		},
+		api.NutanixHTTPVolumePopulatorKind: {
+			storageResourceKey: "url",
+			resource:           api.NutanixHTTPVolumePopulatorResource,
+			regexKey:           "nutanix_http_populator",
+		},
 	}
 
 	monitoredPVCs = map[string]interface{}{}
@@ -986,6 +991,9 @@ func (c *controller) updateProgress(pod *corev1.Pod, pvc *corev1.PersistentVolum
 		// Unknown kind: report instead of dereferencing a nil map entry and
 		// crashing the controller.
 		return fmt.Errorf("no resource mapping for populator kind %q", populatorKind)
+	}
+	if pvc.Spec.DataSourceRef.APIGroup == nil {
+		return fmt.Errorf("PVC %s/%s DataSourceRef.APIGroup is nil", pvc.Namespace, pvc.Name)
 	}
 	gvr := schema.GroupVersionResource{
 		Group:    *pvc.Spec.DataSourceRef.APIGroup,
