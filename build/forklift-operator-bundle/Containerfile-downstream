@@ -13,7 +13,7 @@ ARG OCP_VERSIONS
 
 ARG API_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-api-rhel9@sha256:c37abf2a794c3b96c50d8a948c58fc7b76b5f971d7f72198a1d1d70ee4bc91c7"
 
-ARG CLI_DOWNLOAD_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-cli-download-rhel9@sha256:e830a7b4781c4cc7636b95d2763a915c41437095583d29ea8147e42e426db8d2"
+ARG CLI_DOWNLOAD_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-cli-download-rhel9@sha256:690b4c297833ff50a9de2b4d9adb51ee342459a64d17d83cc1c5fb2b4e419471"
 
 ARG CONTROLLER_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-controller-rhel9@sha256:29827bf875e7cef6c834f44d91186dadc9032c62bd53e37db002ed1c1106758f"
 
