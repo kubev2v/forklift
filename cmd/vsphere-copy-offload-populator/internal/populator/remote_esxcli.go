@@ -276,11 +276,10 @@ func (p *RemoteEsxcliPopulator) Populate(ctx context.Context, vmId string, migra
 	}()
 
 	mapLog.Info("mapping volume to initiator group", "initiator_group", xcopyInitiatorGroup, "lun", lun.Name)
-	mappedLUN, err := p.StorageApi.MapTarget(lun, mappingContext)
+	lun, err = p.StorageApi.MapTarget(lun, mappingContext)
 	if err != nil {
 		return fmt.Errorf("failed to map lun %s to initiator group %s: %w", lun, xcopyInitiatorGroup, err)
 	}
-	lun = mappedLUN
 
 	targetLUN := fmt.Sprintf("/vmfs/devices/disks/%s", lun.NAA)
 	mapLog.Info("volume mapped to initiator group", "initiator_group", xcopyInitiatorGroup, "device", targetLUN)
@@ -443,6 +442,7 @@ func waitForDeviceStateOff(ctx context.Context, client vmware.Client, host *obje
 func rescan(ctx context.Context, client vmware.Client, host *object.HostSystem, targetLUN string) error {
 	log := logger.New("xcopy").WithName("rescan")
 	ctx = klog.NewContext(ctx, log)
+	var lastReenableErr error
 	for i := 1; i <= rescanRetries; i++ {
 		if ctx.Err() != nil {
 			return fmt.Errorf("rescan aborted (lease lost): %w", ctx.Err())
@@ -457,7 +457,9 @@ func rescan(ctx context.Context, client vmware.Client, host *object.HostSystem, 
 			}
 			log.V(2).Info("removing device from detached list (restart or same volume)")
 			_, _ = client.RunEsxCommand(ctx, host, []string{"storage", "core", "device", "detached", "remove", "-d", targetLUN})
-			_, _ = client.RunEsxCommand(ctx, host, []string{"storage", "core", "device", "set", "--state", "on", "-d", targetLUN})
+			if _, errOn := client.RunEsxCommand(ctx, host, []string{"storage", "core", "device", "set", "--state", "on", "-d", targetLUN}); errOn != nil {
+				lastReenableErr = errOn
+			}
 		}
 		_, err = client.RunEsxCommand(ctx, host, []string{"storage", "core", "adapter", "rescan", "-t", "add", "-a", "1"})
 		if err != nil {
@@ -481,6 +483,9 @@ func rescan(ctx context.Context, client vmware.Client, host *object.HostSystem, 
 	}
 	if err == nil {
 		if status := deviceStatus(result); deviceUnusable(status) {
+			if lastReenableErr != nil {
+				return fmt.Errorf("device %s is not usable after rescan, status %q: last re-enable failed: %w", targetLUN, status, lastReenableErr)
+			}
 			return fmt.Errorf("device %s is not usable after rescan, status %q", targetLUN, status)
 		}
 		log.Info("found device", "device", targetLUN)

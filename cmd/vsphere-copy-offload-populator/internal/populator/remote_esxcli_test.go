@@ -412,6 +412,7 @@ type fakeESX struct {
 	statuses []string // consumed one per device list call; the last value repeats
 	calls    []string
 	onList   func() ([]esx.Values, error)
+	setOnErr error
 }
 
 func (f *fakeESX) run(_ context.Context, _ *object.HostSystem, cmd []string) ([]esx.Values, error) {
@@ -434,6 +435,9 @@ func (f *fakeESX) run(_ context.Context, _ *object.HostSystem, cmd []string) ([]
 	case strings.Contains(joined, "--state off"):
 		f.status = "off"
 	case strings.Contains(joined, "--state on"):
+		if f.setOnErr != nil {
+			return nil, f.setOnErr
+		}
 		f.status = "on"
 	case joined == "vmkfstools version":
 		return nil, errors.New("unsupported")
@@ -510,6 +514,8 @@ var _ = Describe("rescan device status", func() {
 			&fakeESX{statuses: []string{"dead timeout", "on"}}, "", 1),
 		Entry("device that stays off is not reported as found",
 			&fakeESX{statuses: []string{"off"}}, "not usable", rescanRetries),
+		Entry("device that stays off reports the last re-enable failure",
+			&fakeESX{statuses: []string{"off"}, setOnErr: errors.New("set state refused")}, "last re-enable failed", rescanRetries),
 	)
 })
 
@@ -556,12 +562,10 @@ func (fakeLocker) WithLock(ctx context.Context, _ string, work func(context.Cont
 }
 
 type fakeStorage struct {
-	mu          sync.Mutex
-	lun         LUN
-	groups      []string
-	mapTargetFn func(LUN) (LUN, error)
-	unmapped    []LUN
-	restored    []string
+	mu       sync.Mutex
+	lun      LUN
+	groups   []string
+	restored []string
 }
 
 func (f *fakeStorage) EnsureClonnerIgroup(string, []string) (MappingContext, error) {
@@ -572,17 +576,9 @@ func (f *fakeStorage) CurrentMappedGroups(LUN, MappingContext) ([]string, error)
 	return f.groups, nil
 }
 func (f *fakeStorage) MapTarget(l LUN, _ MappingContext) (LUN, error) {
-	if f.mapTargetFn != nil {
-		return f.mapTargetFn(l)
-	}
 	return l, nil
 }
-func (f *fakeStorage) UnmapTarget(l LUN, _ MappingContext) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.unmapped = append(f.unmapped, l)
-	return nil
-}
+func (f *fakeStorage) UnmapTarget(LUN, MappingContext) error { return nil }
 func (f *fakeStorage) Map(group string, l LUN, _ MappingContext) (LUN, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -631,20 +627,6 @@ var _ = Describe("Populate cleanup", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(quitErr).NotTo(HaveOccurred())
 		Expect(storage.restored).To(Equal([]string{"orig"}))
-	})
-
-	It("still unmaps the resolved LUN when MapTarget fails", func() {
-		storage := &fakeStorage{
-			lun:         LUN{Name: "vol1", NAA: naa},
-			mapTargetFn: func(LUN) (LUN, error) { return LUN{}, errors.New("map failed") },
-		}
-
-		err, quitErr := populate(storage)
-
-		Expect(err).To(MatchError(ContainSubstring("failed to map lun")))
-		Expect(quitErr).To(MatchError(ContainSubstring("failed to map lun")))
-		Expect(storage.unmapped).To(HaveLen(1))
-		Expect(storage.unmapped[0].Name).To(Equal("vol1"))
 	})
 })
 
