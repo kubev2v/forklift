@@ -281,6 +281,11 @@ func (r *Client) send(method, url string, in, out any, header http.Header) (stat
 		return 0, liberr.Wrap(err, "read body failed", "url", url)
 	}
 	status = response.StatusCode
+	if status == http.StatusUnauthorized {
+		// Surface rejected credentials as a typed error so callers can stop
+		// retrying them instead of treating this as an ordinary failure.
+		return status, newHTTPStatusError(status, content)
+	}
 	if status >= http.StatusOK && status < http.StatusMultipleChoices && out != nil && len(content) > 0 {
 		if err = json.Unmarshal(content, out); err != nil {
 			return status, liberr.Wrap(err, "json unmarshal failed", "url", url)
