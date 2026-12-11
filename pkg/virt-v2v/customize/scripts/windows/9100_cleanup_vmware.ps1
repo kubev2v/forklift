@@ -86,7 +86,17 @@ $VMwareServices = @(
     'vmwefifw',
     # vm3dservice backs vm3dservice.exe below; rest are newer/legacy names.
     'VMCISockets', 'vm3dservice', 'vmxnet', 'vmx_svga', 'vmkbd',
-    'vmdesched', 'vmdebug', 'vmware', 'vmx86', 'VMwareCertService'
+    'vmdesched', 'vmdebug', 'vmware', 'vmx86', 'VMwareCertService',
+    # vmstorfl: the VMware storage filter (routes guest TRIM/UNMAP to
+    # vSphere VAAI). Unlike pvscsi it is deliberately REMOVED: it is a
+    # pass-through filter, not a boot controller, and when it survives
+    # migration it breaks guest TRIM on the virtio disks ("A device
+    # attached to the system is not functioning" / StorageWMI error 4),
+    # so thin-provisioned volumes can never release space (MTV-7645).
+    # Its disk-class UpperFilters registration is scrubbed in PHASE 0
+    # BEFORE this service is deleted, so the disk stack never references
+    # a missing filter driver at boot.
+    'vmstorfl'
 )
 
 # Registry keys that are NOT auto-derived from service names.
@@ -138,7 +148,10 @@ $VMwareDriverFiles = @(
     'vsock.sys', 'vmmemctl.sys', 'vsepflt.sys', 'vnetWFP.sys', 'vnetflt.sys',
     'svga_wddm.sys', 'efifw.sys', 'vmaudio.sys',
     # Legacy pre-WDDM driver files.
-    'vmx_svga.sys', 'vmkbd.sys', 'vmdesched.sys'
+    'vmx_svga.sys', 'vmkbd.sys', 'vmdesched.sys',
+    # VMware storage filter - removed with its class filter registration,
+    # see $VMwareServices above.
+    'vmstorfl.sys'
 )
 
 $VMwareSystemFiles = @(
@@ -425,6 +438,54 @@ foreach ($sidKey in (Get-RegSubKeyPaths $UserDataRoot)) {
     }
 }
 Log "[INFO] Orphaned Windows Installer Components entries removed: $componentsRemoved"
+
+# -------------------------------------------------------------------
+# PHASE 0: Detach the vmstorfl storage filter from the disk classes
+# -------------------------------------------------------------------
+# vmstorfl registers itself in the UpperFilters value of device setup
+# classes (notably DiskDrive) to intercept guest TRIM/UNMAP. This MUST
+# run before the driver package (Phase 2) and service (Phase 4) are
+# deleted: a class that still references a deleted filter driver fails
+# to start its devices at next boot (INACCESSIBLE_BOOT_DEVICE).
+# REG_MULTI_SZ values are handled through the .NET registry API - reg.exe
+# would require fragile string round-trips of multi-string data.
+Log ''
+Log '  PHASE 0: Remove vmstorfl class filter registration'
+Log '---------------------------------------------------------------'
+
+$filtersCleaned = 0
+try {
+    $classRoot = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey(
+        'SYSTEM\CurrentControlSet\Control\Class', $true)
+    if ($classRoot) {
+        foreach ($subKeyName in (Get-SafeSubKeyNames $classRoot)) {
+            # Only class and class-instance keys are named "{GUID}" or
+            # "{GUID}\NNNN"; skip properties and other subkeys.
+            if ($subKeyName -notmatch '^\{[0-9A-Fa-f-]{36}\}') { continue }
+            $subKey = $classRoot.OpenSubKey($subKeyName, $true)
+            if (-not $subKey) { continue }
+            foreach ($filterValue in @('UpperFilters', 'LowerFilters')) {
+                $filters = Get-SafeRegValue $subKey $filterValue
+                if (@($filters) -contains 'vmstorfl') {
+                    $kept = @($filters | Where-Object { $_ -ne 'vmstorfl' })
+                    if ($kept.Count -gt 0) {
+                        $subKey.SetValue($filterValue, [string[]]$kept,
+                            [Microsoft.Win32.RegistryValueKind]::MultiString)
+                    } else {
+                        $subKey.DeleteValue($filterValue, $false)
+                    }
+                    Log "[FILTER] Removed vmstorfl from $subKeyName\$filterValue"
+                    $filtersCleaned++
+                }
+            }
+            $subKey.Close()
+        }
+        $classRoot.Close()
+    }
+} catch {
+    Log "[WARNING] Class filter scan failed: $_"
+}
+Log "[INFO] vmstorfl filter registrations removed: $filtersCleaned"
 
 # -------------------------------------------------------------------
 # PHASE 1: Stop and disable VMware services
