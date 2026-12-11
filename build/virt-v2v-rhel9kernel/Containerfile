@@ -27,7 +27,7 @@ RUN dnf install -y --setopt=install_weak_deps=False \
 RUN rpm -q kernel-core kernel-modules-core && \
     ls -d /lib/modules/5.14.*
 
-FROM registry.access.redhat.com/ubi10/go-toolset:1.26-1792768404 AS builder
+FROM registry.access.redhat.com/ubi10/go-toolset:10.3-1796900342 AS builder
 USER 0
 COPY build/virt-v2v/repos/centos-stream10-builder.repo /etc/yum.repos.d/centos-stream10-builder.repo
 RUN dnf install -y libvirt-devel
