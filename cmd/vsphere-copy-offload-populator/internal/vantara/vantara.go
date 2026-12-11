@@ -24,7 +24,6 @@ const (
 type VantaraCloner struct {
 	client          VantaraClient
 	envHostGroupIds []string
-	initiatorGroup  string
 	copySpeed       string
 	arrayInfo       populator.StorageArrayInfo
 	log             klog.Logger
@@ -89,11 +88,19 @@ func NewVantaraClonner(hostname, username, password string) (VantaraCloner, erro
 }
 
 func (v *VantaraCloner) MapTarget(targetLUN populator.LUN, context populator.MappingContext) (populator.LUN, error) {
-	return v.Map(v.initiatorGroup, targetLUN, context)
+	groups, err := offloadHostGroupIDs(context)
+	if err != nil {
+		return populator.LUN{}, err
+	}
+	return v.mapHostGroups(groups, targetLUN)
 }
 
 func (v *VantaraCloner) UnmapTarget(targetLUN populator.LUN, context populator.MappingContext) error {
-	return v.UnMap(v.initiatorGroup, targetLUN, context)
+	groups, err := offloadHostGroupIDs(context)
+	if err != nil {
+		return err
+	}
+	return v.unmapHostGroups(groups, targetLUN)
 }
 
 func getStorageEnvVars() (map[string]interface{}, error) {
@@ -198,13 +205,11 @@ func (v *VantaraCloner) GetNaaID(lun populator.LUN) populator.LUN {
 	return lun
 }
 
-func (v *VantaraCloner) EnsureClonnerIgroup(xcopyInitiatorGroup string, hbaUIDs []string) (populator.MappingContext, error) {
-	v.log.Info("ensuring initiator group", "group", xcopyInitiatorGroup, "adapters", hbaUIDs)
+func (v *VantaraCloner) EnsureClonnerIgroup(_ string, hbaUIDs []string) (populator.MappingContext, error) {
+	v.log.Info("discovering offload host groups", "adapters", hbaUIDs)
 
-	v.initiatorGroup = xcopyInitiatorGroup
 	if len(v.envHostGroupIds) > 0 {
 		v.log.Info("using host group IDs from environment", "host_group_ids", v.envHostGroupIds)
-		v.log.Info("initiator group ready", "group", xcopyInitiatorGroup)
 		return populator.MappingContext{"hostGroupIds": v.envHostGroupIds}, nil
 	}
 
@@ -227,24 +232,73 @@ func (v *VantaraCloner) EnsureClonnerIgroup(xcopyInitiatorGroup string, hbaUIDs 
 		hostGroupIds[i] = login.HostGroupId
 	}
 
-	v.log.Info("initiator group ready", "group", xcopyInitiatorGroup, "host_group_ids", hostGroupIds)
+	v.log.Info("offload host groups ready", "host_group_ids", hostGroupIds)
 	return populator.MappingContext{"hostGroupIds": hostGroupIds}, nil
 }
 
-func (v *VantaraCloner) Map(xcopyInitiatorGroup string, lun populator.LUN, context populator.MappingContext) (populator.LUN, error) {
-	hostGroupIds := context["hostGroupIds"].([]string)
+type hostGroup struct {
+	portID string
+	number int
+}
 
-	for _, hostGroupId := range hostGroupIds {
-		parts := strings.SplitN(hostGroupId, ",", 2)
-		if len(parts) != 2 {
-			return populator.LUN{}, fmt.Errorf("invalid hostGroupId format: %s", hostGroupId)
+func parseHostGroup(id string) (hostGroup, error) {
+	parts := strings.Split(id, ",")
+	if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" {
+		return hostGroup{}, fmt.Errorf("invalid host group ID %q: expected port,number", id)
+	}
+	number, err := strconv.Atoi(parts[1])
+	if err != nil || number < 0 {
+		return hostGroup{}, fmt.Errorf("invalid host group number in %q", id)
+	}
+	return hostGroup{portID: parts[0], number: number}, nil
+}
+
+func offloadHostGroupIDs(context populator.MappingContext) ([]string, error) {
+	groups, ok := context["hostGroupIds"].([]string)
+	if !ok || len(groups) == 0 {
+		return nil, fmt.Errorf("missing offload host group IDs")
+	}
+	return groups, nil
+}
+
+// Map restores a specific array host group returned by CurrentMappedGroups.
+func (v *VantaraCloner) Map(group string, lun populator.LUN, _ populator.MappingContext) (populator.LUN, error) {
+	return v.mapHostGroups([]string{group}, lun)
+}
+
+func (v *VantaraCloner) mapHostGroups(hostGroupIDs []string, lun populator.LUN) (populator.LUN, error) {
+	// Validate all IDs before creating any paths.
+	groups := make([]hostGroup, len(hostGroupIDs))
+	for i, id := range hostGroupIDs {
+		group, err := parseHostGroup(id)
+		if err != nil {
+			return populator.LUN{}, err
 		}
-		portId := parts[0]
-		hostGroupNumber := parts[1]
+		groups[i] = group
+	}
+
+	// AddPath fails with "An LU path has already defined in the relevant LDEV" (B958-015A) when
+	// the path exists, e.g. when restoring an original mapping that was never removed. Look up the
+	// existing paths so those host groups can be skipped.
+	var existingPorts []PortMapping
+	if ldevResp, err := v.client.GetLdev(lun.LDeviceID); err != nil {
+		v.log.Info("failed to get existing paths of LDEV, mapping all host groups", "ldev_id", lun.LDeviceID, "err", err)
+	} else if ldevResp != nil {
+		existingPorts = ldevResp.Ports
+	}
+
+	for i, group := range groups {
+		portId := group.portID
+		hostGroupNumber := strconv.Itoa(group.number)
+
+		if _, err := getLunIdFromPorts(existingPorts, portId, hostGroupNumber); err == nil {
+			v.log.Info("volume already mapped to host group, skipping", "ldev_id", lun.LDeviceID, "port_id", portId, "host_group", hostGroupNumber)
+			continue
+		}
 
 		v.log.Info("mapping volume to host group", "ldev_id", lun.LDeviceID, "port_id", portId, "host_group", hostGroupNumber)
 		if err := v.client.AddPath(lun.LDeviceID, portId, hostGroupNumber); err != nil {
-			return populator.LUN{}, fmt.Errorf("failed to add path %s: %w", hostGroupId, err)
+			return populator.LUN{}, fmt.Errorf("failed to add path %s: %w", hostGroupIDs[i], err)
 		}
 	}
 
@@ -254,33 +308,51 @@ func (v *VantaraCloner) Map(xcopyInitiatorGroup string, lun populator.LUN, conte
 	return lun, nil
 }
 
-func (v *VantaraCloner) UnMap(xcopyInitiatorGroup string, lun populator.LUN, context populator.MappingContext) error {
-	hostGroupIds := context["hostGroupIds"].([]string)
+// UnMap removes only the explicitly supplied array host group.
+func (v *VantaraCloner) UnMap(group string, lun populator.LUN, _ populator.MappingContext) error {
+	return v.unmapHostGroups([]string{group}, lun)
+}
+
+func (v *VantaraCloner) unmapHostGroups(hostGroupIDs []string, lun populator.LUN) error {
+	var unmapErrors []error
+	groups := make([]hostGroup, 0, len(hostGroupIDs))
+	for _, id := range hostGroupIDs {
+		group, err := parseHostGroup(id)
+		if err != nil {
+			unmapErrors = append(unmapErrors, err)
+			continue
+		}
+		groups = append(groups, group)
+	}
+	if len(groups) == 0 {
+		return errors.Join(unmapErrors...)
+	}
 
 	// First get the LDEV to find LUN IDs
 	ldevResp, err := v.client.GetLdev(lun.LDeviceID)
 	if err != nil {
-		return fmt.Errorf("failed to get LDEV info: %w", err)
+		return errors.Join(append(unmapErrors, fmt.Errorf("failed to get LDEV info: %w", err))...)
 	}
 
-	for _, hostGroupId := range hostGroupIds {
-		parts := strings.SplitN(hostGroupId, ",", 2)
-		if len(parts) != 2 {
-			return fmt.Errorf("invalid hostGroupId format: %s", hostGroupId)
-		}
-		portId := parts[0]
-		hostGroupNumber := parts[1]
+	for _, group := range groups {
+		portId := group.portID
+		hostGroupNumber := strconv.Itoa(group.number)
+		hostGroupId := fmt.Sprintf("%s,%s", portId, hostGroupNumber)
 
 		// Find the LUN ID for this port/hostgroup combination
 		lunId, err := getLunIdFromPorts(ldevResp.Ports, portId, hostGroupNumber)
 		if err != nil {
-			return fmt.Errorf("failed to get LUN ID for %s: %w", hostGroupId, err)
+			v.log.V(2).Info("volume already unmapped from host group, skipping", "ldev_id", lun.LDeviceID, "host_group_id", hostGroupId)
+			continue
 		}
 
 		v.log.Info("unmapping volume from host group", "ldev_id", lun.LDeviceID, "port_id", portId, "host_group", hostGroupNumber, "lun_id", lunId)
 		if err := v.client.DeletePath(lun.LDeviceID, portId, hostGroupNumber, lunId); err != nil {
-			return fmt.Errorf("failed to delete path %s: %w", hostGroupId, err)
+			unmapErrors = append(unmapErrors, fmt.Errorf("failed to delete path %s: %w", hostGroupId, err))
 		}
+	}
+	if err := errors.Join(unmapErrors...); err != nil {
+		return err
 	}
 
 	v.log.Info("volume unmapped successfully", "ldev_id", lun.LDeviceID)
