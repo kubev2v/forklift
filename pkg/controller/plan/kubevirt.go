@@ -5858,13 +5858,18 @@ func (r *KubeVirt) IsCopyOffload(pvcs []*core.PersistentVolumeClaim) bool {
 	return false
 }
 
-// determineRunStrategy determines the appropriate run strategy based on the target power state configuration
-func (r *KubeVirt) determineRunStrategy(vm *plan.VMStatus) cnv.VirtualMachineRunStrategy {
-	// Determine the target power state based on plan configuration
-	targetPowerState := vm.TargetPowerState
-	if targetPowerState == "" {
-		targetPowerState = r.Plan.Spec.TargetPowerState
+// targetPowerState returns the VM target power state, or the plan's if unset.
+func (r *KubeVirt) targetPowerState(vm *plan.VMStatus) plan.TargetPowerState {
+	if vm.TargetPowerState != "" {
+		return vm.TargetPowerState
 	}
+	return r.Plan.Spec.TargetPowerState
+}
+
+// determineRunStrategy returns the run strategy used to create the target VM.
+// Windows VMs start first when wait-for-reboot is enabled.
+func (r *KubeVirt) determineRunStrategy(vm *plan.VMStatus) cnv.VirtualMachineRunStrategy {
+	targetPowerState := r.targetPowerState(vm)
 
 	if settings.Settings.WindowsWaitForReboot &&
 		targetPowerState != plan.TargetPowerStateOff {
@@ -5876,7 +5881,12 @@ func (r *KubeVirt) determineRunStrategy(vm *plan.VMStatus) cnv.VirtualMachineRun
 		}
 	}
 
-	switch targetPowerState {
+	return r.finalRunStrategy(vm)
+}
+
+// finalRunStrategy returns the run strategy for the final target power state.
+func (r *KubeVirt) finalRunStrategy(vm *plan.VMStatus) cnv.VirtualMachineRunStrategy {
+	switch r.targetPowerState(vm) {
 	case plan.TargetPowerStateOn:
 		// Force target VM to be powered on
 		return cnv.RunStrategyAlways
@@ -5890,6 +5900,58 @@ func (r *KubeVirt) determineRunStrategy(vm *plan.VMStatus) cnv.VirtualMachineRun
 		}
 		return cnv.RunStrategyHalted
 	}
+}
+
+// RestoreFinalRunStrategy halts the target VM after Windows first boot when its
+// final power state is off.
+func (r *KubeVirt) RestoreFinalRunStrategy(vm *plan.VMStatus) (err error) {
+	if r.finalRunStrategy(vm) != cnv.RunStrategyHalted {
+		return
+	}
+	// Keep the VM running unless the source was confirmed to be off.
+	if r.targetPowerState(vm) != plan.TargetPowerStateOff &&
+		vm.RestorePowerState != plan.VMPowerStateOff {
+		return
+	}
+	// Scope to the current migration, as EnsureVM does, so that leftover
+	// VMs from earlier migrations of the same plan are not touched.
+	list := &cnv.VirtualMachineList{}
+	err = r.Destination.List(
+		context.TODO(),
+		list,
+		&client.ListOptions{
+			LabelSelector: k8slabels.SelectorFromSet(r.vmLabels(vm.Ref)),
+			Namespace:     r.Plan.Spec.TargetNamespace,
+		},
+	)
+	if err != nil {
+		err = liberr.Wrap(err)
+		return
+	}
+	for i := range list.Items {
+		object := &list.Items[i]
+		if object.Spec.RunStrategy != nil && *object.Spec.RunStrategy == cnv.RunStrategyHalted {
+			continue
+		}
+		original := object.DeepCopy()
+		halted := cnv.RunStrategyHalted
+		object.Spec.RunStrategy = &halted
+		object.Spec.Running = nil
+		err = r.Destination.Patch(context.TODO(), object, client.MergeFrom(original))
+		if err != nil {
+			if k8serr.IsNotFound(err) {
+				err = nil
+				continue
+			}
+			err = liberr.Wrap(err)
+			return
+		}
+		r.Log.Info(
+			"Halted target VM to match the final power state.",
+			"vm", path.Join(object.Namespace, object.Name),
+			"source", vm.String())
+	}
+	return
 }
 
 func getVirtV2vImage(plan *api.Plan) string {
