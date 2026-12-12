@@ -1,4 +1,4 @@
-FROM registry.access.redhat.com/ubi10:10.2-1792744468 AS winlegacyiso
+FROM registry.access.redhat.com/ubi10:10.3-1796883846 AS winlegacyiso
 
 COPY build/virt-v2v/prefetch/ /tmp/virtio-win-prefetch/
 RUN rpm -Uvh --nodeps /tmp/virtio-win-prefetch/virtio-win-*.noarch.rpm
@@ -13,7 +13,7 @@ RUN rpm -Uvh --nodeps /tmp/virtio-win-prefetch/virtio-win-*.noarch.rpm
 #
 # This stage contributes /lib/modules only, so the UBI 9 base packages stay as
 # shipped (no `dnf update`).
-FROM registry.access.redhat.com/ubi9:9.8-1794186345 AS rhel9kernel
+FROM registry.access.redhat.com/ubi9:9.9-1796882340 AS rhel9kernel
 
 COPY build/virt-v2v-rhel9kernel/repos/centos-stream9-kernel.repo /etc/yum.repos.d/centos-stream9-kernel.repo
 
@@ -27,7 +27,7 @@ RUN dnf install -y --setopt=install_weak_deps=False \
 RUN rpm -q kernel-core kernel-modules-core && \
     ls -d /lib/modules/5.14.*
 
-FROM registry.access.redhat.com/ubi10/go-toolset:1.26-1792768404 AS builder
+FROM registry.access.redhat.com/ubi10/go-toolset:1.27.4-1796900342 AS builder
 USER 0
 COPY build/virt-v2v/repos/centos-stream10-builder.repo /etc/yum.repos.d/centos-stream10-builder.repo
 RUN dnf install -y libvirt-devel
@@ -52,7 +52,7 @@ RUN GOOS=linux GOARCH=amd64 \
     go build -buildvcs=false -ldflags="-w -s" \
     -o hyperv-warm-copy github.com/kubev2v/forklift/cmd/hyperv-warm-copy
 
-FROM registry.access.redhat.com/ubi10:10.2-1792744468 AS runtime
+FROM registry.access.redhat.com/ubi10:10.3-1796883846 AS runtime
 
 RUN dnf update -y
 
