@@ -85,17 +85,17 @@ const (
 	TargetAZ               = "target-az"
 	TargetRegion           = "target-region"
 	// Nutanix Prism endpoint settings.
-	NutanixPrismType    = "prismType"
-	NutanixClusterUUID  = "clusterUuid"
-	AzureSnapshotSku    = "snapshotSku"
-	AzureSnapshotRG     = "snapshotResourceGroup"
-	AzureTargetRegion   = "targetRegion"
-	AzureSnapshotClass  = "volumeSnapshotClassName"
-	CopyApplianceNbdSsl = "copyApplianceNbdSsl"
-	// vSphere managed object IDs for copy appliance placement. The resource pool is optional.
+	NutanixPrismType   = "prismType"
+	NutanixClusterUUID = "clusterUuid"
+	AzureSnapshotSku   = "snapshotSku"
+	AzureSnapshotRG    = "snapshotResourceGroup"
+	AzureTargetRegion  = "targetRegion"
+	AzureSnapshotClass = "volumeSnapshotClassName"
+	// vSphere copyApplianceTemplate / copy-appliance placement (per provider).
 	CopyApplianceDatastore    = "copyApplianceDatastore"
 	CopyApplianceFolder       = "copyApplianceFolder"
 	CopyApplianceNetwork      = "copyApplianceNetwork"
+	CopyApplianceNbdSsl       = "copyApplianceNbdSsl"
 	CopyApplianceResourcePool = "copyApplianceResourcePool"
 )
 

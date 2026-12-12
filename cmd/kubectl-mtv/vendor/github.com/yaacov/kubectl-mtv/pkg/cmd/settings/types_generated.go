@@ -271,6 +271,13 @@ var AllSettings = map[string]SettingDefinition{
 		Description: "Default OVF memory in MiB for copy appliance templates",
 		Category:    CategoryImage,
 	},
+	"copy_appliance_container_image_fqin": {
+		Name:        "copy_appliance_container_image_fqin",
+		Type:        TypeString,
+		Default:     "",
+		Description: "Fully-qualified nbd-container image loaded onto copy appliances (e.g. \"quay.io/kubev2v/nbd-container:latest\"). The setup pod that reads it carries no registry credential, so it has to be readable without one",
+		Category:    CategoryImage,
+	},
 	"copy_appliance_ssh_user": {
 		Name:        "copy_appliance_ssh_user",
 		Type:        TypeString,
