@@ -2,4 +2,4 @@ module github.com/kubev2v/forklift
 
 go 1.23.6
 
-toolchain go1.26.12
+toolchain go1.27.5
