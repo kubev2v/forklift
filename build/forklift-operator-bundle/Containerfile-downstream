@@ -29,7 +29,7 @@ ARG OVIRT_POPULATOR_IMAGE="registry.redhat.io/migration-toolkit-virtualization/m
 
 ARG POPULATOR_CONTROLLER_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-populator-controller-rhel9@sha256:b67f55679944f58fd453bd59e6f80031136ea99c4d7de3bb742404fa930471d3"
 
-ARG UI_PLUGIN_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-console-plugin-rhel9@sha256:191bce31c2f5868c2d98e16ec4ccda68dd849599793eefcd3107683a438f541b"
+ARG UI_PLUGIN_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-console-plugin-rhel9@sha256:96724a4f8720fc5596b70e802b2dfb40c4042dfb6728370d631e73ab8fac4ba9"
 
 ARG CLI_DOWNLOAD_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-cli-download-rhel9@sha256:872cf3862386fec86ebabf47387d05d738f3fc62fb19b993e2076bddf6e3e466"
 
