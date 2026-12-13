@@ -13,6 +13,7 @@ import (
 	auth "k8s.io/api/authentication/v1"
 	auth2 "k8s.io/api/authorization/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -20,6 +21,14 @@ type fakeWriter struct {
 	allowed bool
 	trCount int
 	arCount int
+}
+
+func (r *fakeWriter) Apply(
+	context.Context,
+	runtime.ApplyConfiguration,
+	...client.ApplyOption) error {
+	//
+	return nil
 }
 
 func (r *fakeWriter) Create(

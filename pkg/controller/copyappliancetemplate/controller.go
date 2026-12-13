@@ -30,7 +30,7 @@ import (
 func Add(mgr manager.Manager) error {
 	reconciler := &Reconciler{
 		Reconciler: base.Reconciler{
-			EventRecorder: mgr.GetEventRecorderFor(Name),
+			EventRecorder: mgr.GetEventRecorder(Name),
 			Client:        mgr.GetClient(),
 			Log:           log,
 		},

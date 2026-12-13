@@ -27,7 +27,7 @@ func Add(mgr manager.Manager) error {
 	reconciler := &Reconciler{
 		Reconciler: base.Reconciler{
 			Client:        mgr.GetClient(),
-			EventRecorder: mgr.GetEventRecorderFor(Name),
+			EventRecorder: mgr.GetEventRecorder(Name),
 			Log:           log,
 		},
 	}
