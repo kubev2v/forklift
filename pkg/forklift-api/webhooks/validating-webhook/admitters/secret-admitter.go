@@ -10,10 +10,7 @@ import (
 	"strconv"
 
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
-	adapter "github.com/kubev2v/forklift/pkg/controller/plan/adapter/vsphere"
 	"github.com/kubev2v/forklift/pkg/controller/provider/container"
-	"github.com/kubev2v/forklift/pkg/controller/provider/web"
-	"github.com/kubev2v/forklift/pkg/controller/provider/web/vsphere"
 	webhookutils "github.com/kubev2v/forklift/pkg/forklift-api/webhooks/util"
 	libcontainer "github.com/kubev2v/forklift/pkg/lib/inventory/container"
 	"github.com/kubev2v/forklift/pkg/lib/logging"
@@ -45,11 +42,11 @@ type SecretAdmitter struct {
 }
 
 var resourceTypeToValidateFunc = map[string]func(*SecretAdmitter) *admissionv1.AdmissionResponse{
-	"hosts": func(admitter *SecretAdmitter) *admissionv1.AdmissionResponse {
-		return admitter.validateHostSecret()
-	},
 	"providers": func(admitter *SecretAdmitter) *admissionv1.AdmissionResponse {
 		return admitter.validateProviderSecret()
+	},
+	"hosts": func(admitter *SecretAdmitter) *admissionv1.AdmissionResponse {
+		return admitter.validateHostSecret()
 	},
 }
 
@@ -124,35 +121,6 @@ func (admitter *SecretAdmitter) validateProviderSecret() *admissionv1.AdmissionR
 	}
 }
 
-func (admitter *SecretAdmitter) validateHostSecret() *admissionv1.AdmissionResponse {
-	if hostName, ok := admitter.secret.GetLabels()["createdForResource"]; ok {
-		if _, ok := admitter.secret.Data["user"]; !ok {
-			err := errors.New("missing credentials on Host secret")
-			return webhookutils.ToAdmissionResponseError(err)
-		}
-		tested, err := admitter.testConnectionToHost(hostName)
-		switch {
-		case tested && err != nil:
-			log.Info("Test connection to the host failed")
-			return &admissionv1.AdmissionResponse{
-				Allowed: false,
-				Result: &metav1.Status{
-					Code:    http.StatusForbidden,
-					Message: err.Error(),
-				},
-			}
-		case err != nil:
-			log.Info("Couldn't test connection to the host, yet passing", "error", err.Error())
-		case tested:
-			log.Info("Test succeeded, passing")
-		}
-		return webhookutils.ToAdmissionResponseAllow()
-	} else {
-		err := errors.New("host secret is labeled with 'createdForResourceType' but without 'createdForResource'")
-		return webhookutils.ToAdmissionResponseError(err)
-	}
-}
-
 func (admitter *SecretAdmitter) buildProviderCollector(providerType *api.ProviderType) (libcontainer.Collector, error) {
 	provider := &api.Provider{
 		ObjectMeta: metav1.ObjectMeta{
@@ -169,76 +137,6 @@ func (admitter *SecretAdmitter) buildProviderCollector(providerType *api.Provide
 		return collector, nil
 	} else {
 		return nil, fmt.Errorf("incorrect 'createdForProviderType' value. Options %s", api.ProviderTypes)
-	}
-}
-
-func (admitter *SecretAdmitter) ensureEsxiCredentials(provider *api.Provider) (*core.Secret, error) {
-	updatedSecret := admitter.secret.DeepCopy()
-	user, ok := updatedSecret.Data["user"]
-
-	// if the user is not set and the api type is ESXi, we need to copy the credentials from the provider
-	if provider.Spec.Settings[api.SDK] == api.ESXI && (!ok || string(user) == "") {
-		ref := provider.Spec.Secret
-		providerSecret := &core.Secret{}
-		if err := admitter.Client.Get(context.TODO(), client.ObjectKey{Namespace: ref.Namespace, Name: ref.Name}, providerSecret); err != nil {
-			log.Error(err, "failed to get provider secret for Host secret without credentials")
-			return nil, err
-		}
-
-		// update the deep copy with user and password
-		updatedSecret.Data["user"] = providerSecret.Data["user"]
-		updatedSecret.Data["password"] = providerSecret.Data["password"]
-	}
-
-	return updatedSecret, nil
-}
-
-func (admitter *SecretAdmitter) testConnectionToHost(hostName string) (tested bool, err error) {
-	provider := &api.Provider{}
-	providerName := string(admitter.secret.Data["provider"])
-	// there is an assumption that the provider resides within the same namespace as the secret
-	// which is reasonable as the hosts are also created on the same namespace as the provider
-	// but anyway, if that's not the case, we would likely pass the validation (due to IsNotFound check)
-	providerNamespace := admitter.secret.Namespace
-	err = admitter.Client.Get(context.TODO(), client.ObjectKey{Namespace: providerNamespace, Name: providerName}, provider)
-	if err != nil {
-		if k8serr.IsNotFound(err) {
-			log.Info("Failed to find provider of host, passing")
-			err = nil
-			return
-		} else {
-			log.Error(err, "Couldn't get the target provider")
-			return
-		}
-	}
-
-	switch provider.Type() {
-	case api.VSphere:
-		inventory, err := web.NewClient(provider)
-		if err != nil {
-			return false, err
-		}
-		hostModel := &vsphere.Host{}
-		err = inventory.Get(hostModel, hostName)
-		if err != nil {
-			return false, err
-		}
-		admitter.secret.Data["thumbprint"] = []byte(hostModel.Thumbprint)
-		url := fmt.Sprintf("https://%s/sdk", admitter.secret.Data["ip"])
-
-		updatedSecret, err := admitter.ensureEsxiCredentials(provider)
-		if err != nil {
-			return false, err
-		}
-
-		h := adapter.EsxHost{
-			Secret: updatedSecret,
-			URL:    url,
-		}
-		log.Info("Testing provider connection")
-		return true, h.TestConnection()
-	default:
-		return true, nil
 	}
 }
 
@@ -273,4 +171,65 @@ func (admitter *SecretAdmitter) isOvaUrlChanged() (bool, error) {
 	url := oldSecret.Data["url"]
 	newURL := admitter.secret.Data["url"]
 	return !bytes.Equal(url, newURL), nil
+}
+
+// validateHostSecret validates a host secret against the provider it belongs
+// to. A secret that carries its own credentials does not need to reference a
+// provider and is admitted: there is nothing to classify, and no
+// credentials ever leave the provider. The provider secret of an ESXi
+// endpoint provider (sdkEndpoint=esxi) can authenticate to the host, so a
+// host secret without user/password is admitted when the referenced provider
+// is an ESXi endpoint (the provider secret is resolved at use time by the
+// host controller). For a vCenter endpoint provider the provider secret
+// authenticates to vCenter, not to ESXi, so the host secret must carry its
+// own user and password. The endpoint type is only knowable from the
+// provider, so a credential-less secret must reference one.
+func (admitter *SecretAdmitter) validateHostSecret() *admissionv1.AdmissionResponse {
+	// A secret that carries its own credentials and does not reference a
+	// provider is admitted: the secret authenticates with its own
+	// credentials, and there is nothing to classify. The CLI builds host
+	// secrets this way. When a provider is referenced it is validated
+	// below and by the host controller.
+	hasCredentials := len(admitter.secret.Data["user"]) != 0 && len(admitter.secret.Data["password"]) != 0
+	if hasCredentials && len(admitter.secret.Data["provider"]) == 0 {
+		return webhookutils.ToAdmissionResponseAllow()
+	}
+	provider, err := admitter.hostProvider()
+	if err != nil {
+		return webhookutils.ToAdmissionResponseError(err)
+	}
+	if provider.Spec.Settings[api.SDK] == api.ESXI {
+		return webhookutils.ToAdmissionResponseAllow()
+	}
+	if len(admitter.secret.Data["user"]) == 0 || len(admitter.secret.Data["password"]) == 0 {
+		return webhookutils.ToAdmissionResponseError(fmt.Errorf("host secret references provider %q (vCenter endpoint) and must carry a non-empty user and password", provider.GetName()))
+	}
+	return webhookutils.ToAdmissionResponseAllow()
+}
+
+// hostProvider returns the vSphere provider referenced by a host secret,
+// rejecting anything else (missing, unreadable, non-vSphere) because the
+// endpoint type and credential model depend on it.
+func (admitter *SecretAdmitter) hostProvider() (*api.Provider, error) {
+	providerName := string(admitter.secret.Data["provider"])
+	if providerName == "" {
+		return nil, fmt.Errorf("host secret does not reference a provider; set the `provider` key to the name of the vSphere provider")
+	}
+	provider := &api.Provider{}
+	err := admitter.Client.Get(context.TODO(), client.ObjectKey{Namespace: admitter.secret.Namespace, Name: providerName}, provider)
+	if err != nil {
+		if k8serr.IsNotFound(err) {
+			// The provider may exist in another namespace, but the
+			// denial must not reveal that (the requester may not be
+			// allowed to list providers there); fail closed with a
+			// namespace-local answer.
+			return nil, fmt.Errorf("host secret references provider %q, which was not found in namespace %q; the secret must be in the provider's namespace", providerName, admitter.secret.Namespace)
+		}
+		log.Error(err, "failed to get the provider for host secret validation", "provider", providerName)
+		return nil, fmt.Errorf("failed to read provider %q referenced by the host secret: %v", providerName, err)
+	}
+	if provider.Type() != api.VSphere {
+		return nil, fmt.Errorf("host secret references provider %q of type %q; only vSphere providers can back hosts", providerName, provider.Type())
+	}
+	return provider, nil
 }

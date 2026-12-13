@@ -526,6 +526,12 @@ func (r *Client) getHostClient(hostDef *v1beta1.Host, host *model.Host) (client 
 		err = liberr.Wrap(err)
 		return
 	}
+	// Ready can be stale (a cached status), so the binding is
+	// re-verified against the current state before the credentials are used.
+	if bErr := model.CheckHostBinding(hostDef, r.Source.Provider, secret, host); bErr != nil {
+		err = liberr.Wrap(bErr, "the Host binding is not valid; refusing to use the Host credentials")
+		return
+	}
 
 	rawURL := "https://" + formatHostAddress(hostDef.Spec.IpAddress) + "/sdk"
 	hostClient, err := libvsphere.Connect(

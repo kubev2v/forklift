@@ -4,6 +4,7 @@ import (
 	"context"
 	liburl "net/url"
 	"strconv"
+	"strings"
 
 	liberr "github.com/kubev2v/forklift/pkg/lib/error"
 	"github.com/kubev2v/forklift/pkg/lib/util"
@@ -57,7 +58,26 @@ func ConnectProvider(ctx context.Context, rawURL, user, password, thumbprint str
 		if cert == nil {
 			return nil, liberr.New("received nil certificate while verifying TLS")
 		}
-		thumbprint = util.Fingerprint(cert)
+		probed := util.Fingerprint(cert)
+		thumbprint = strings.TrimSpace(thumbprint)
+		if thumbprint != "" {
+			// An independently trusted thumbprint was supplied (e.g. the
+			// vSphere inventory thumbprint of a host, or the thumbprint a
+			// provider was validated against): the probed certificate must
+			// match it before any credential is sent.
+			if !strings.EqualFold(thumbprint, probed) {
+				return nil, liberr.New("the endpoint certificate fingerprint does not match the trusted thumbprint", "fingerprint", probed, "thumbprint", thumbprint)
+			}
+		} else {
+			// No independently trusted thumbprint: authenticate the
+			// endpoint certificate against the CA (secret cacert/ca.crt or
+			// the system pool) with hostname verification before any
+			// credential is sent.
+			if err := util.VerifyTlsCertificate(u, secret); err != nil {
+				return nil, liberr.Wrap(err, "the endpoint certificate could not be authenticated", "url", rawURL)
+			}
+		}
+		thumbprint = probed
 	}
 	return Connect(ctx, rawURL, user, password, thumbprint, insecure)
 }
