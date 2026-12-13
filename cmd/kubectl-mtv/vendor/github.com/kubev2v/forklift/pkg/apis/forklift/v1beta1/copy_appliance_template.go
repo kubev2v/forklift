@@ -1,7 +1,6 @@
 package v1beta1
 
 import (
-	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/ref"
 	libcnd "github.com/kubev2v/forklift/pkg/lib/condition"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -70,19 +69,12 @@ type CopyApplianceTemplateSpec struct {
 	BaseDisk CopyApplianceTemplateBaseDisk `json:"baseDisk"`
 	// vCenter template name after OVF import.
 	TemplateName string `json:"templateName"`
-	// Target vCenter datastore, identified by managed object ID.
-	// +kubebuilder:validation:XValidation:rule="has(self.id) && size(self.id) > 0",message="datastore.id is required"
-	Datastore ref.Ref `json:"datastore"`
-	// Resource pool for appliance clones, identified by managed object ID. If omitted, clones use the root pool of the template host's compute resource.
-	// +kubebuilder:validation:XValidation:rule="has(self.id) && size(self.id) > 0",message="resourcePool.id is required"
-	// +optional
-	ResourcePool *ref.Ref `json:"resourcePool,omitempty"`
-	// Target VM folder, identified by managed object ID.
-	// +kubebuilder:validation:XValidation:rule="has(self.id) && size(self.id) > 0",message="folder.id is required"
-	Folder ref.Ref `json:"folder"`
-	// Port group for OVF network mapping, identified by managed object ID.
-	// +kubebuilder:validation:XValidation:rule="has(self.id) && size(self.id) > 0",message="network.id is required"
-	Network ref.Ref `json:"network"`
+	// Target vCenter datastore.
+	Datastore string `json:"datastore"`
+	// vCenter folder path (e.g. /Datacenter/vm).
+	Folder string `json:"folder"`
+	// Port group for OVF network mapping.
+	Network string `json:"network"`
 	// Multus NAD for the OVA build pod (same as Plan.spec.transferNetwork).
 	// +optional
 	TransferNetwork *core.ObjectReference `json:"transferNetwork,omitempty"`
@@ -96,14 +88,6 @@ type CopyApplianceTemplateSpec struct {
 	// Defaults to the controller COPY_APPLIANCE_TEMPLATE_BUILDER_IMAGE setting when empty.
 	// +optional
 	BuilderImage string `json:"builderImage,omitempty"`
-}
-
-// ResourcePoolID returns the clone resource pool ID, or empty for the default pool.
-func (s *CopyApplianceTemplateSpec) ResourcePoolID() string {
-	if s.ResourcePool == nil {
-		return ""
-	}
-	return s.ResourcePool.ID
 }
 
 // TemplateStatus tracks the vCenter template artifact.
