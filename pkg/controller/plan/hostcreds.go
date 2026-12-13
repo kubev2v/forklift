@@ -14,6 +14,7 @@ import (
 	libcnd "github.com/kubev2v/forklift/pkg/lib/condition"
 	liberr "github.com/kubev2v/forklift/pkg/lib/error"
 	libref "github.com/kubev2v/forklift/pkg/lib/ref"
+	libutil "github.com/kubev2v/forklift/pkg/lib/util"
 	core "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -82,9 +83,20 @@ func (r *Reconciler) validateHostCredentials(ctx *plancontext.Context) error {
 				"id:%s secret %q of Host CR %q cannot be read", hostID, hostDef.Spec.Secret.Name, hostDef.Name))
 			continue
 		}
-		if len(secret.Data["user"]) == 0 || len(secret.Data["password"]) == 0 {
+		// The host secret carries the credentials a host connection would
+		// use. Only the source provider secret of an ESXi endpoint provider
+		// (sdkEndpoint=esxi) can supply missing keys; for vCenter providers
+		// the provider secret authenticates to vCenter, not to ESXi, so the
+		// host secret alone is used and missing credentials fail here.
+		var effective *core.Secret
+		if ctx.Source.Provider.Spec.Settings[api.SDK] == api.ESXI {
+			effective = libutil.SecretWithFallback(secret, ctx.Source.Secret, "user", "password")
+		} else {
+			effective = secret
+		}
+		if len(effective.Data["user"]) == 0 || len(effective.Data["password"]) == 0 {
 			problems = append(problems, fmt.Sprintf(
-				"id:%s secret %q of Host CR %q is missing 'user' or 'password'", hostID, hostDef.Spec.Secret.Name, hostDef.Name))
+				"id:%s secret %q of Host CR %q is missing 'user' or 'password' (and the source provider secret does not carry credentials to fall back to)", hostID, hostDef.Spec.Secret.Name, hostDef.Name))
 		}
 	}
 
@@ -103,7 +115,7 @@ func (r *Reconciler) validateHostCredentials(ctx *plancontext.Context) error {
 			"The 'esxiCloneMethod' setting on provider '%s' is '%s', which performs the copy through the ESXi host's own API and therefore needs credentials for each host that may run a copy. See the Items field for the hosts that are not ready.",
 			sourceProvider.Name, api.ESXiCloneMethodAPI),
 		Suggestion: fmt.Sprintf(
-			"Create a Host CR in namespace '%s' for each listed ESXi host, with spec.ipAddress set to an address serving the host SDK and spec.secret referencing a secret with 'user' and 'password' keys.",
+			"Create a Host CR in namespace '%s' for each listed ESXi host, with spec.ipAddress set to an address serving the host SDK and spec.secret referencing a secret with 'user' and 'password' keys, or a source provider whose secret carries credentials.",
 			sourceProvider.Namespace),
 		Items: problems,
 	})
