@@ -1546,6 +1546,21 @@ func (r *Builder) loadHosts() (err error) {
 				return
 			}
 		}
+		// Ready can be stale (a cached status), so the binding is
+		// re-verified against the current state before staging credentials.
+		secret := &core.Secret{}
+		if r.Get(
+			context.TODO(),
+			client.ObjectKey{
+				Namespace: host.Spec.Secret.Namespace,
+				Name:      host.Spec.Secret.Name,
+			},
+			secret) != nil {
+			continue
+		}
+		if model.CheckHostBinding(host, r.Source.Provider, secret, m) != nil {
+			continue
+		}
 		ref.ID = m.ID
 		ref.Name = m.Name
 		hostMap[ref.ID] = host
@@ -1624,6 +1639,13 @@ func (r *Builder) resolveHostCredentials(hostID string) (address string, user, p
 			Reason: fmt.Sprintf("secret %q referenced by Host CR %q could not be read: %s",
 				hostDef.Spec.Secret.Name, hostDef.Name, sErr),
 		}
+		return
+	}
+	// Re-verify the binding at staging time; the address was verified at
+	// load time, so only the generation, secret namespace and provider key
+	// are re-checked here (nil inventory host).
+	if bErr := model.CheckHostBinding(hostDef, r.Source.Provider, hostSecret, nil); bErr != nil {
+		err = &HostCredentialsError{HostID: hostID, Reason: bErr.Error()}
 		return
 	}
 	user, password = hostSecret.Data["user"], hostSecret.Data["password"]

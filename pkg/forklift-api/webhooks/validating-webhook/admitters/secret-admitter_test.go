@@ -172,7 +172,7 @@ func TestValidateHostSecretAdmission(t *testing.T) {
 			wantMessage: []string{"does-not-exist", "not found"},
 		},
 		{
-			name: "provider in a different namespace is rejected with a cross-namespace message",
+			name: "provider in a different namespace is rejected with a namespace-local message",
 			objects: []client.Object{func() *api.Provider {
 				p := vsphereProvider("other-namespace")
 				return p
@@ -183,7 +183,7 @@ func TestValidateHostSecretAdmission(t *testing.T) {
 				"password": []byte("secret"),
 			},
 			allowed:     false,
-			wantMessage: []string{"test-provider", "other-namespace", "namespace"},
+			wantMessage: []string{"test-provider", "test-namespace", "not found"},
 		},
 		{
 			name:    "host secret without a provider reference and without credentials is rejected",

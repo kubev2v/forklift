@@ -169,7 +169,10 @@ func TestEffectiveSecretFallsBackToProviderCredentials(t *testing.T) {
 	cli := fake.NewClientBuilder().WithScheme(scheme).WithObjects(provider, providerSecret, hostSecret).Build()
 	r := testReconciler(cli)
 
-	effective := r.effectiveSecret(hostSecret, provider)
+	effective, err := r.effectiveSecret(hostSecret, provider)
+	if err != nil {
+		t.Fatalf("effectiveSecret returned error: %v", err)
+	}
 	if string(effective.Data["user"]) != "esxi-user" {
 		t.Errorf("user = %q, want %q", effective.Data["user"], "esxi-user")
 	}
@@ -204,7 +207,10 @@ func TestEffectiveSecretKeepsHostValues(t *testing.T) {
 	cli := fake.NewClientBuilder().WithScheme(scheme).WithObjects(provider, providerSecret, hostSecret).Build()
 	r := testReconciler(cli)
 
-	effective := r.effectiveSecret(hostSecret, provider)
+	effective, err := r.effectiveSecret(hostSecret, provider)
+	if err != nil {
+		t.Fatalf("effectiveSecret returned error: %v", err)
+	}
 	if string(effective.Data["user"]) != "host-user" {
 		t.Errorf("user = %q, want %q", effective.Data["user"], "host-user")
 	}
@@ -230,7 +236,10 @@ func TestEffectiveSecretFillsMissingPasswordOnly(t *testing.T) {
 	cli := fake.NewClientBuilder().WithScheme(scheme).WithObjects(provider, providerSecret, hostSecret).Build()
 	r := testReconciler(cli)
 
-	effective := r.effectiveSecret(hostSecret, provider)
+	effective, err := r.effectiveSecret(hostSecret, provider)
+	if err != nil {
+		t.Fatalf("effectiveSecret returned error: %v", err)
+	}
 	if string(effective.Data["user"]) != "host-user" {
 		t.Errorf("user = %q, want %q", effective.Data["user"], "host-user")
 	}
@@ -254,7 +263,10 @@ func TestEffectiveSecretSkipsNonVSphereProvider(t *testing.T) {
 	cli := fake.NewClientBuilder().WithScheme(scheme).WithObjects(provider, providerSecret, hostSecret).Build()
 	r := testReconciler(cli)
 
-	effective := r.effectiveSecret(hostSecret, provider)
+	effective, err := r.effectiveSecret(hostSecret, provider)
+	if err != nil {
+		t.Fatalf("effectiveSecret returned error: %v", err)
+	}
 	if _, found := effective.Data["user"]; found {
 		t.Errorf("user must not be taken from a non-vSphere provider secret")
 	}
@@ -269,10 +281,33 @@ func TestEffectiveSecretProviderSecretMissing(t *testing.T) {
 	cli := fake.NewClientBuilder().WithScheme(scheme).WithObjects(provider, hostSecret).Build()
 	r := testReconciler(cli)
 
-	// Must not panic or fail; the secret is returned unchanged.
-	effective := r.effectiveSecret(hostSecret, provider)
-	if _, found := effective.Data["user"]; found {
-		t.Errorf("user must not be set when the provider secret is missing")
+	// A credential-less host that requires fallback fails, so reconciliation can retry.
+	_, err := r.effectiveSecret(hostSecret, provider)
+	if err == nil {
+		t.Fatal("effectiveSecret must return an error when the provider secret cannot be read")
+	}
+	if !strings.Contains(err.Error(), "provider secret") {
+		t.Errorf("error must mention the provider secret: %v", err)
+	}
+}
+
+func TestEffectiveSecretCompleteHostCredentialsSkipProviderRead(t *testing.T) {
+	scheme := newScheme(t)
+	provider := sourceProvider("test-namespace", api.ESXI)
+	// No provider secret object exists; a complete host secret must not need it.
+	hostSecret := testSecret("host-secret", "test-namespace", nil, map[string][]byte{
+		"user":     []byte("host-user"),
+		"password": []byte("host-password"),
+	})
+	cli := fake.NewClientBuilder().WithScheme(scheme).WithObjects(provider, hostSecret).Build()
+	r := testReconciler(cli)
+
+	effective, err := r.effectiveSecret(hostSecret, provider)
+	if err != nil {
+		t.Fatalf("effectiveSecret returned error: %v", err)
+	}
+	if string(effective.Data["user"]) != "host-user" || string(effective.Data["password"]) != "host-password" {
+		t.Errorf("complete host credentials must be used as-is: %v", effective.Data)
 	}
 }
 
@@ -507,7 +542,10 @@ func TestEffectiveSecretVCenterEndpointDoesNotFallBack(t *testing.T) {
 	cli := fake.NewClientBuilder().WithScheme(scheme).WithObjects(provider, providerSecret, hostSecret).Build()
 	r := testReconciler(cli)
 
-	effective := r.effectiveSecret(hostSecret, provider)
+	effective, err := r.effectiveSecret(hostSecret, provider)
+	if err != nil {
+		t.Fatalf("effectiveSecret returned error: %v", err)
+	}
 	if _, found := effective.Data["user"]; found {
 		t.Errorf("user must not be taken from a vCenter provider secret")
 	}

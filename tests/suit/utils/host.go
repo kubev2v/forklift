@@ -14,6 +14,12 @@ import (
 // WaitForHostConditionWithTimeout waits until the Host carries the given
 // condition type with status True.
 func WaitForHostConditionWithTimeout(cl crclient.Client, namespace, hostName, conditionType string, timeout time.Duration) (*forkliftv1.Host, error) {
+	return WaitForHostAnyConditionWithTimeout(cl, namespace, hostName, []string{conditionType}, timeout)
+}
+
+// WaitForHostAnyConditionWithTimeout waits until the Host carries any of the
+// given condition types with status True.
+func WaitForHostAnyConditionWithTimeout(cl crclient.Client, namespace, hostName string, conditionTypes []string, timeout time.Duration) (*forkliftv1.Host, error) {
 	identifier := types.NamespacedName{Namespace: namespace, Name: hostName}
 
 	host := &forkliftv1.Host{}
@@ -21,8 +27,10 @@ func WaitForHostConditionWithTimeout(cl crclient.Client, namespace, hostName, co
 		if err := cl.Get(context.TODO(), identifier, host); err != nil {
 			return false, err
 		}
-		if host.Status.HasCondition(conditionType) {
-			return true, nil
+		for _, conditionType := range conditionTypes {
+			if host.Status.HasCondition(conditionType) {
+				return true, nil
+			}
 		}
 		return false, nil
 	})

@@ -219,18 +219,11 @@ func (admitter *SecretAdmitter) hostProvider() (*api.Provider, error) {
 	err := admitter.Client.Get(context.TODO(), client.ObjectKey{Namespace: admitter.secret.Namespace, Name: providerName}, provider)
 	if err != nil {
 		if k8serr.IsNotFound(err) {
-			// The provider may exist in another namespace; the host secret
-			// must be in the provider's namespace.
-			providerList := &api.ProviderList{}
-			if lErr := admitter.Client.List(context.TODO(), providerList, &client.ListOptions{}); lErr == nil {
-				for i := range providerList.Items {
-					item := &providerList.Items[i]
-					if item.GetName() == providerName {
-						return nil, fmt.Errorf("host secret references provider %q, which is in namespace %q; the secret must be in the provider's namespace", providerName, item.GetNamespace())
-					}
-				}
-			}
-			return nil, fmt.Errorf("host secret references provider %q, which was not found in namespace %q", providerName, admitter.secret.Namespace)
+			// The provider may exist in another namespace, but the
+			// denial must not reveal that (the requester may not be
+			// allowed to list providers there); fail closed with a
+			// namespace-local answer.
+			return nil, fmt.Errorf("host secret references provider %q, which was not found in namespace %q; the secret must be in the provider's namespace", providerName, admitter.secret.Namespace)
 		}
 		log.Error(err, "failed to get the provider for host secret validation", "provider", providerName)
 		return nil, fmt.Errorf("failed to read provider %q referenced by the host secret: %v", providerName, err)

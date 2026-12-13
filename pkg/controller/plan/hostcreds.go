@@ -74,11 +74,10 @@ func (r *Reconciler) validateHostCredentials(ctx *plancontext.Context) error {
 			continue
 		}
 		secret := &core.Secret{}
-		sErr := ctx.Get(context.TODO(), client.ObjectKey{
+		if ctx.Get(context.TODO(), client.ObjectKey{
 			Namespace: hostDef.Spec.Secret.Namespace,
 			Name:      hostDef.Spec.Secret.Name,
-		}, secret)
-		if sErr != nil {
+		}, secret) != nil {
 			problems = append(problems, fmt.Sprintf(
 				"id:%s secret %q of Host CR %q cannot be read", hostID, hostDef.Spec.Secret.Name, hostDef.Name))
 			continue
@@ -88,15 +87,20 @@ func (r *Reconciler) validateHostCredentials(ctx *plancontext.Context) error {
 		// (sdkEndpoint=esxi) can supply missing keys; for vCenter providers
 		// the provider secret authenticates to vCenter, not to ESXi, so the
 		// host secret alone is used and missing credentials fail here.
+		esxiEndpoint := ctx.Source.Provider.Spec.Settings[api.SDK] == api.ESXI
 		var effective *core.Secret
-		if ctx.Source.Provider.Spec.Settings[api.SDK] == api.ESXI {
+		if esxiEndpoint {
 			effective = libutil.SecretWithFallback(secret, ctx.Source.Secret, "user", "password")
 		} else {
 			effective = secret
 		}
 		if len(effective.Data["user"]) == 0 || len(effective.Data["password"]) == 0 {
-			problems = append(problems, fmt.Sprintf(
-				"id:%s secret %q of Host CR %q is missing 'user' or 'password' (and the source provider secret does not carry credentials to fall back to)", hostID, hostDef.Spec.Secret.Name, hostDef.Name))
+			problem := fmt.Sprintf(
+				"id:%s secret %q of Host CR %q is missing 'user' or 'password'", hostID, hostDef.Spec.Secret.Name, hostDef.Name)
+			if esxiEndpoint {
+				problem += " (and the source provider secret does not carry credentials to fall back to)"
+			}
+			problems = append(problems, problem)
 		}
 	}
 
@@ -114,13 +118,26 @@ func (r *Reconciler) validateHostCredentials(ctx *plancontext.Context) error {
 		Message: fmt.Sprintf(
 			"The 'esxiCloneMethod' setting on provider '%s' is '%s', which performs the copy through the ESXi host's own API and therefore needs credentials for each host that may run a copy. See the Items field for the hosts that are not ready.",
 			sourceProvider.Name, api.ESXiCloneMethodAPI),
-		Suggestion: fmt.Sprintf(
-			"Create a Host CR in namespace '%s' for each listed ESXi host, with spec.ipAddress set to an address serving the host SDK and spec.secret referencing a secret with 'user' and 'password' keys, or a source provider whose secret carries credentials.",
-			sourceProvider.Namespace),
-		Items: problems,
+		Suggestion: hostCredentialsSuggestion(sourceProvider),
+		Items:      problems,
 	})
 
 	return nil
+}
+
+// hostCredentialsSuggestion builds the recovery guidance for the
+// HostCredentialsNotReady condition. Creating a Host CR with an explicit
+// Host secret works for both endpoint types; only an ESXi endpoint provider
+// (sdkEndpoint=esxi) can additionally source credentials from the provider
+// secret, so that option is mentioned only then.
+func hostCredentialsSuggestion(sourceProvider *api.Provider) string {
+	suggestion := fmt.Sprintf(
+		"Create a Host CR in namespace '%s' for each listed ESXi host, with spec.ipAddress set to an address serving the host SDK and spec.secret referencing a secret with 'user' and 'password' keys",
+		sourceProvider.Namespace)
+	if sourceProvider.Spec.Settings[api.SDK] == api.ESXI {
+		suggestion += ", or a source provider whose secret carries credentials"
+	}
+	return suggestion + "."
 }
 
 // hostsRequiringCredentials returns the IDs of every ESXi host that could be
@@ -194,6 +211,18 @@ func (r *Reconciler) readyHostCRs(ctx *plancontext.Context) (map[string]*api.Hos
 				continue
 			}
 			return nil, liberr.Wrap(pErr)
+		}
+		// Ready can be stale (a cached status), so the binding is
+		// re-verified against the current state before declaring credentials usable.
+		secret := &core.Secret{}
+		if ctx.Get(context.TODO(), client.ObjectKey{
+			Namespace: host.Spec.Secret.Namespace,
+			Name:      host.Spec.Secret.Name,
+		}, secret) != nil {
+			continue
+		}
+		if vsphere.CheckHostBinding(host, ctx.Source.Provider, secret, m) != nil {
+			continue
 		}
 		hosts[m.ID] = host
 	}

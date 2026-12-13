@@ -164,22 +164,24 @@ var _ = Describe("vSphere provider", func() {
 			)
 			secret, err := f.K8sClient.CoreV1().Secrets(secret.Namespace).Create(context.TODO(), secret, metav1.CreateOptions{})
 			Expect(err).ToNot(HaveOccurred())
-			By("Create the Host CR; the host controller enriches the secret with provider credentials")
+			By("Create the Host CR; the host controller resolves the secret against the provider")
 			host := &forkliftv1.Host{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "host-21",
 					Namespace: namespace,
 				},
 				Spec: forkliftv1.HostSpec{
-					Ref:       ref.Ref{ID: "host-21"},
-					Provider:  core.ObjectReference{Name: vsphereProviderName, Namespace: namespace},
-					IpAddress: "192.168.100.10",
+					Ref:      ref.Ref{ID: "host-21"},
+					Provider: core.ObjectReference{Name: vsphereProviderName, Namespace: namespace},
+					// 127.0.0.1 is the management address the vcsim inventory reports for host-21.
+					IpAddress: "127.0.0.1",
 					Secret:    core.ObjectReference{Name: secret.Name, Namespace: namespace},
 				},
 			}
 			err = f.CrClient.Create(context.TODO(), host)
 			Expect(err).ToNot(HaveOccurred())
-			_, err = utils.WaitForHostConditionWithTimeout(f.CrClient, namespace, host.Name, "Validated", 2*time.Minute)
+			By("Waiting for the host controller connection test outcome")
+			_, err = utils.WaitForHostAnyConditionWithTimeout(f.CrClient, namespace, host.Name, []string{"ConnectionTestSucceeded", "ConnectionTestFailed"}, 2*time.Minute)
 			Expect(err).ToNot(HaveOccurred())
 			By("The host secret is left unchanged; credentials are resolved from the provider at use time")
 			secret, err = f.K8sClient.CoreV1().Secrets(namespace).Get(context.TODO(), secret.Name, metav1.GetOptions{})

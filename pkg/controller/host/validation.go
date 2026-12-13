@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
-	"net/url"
 	"strings"
 
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
@@ -234,7 +232,7 @@ func (r *Reconciler) validateAddress(host *api.Host, hostModel *vsphere.Host) er
 		// The ref validation reported why.
 		return nil
 	}
-	want := endpointHost(host.Spec.IpAddress)
+	want := libutil.NormalizeEndpointHost(host.Spec.IpAddress)
 	if want == "" {
 		// validateIp reports an empty address.
 		return nil
@@ -245,7 +243,7 @@ func (r *Reconciler) validateAddress(host *api.Host, hostModel *vsphere.Host) er
 	}
 	normalized := []string{}
 	for _, a := range addresses {
-		if h := endpointHost(a); h != "" {
+		if h := libutil.NormalizeEndpointHost(a); h != "" {
 			normalized = append(normalized, h)
 		}
 	}
@@ -329,6 +327,36 @@ func (r *Reconciler) validateSecret(host *api.Host) (err error) {
 	// Validate the credentials the host connection would use: the secret's
 	// own values, falling back to the values in the source provider secret
 	// for keys that are missing or empty (ESXi endpoint providers only).
+	// The secret itself is left unchanged. A provider secret that cannot be
+	// read fails reconciliation so it can be retried.
+	secret, err = r.effectiveSecret(secret, provider)
+	if err != nil {
+		return liberr.Wrap(err, "failed to resolve the credentials for the Host")
+	}
+	// The secret must be in the same namespace as the provider.
+	provider := host.Provider.Source
+	if provider != nil && ref.Namespace != provider.Namespace {
+		cnd.Reason = NotInProviderNamespace
+		cnd.Type = NamespaceNotValid
+		cnd.Message = fmt.Sprintf("The `secret` is in namespace %q, but the provider is in namespace %q; the secret must be in the same namespace as the provider", ref.Namespace, provider.Namespace)
+		host.Status.SetCondition(cnd)
+		return nil
+	}
+	// The secret may reference the provider it belongs to; the reference
+	// must match the provider referenced by the Host, so credentials are
+	// not attributed to a provider the user did not choose.
+	if providerName := string(secret.Data["provider"]); providerName != "" {
+		providerRef := host.Spec.Provider
+		if providerRef.Name != providerName {
+			cnd.Reason = DataErr
+			cnd.Message = fmt.Sprintf("The `provider` key in the secret references provider %q, but the Host references provider %q", providerName, providerRef.Name)
+			host.Status.SetCondition(cnd)
+			return nil
+		}
+	}
+	// Validate the credentials the host connection would use: the secret's
+	// own values, falling back to the values in the source provider secret
+	// for keys that are missing or empty (ESXi endpoint providers only).
 	// The secret itself is left unchanged.
 	secret = r.effectiveSecret(secret, provider)
 	host.Secret = secret
@@ -341,9 +369,12 @@ func (r *Reconciler) validateSecret(host *api.Host) (err error) {
 				"user",
 				"password",
 			}
-			// Certificate verification happens at connection-test
-			// time: ConnectProvider fetches the host certificate and
-			// verifies it before authenticating; see testConnection.
+			// Certificate authentication happens at connection time:
+			// testConnection passes the inventory thumbprint to
+			// ConnectProvider, which authenticates the endpoint
+			// certificate against it (or against the CA/system pool
+			// when no thumbprint is available) before any credential
+			// is sent, unless insecureSkipVerify is set.
 		}
 	}
 	for _, key := range keyList {
@@ -367,38 +398,25 @@ func (r *Reconciler) validateSecret(host *api.Host) (err error) {
 // secret alone is used and missing credentials fail validation. Only
 // vSphere providers back host connections. The secret itself is left
 // unchanged. Callers must have verified that secret, host and provider
-// share a namespace.
-func (r *Reconciler) effectiveSecret(secret *core.Secret, provider *api.Provider) *core.Secret {
+// share a namespace. A host secret that already carries its own user and
+// password is complete: it is used as-is, without reading the provider
+// secret. Otherwise the provider secret is required; a read failure is
+// returned so that reconciliation retries instead of reporting the host as
+// uncredentialed.
+func (r *Reconciler) effectiveSecret(secret *core.Secret, provider *api.Provider) (*core.Secret, error) {
 	if provider == nil || provider.Type() != api.VSphere || provider.Spec.Settings[api.SDK] != api.ESXI {
-		return secret
+		return secret, nil
+	}
+	if len(secret.Data["user"]) > 0 && len(secret.Data["password"]) > 0 {
+		// Complete host credentials; use them without reading the provider secret.
+		return secret, nil
 	}
 	ref := provider.Spec.Secret
 	providerSecret := &core.Secret{}
 	if err := r.Get(context.TODO(), client.ObjectKey{Namespace: ref.Namespace, Name: ref.Name}, providerSecret); err != nil {
-		r.Log.Error(err, "failed to get the provider secret for the Host secret")
-		return secret
+		return nil, liberr.Wrap(err, "failed to get the provider secret for the Host secret credentials fallback", "secret", ref.Namespace+"/"+ref.Name)
 	}
-	return libutil.SecretWithFallback(secret, providerSecret, "user", "password", "insecureSkipVerify")
-}
-
-// endpointHost normalizes an endpoint to its host part: lowercase, without
-// scheme, port, path, query or user info.
-func endpointHost(s string) string {
-	s = strings.TrimSpace(strings.ToLower(s))
-	if s == "" {
-		return ""
-	}
-	if u, err := url.Parse(s); err == nil && u.Host != "" {
-		s = u.Host
-	} else if strings.Contains(s, "://") {
-		return ""
-	}
-	if h, _, err := net.SplitHostPort(s); err == nil {
-		s = h
-	}
-	s = strings.TrimPrefix(s, "[")
-	s = strings.TrimSuffix(s, "]")
-	return strings.TrimSuffix(s, ".")
+	return libutil.SecretWithFallback(secret, providerSecret, "user", "password", "insecureSkipVerify"), nil
 }
 
 // Test connection.

@@ -169,6 +169,28 @@ func (mutator *SecretMutator) patchSecret() *admissionv1.AdmissionResponse {
 	}
 }
 
+// fetchEngineCACertificate retrieves the oVirt engine CA certificate, verifying
+// the engine against the CA provided in the secret. The timeout must stay well
+// below the webhook's timeoutSeconds (30).
+func fetchEngineCACertificate(certUrl string, certPool *x509.CertPool) ([]byte, error) {
+	client := &http.Client{
+		// The transport is per-request, so a kept-alive connection would linger
+		// idle after the fetch returns with nobody to reuse or close it.
+		Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: certPool}, DisableKeepAlives: true},
+		Timeout:   10 * time.Second,
+	}
+	response, err := client.Get(certUrl)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = response.Body.Close() }()
+
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("engine returned status %s when retrieving its CA certificate", response.Status)
+	}
+	return io.ReadAll(response.Body)
+}
+
 func contains(secretCert, cert []byte) bool {
 	flatSecretCa := bytes.ReplaceAll(secretCert, []byte{NewLine}, []byte{})
 	flatCert := bytes.ReplaceAll(cert, []byte{NewLine}, []byte{})

@@ -5180,6 +5180,21 @@ func (r *KubeVirt) loadHosts() (hosts map[string]*api.Host, err error) {
 				return
 			}
 		}
+		// Ready can be stale (a cached status), so the binding is
+		// re-verified against the current state before staging credentials.
+		secret := &core.Secret{}
+		if r.Get(
+			context.TODO(),
+			client.ObjectKey{
+				Namespace: host.Spec.Secret.Namespace,
+				Name:      host.Spec.Secret.Name,
+			},
+			secret) != nil {
+			continue
+		}
+		if model.CheckHostBinding(host, r.Source.Provider, secret, m) != nil {
+			continue
+		}
 		ref.ID = m.ID
 		ref.Name = m.Name
 		hostMap[ref.ID] = host
