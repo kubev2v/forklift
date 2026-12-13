@@ -15,7 +15,7 @@ import (
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/tools/record"
+	"k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
@@ -30,7 +30,7 @@ func testReconciler(t testing.TB, objs ...runtime.Object) *Reconciler {
 		Reconciler: base.Reconciler{
 			Client:        testClient(t, objs...),
 			Log:           testLog(),
-			EventRecorder: record.NewFakeRecorder(10),
+			EventRecorder: events.NewFakeRecorder(10),
 		},
 	}
 }

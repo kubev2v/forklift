@@ -52,6 +52,26 @@ func (b *Builder) BuildVirtV2vPod(vm *plan.VMStatus, volumes []core.Volume, volu
 	return
 }
 
+// validateExtraInitContainers rejects extra init containers that set
+// lifecycle.stopSignal. StopSignal requires a pod with a non-empty
+// .spec.os.name, and setting spec.os.name would constrain scheduling of
+// conversion pods, so forklift does not support stopSignal in conversion
+// pods. The caller (API server) would otherwise fail pod creation with a
+// less actionable message.
+func validateExtraInitContainers(containers []core.Container) error {
+	for i := range containers {
+		lifecycle := containers[i].Lifecycle
+		if lifecycle == nil || lifecycle.StopSignal == nil {
+			continue
+		}
+		return fmt.Errorf(
+			"extraInitContainers[%d] (name %q) sets lifecycle.stopSignal, which requires a pod with .spec.os.name set; forklift does not support stopSignal in conversion pods",
+			i,
+			containers[i].Name)
+	}
+	return nil
+}
+
 // GetVirtV2vPodSpec builds the barebones pod spec.
 func (b *Builder) GetVirtV2vPodSpec(vm *plan.VMStatus, volumes []core.Volume, volumeMounts []core.VolumeMount, volumeDevices []core.VolumeDevice, v2vSecret *core.Secret, inPlace bool) (pod *core.Pod, environment []core.EnvVar, err error) {
 	cfg := &b.Config
@@ -63,6 +83,13 @@ func (b *Builder) GetVirtV2vPodSpec(vm *plan.VMStatus, volumes []core.Volume, vo
 
 	if v2vSecret == nil || v2vSecret.Name == "" {
 		err = fmt.Errorf("v2vSecret must be a non-nil secret with a non-empty name")
+		return
+	}
+	// Policy: reject lifecycle.stopSignal in extra init containers instead of
+	// silently setting pod spec.os.name. stopSignal requires a non-empty
+	// spec.os.name, and the OS value affects node scheduling, so conversion
+	// pods must opt out explicitly rather than inherit a surprising OS.
+	if err = validateExtraInitContainers(cfg.ExtraInitContainers); err != nil {
 		return
 	}
 	volumes = append(volumes, core.Volume{

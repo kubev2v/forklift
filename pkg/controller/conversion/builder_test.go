@@ -22,3 +22,17 @@ func TestBuildVirtV2vConversionPodUsesTerminationLogFallback(t *testing.T) {
 		t.Fatalf("termination message policy = %q, want %q", got, core.TerminationMessageFallbackToLogsOnError)
 	}
 }
+
+func TestValidateExtraInitContainersRejectsStopSignal(t *testing.T) {
+	sigterm := core.Signal("SIGTERM")
+	containers := []core.Container{{
+		Name:      "extra-init",
+		Lifecycle: &core.Lifecycle{StopSignal: &sigterm},
+	}}
+	if err := validateExtraInitContainers(containers); err == nil {
+		t.Fatal("expected error for lifecycle.stopSignal in extra init container")
+	}
+	if err := validateExtraInitContainers(nil); err != nil {
+		t.Fatalf("unexpected error for nil containers: %v", err)
+	}
+}
