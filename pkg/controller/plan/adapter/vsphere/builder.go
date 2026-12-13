@@ -1385,7 +1385,103 @@ func (r *Builder) hostID(vmRef ref.Ref) (hostID string, err error) {
 	return
 }
 
-// Find host CR secret.
+// esxiCloneMethod returns the copy-offload clone method configured on the
+// source provider, defaulting to the VIB method when unset.
+func (r *Builder) esxiCloneMethod() string {
+	if method, ok := r.Source.Provider.Spec.Settings[api.ESXiCloneMethod]; ok && method != "" {
+		return method
+	}
+	return api.ESXiCloneMethodVIB
+}
+
+// HostCredentialsError reports that the api clone method was selected but the
+// credentials of the ESXi host performing the copy could not be resolved.
+type HostCredentialsError struct {
+	HostID string
+	Reason string
+}
+
+func (e *HostCredentialsError) Error() string {
+	return fmt.Sprintf(
+		"esxiCloneMethod is %q, which requires credentials for the ESXi host performing the copy, but %s",
+		api.ESXiCloneMethodAPI, e.Reason)
+}
+
+// resolveHostCredentials looks up the Host CR for hostID and returns the SDK
+// address and credentials the api clone method logs in with.
+func (r *Builder) resolveHostCredentials(hostID string) (address string, user, password []byte, err error) {
+	if hostID == "" {
+		err = &HostCredentialsError{Reason: "the ESXi host for this disk could not be determined"}
+		return
+	}
+	hostDef, found := r.hosts[hostID]
+	if !found {
+		err = &HostCredentialsError{
+			HostID: hostID,
+			Reason: fmt.Sprintf(
+				"no Ready Host CR for ESXi host %q exists in namespace %q. Create a Host CR for that host with spec.ipAddress and a secret holding 'user' and 'password'",
+				hostID, r.Source.Provider.Namespace),
+		}
+		return
+	}
+	if hostDef.Spec.IpAddress == "" {
+		err = &HostCredentialsError{
+			HostID: hostID,
+			Reason: fmt.Sprintf("Host CR %q for ESXi host %q has an empty spec.ipAddress", hostDef.Name, hostID),
+		}
+		return
+	}
+
+	hostSecret, sErr := r.hostSecret(hostDef)
+	if sErr != nil {
+		err = &HostCredentialsError{
+			HostID: hostID,
+			Reason: fmt.Sprintf("secret %q referenced by Host CR %q could not be read: %s",
+				hostDef.Spec.Secret.Name, hostDef.Name, sErr),
+		}
+		return
+	}
+	user, password = hostSecret.Data["user"], hostSecret.Data["password"]
+	if len(user) == 0 || len(password) == 0 {
+		err = &HostCredentialsError{
+			HostID: hostID,
+			Reason: fmt.Sprintf("secret %q referenced by Host CR %q is missing 'user' or 'password'",
+				hostDef.Spec.Secret.Name, hostDef.Name),
+		}
+		return
+	}
+
+	address = hostDef.Spec.IpAddress
+	return
+}
+
+// addHostCredentialsToSecret injects the ESXi host SDK credentials the api
+// clone method needs into the per-disk populator secret.
+func (r *Builder) addHostCredentialsToSecret(secret *core.Secret, hostID string) error {
+	address, user, password, err := r.resolveHostCredentials(hostID)
+	if err != nil {
+		return err
+	}
+	secret.Data["ESXI_HOST_ADDRESS"] = []byte(address)
+	secret.Data["ESXI_HOST_USERNAME"] = user
+	secret.Data["ESXI_HOST_PASSWORD"] = password
+	hostSecret, err := r.hostSecret(r.hosts[hostID])
+	if err != nil {
+		return err
+	}
+	secret.Data["ESXI_HOST_INSECURE_SKIP_VERIFY"] = []byte(strconv.FormatBool(basecontroller.GetInsecureSkipVerifyFlag(hostSecret)))
+	if caCert, found := util.GetCACert(hostSecret); found {
+		secret.Data["ESXI_HOST_CA_CERT"] = caCert
+	}
+	return nil
+}
+
+// Find host CR secret. The returned secret carries the credentials a host
+// connection would use: the host secret's own values. Only the source
+// provider secret of an ESXi endpoint provider (sdkEndpoint=esxi) can
+// supply missing keys; for vCenter providers the provider secret
+// authenticates to vCenter, not to ESXi, so the host secret alone is used.
+// The stored secret is left unchanged.
 func (r *Builder) hostSecret(host *api.Host) (secret *core.Secret, err error) {
 	ref := host.Spec.Secret
 	secret = &core.Secret{}
@@ -1396,9 +1492,13 @@ func (r *Builder) hostSecret(host *api.Host) (secret *core.Secret, err error) {
 			Name:      ref.Name,
 		},
 		secret)
-	err = liberr.Wrap(err)
-
-	return
+	if err != nil {
+		return nil, liberr.Wrap(err)
+	}
+	if r.Source.Provider.Spec.Settings[api.SDK] == api.ESXI {
+		secret = util.SecretWithFallback(secret, r.Source.Secret, "user", "password", "insecureSkipVerify")
+	}
+	return secret, nil
 }
 
 // Find host in the inventory.

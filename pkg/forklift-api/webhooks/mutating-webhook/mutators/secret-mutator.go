@@ -2,7 +2,6 @@ package mutators
 
 import (
 	"bytes"
-	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -13,7 +12,6 @@ import (
 	"net/url"
 	"strconv"
 
-	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
 	"github.com/kubev2v/forklift/pkg/forklift-api/webhooks/util"
 	liberr "github.com/kubev2v/forklift/pkg/lib/error"
 	"github.com/kubev2v/forklift/pkg/lib/logging"
@@ -36,9 +34,6 @@ type SecretMutator struct {
 var resourceTypeToMutateFunc = map[string]func(*SecretMutator) *admissionv1.AdmissionResponse{
 	"providers": func(mutator *SecretMutator) *admissionv1.AdmissionResponse {
 		return mutator.mutateProviderSecret()
-	},
-	"hosts": func(mutator *SecretMutator) *admissionv1.AdmissionResponse {
-		return mutator.mutateHostSecret()
 	},
 }
 
@@ -174,6 +169,7 @@ func (mutator *SecretMutator) patchSecret() *admissionv1.AdmissionResponse {
 	}
 }
 
+<<<<<<< HEAD
 func (mutator *SecretMutator) mutateHostSecret() *admissionv1.AdmissionResponse {
 	if _, ok := mutator.secret.GetLabels()["createdForResource"]; ok { // checking this just because there's no point in mutating an invalid secret
 		var secretChanged bool
@@ -239,6 +235,28 @@ func (mutator *SecretMutator) mutateHostSecret() *admissionv1.AdmissionResponse 
 		}
 	}
 	return util.ToAdmissionResponseAllow()
+=======
+// fetchEngineCACertificate retrieves the oVirt engine CA certificate, verifying
+// the engine against the CA provided in the secret. The timeout must stay well
+// below the webhook's timeoutSeconds (30).
+func fetchEngineCACertificate(certUrl string, certPool *x509.CertPool) ([]byte, error) {
+	client := &http.Client{
+		// The transport is per-request, so a kept-alive connection would linger
+		// idle after the fetch returns with nobody to reuse or close it.
+		Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: certPool}, DisableKeepAlives: true},
+		Timeout:   10 * time.Second,
+	}
+	response, err := client.Get(certUrl)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = response.Body.Close() }()
+
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("engine returned status %s when retrieving its CA certificate", response.Status)
+	}
+	return io.ReadAll(response.Body)
+>>>>>>> 72efe3ea5 (MTV-7773 | Resolve Host secret credentials at use time)
 }
 
 func contains(secretCert, cert []byte) bool {
