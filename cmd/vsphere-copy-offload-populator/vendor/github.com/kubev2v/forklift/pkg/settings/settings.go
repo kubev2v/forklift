@@ -158,6 +158,9 @@ func getEnvBool(name string, def bool) bool {
 }
 
 // GetVDDKImage gets the VDDK image from provider spec settings with fall back to global settings.
+// It resolves the VDDK image only — the go-nfc fallback is not included, so
+// callers that must not be disabled by GO_NFC_IMAGE (like the copy appliance
+// check) can rely on it.
 func GetVDDKImage(providerSpecSettings map[string]string) string {
 	vddkImage := providerSpecSettings[api.VDDK]
 	if vddkImage == "" && Settings.VddkImage != "" {
@@ -165,6 +168,25 @@ func GetVDDKImage(providerSpecSettings map[string]string) string {
 	}
 
 	return vddkImage
+}
+
+// GetStreamingImage resolves the disk-streaming init image for a plan.
+// A configured VDDK image (provider spec.settings.vddkInitImage or the global
+// VDDK_IMAGE) takes priority. Without one, the go-nfc image (GO_NFC_IMAGE)
+// streams the disks — unless the copy appliance is enabled for the plan, which
+// then takes priority over the go-nfc fallback and exports the disks over NBD,
+// so no streaming image is needed. The image carried in the vddkImage setting
+// can be either a VDDK image or the go-nfc image; consumers detect which
+// payload the image copies into /opt at runtime. When nothing resolves,
+// conversions fall back to the legacy libvirt https transport.
+func GetStreamingImage(providerSpecSettings map[string]string, p *api.Plan) string {
+	if vddkImage := GetVDDKImage(providerSpecSettings); vddkImage != "" {
+		return vddkImage
+	}
+	if Settings.EnabledForPlan(p) {
+		return ""
+	}
+	return Settings.GoNFCImage
 }
 
 // ControllerNamespace returns the namespace where the forklift-controller
