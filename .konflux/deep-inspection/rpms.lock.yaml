@@ -172,13 +172,13 @@ arches:
     name: gcc
     evr: 14.4.1-5.el10_3
     sourcerpm: gcc-14.4.1-5.el10_3.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/os/Packages/g/glibc-devel-2.39-147.el10_3.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/os/Packages/g/glibc-devel-2.39-147.el10_3.2.x86_64.rpm
     repoid: rhel-10-for-x86_64-appstream-rpms
-    size: 605458
-    checksum: sha256:eeea89d2dd0562dac83d0fd6637163f2ee1187056a2e418472065c3bfee6f8f1
+    size: 602640
+    checksum: sha256:ce639eb80162f3ffe48fabceee96b51c7d4c968b9e110e3d8555a7d3b440f27a
     name: glibc-devel
-    evr: 2.39-147.el10_3
-    sourcerpm: glibc-2.39-147.el10_3.src.rpm
+    evr: 2.39-147.el10_3.2
+    sourcerpm: glibc-2.39-147.el10_3.2.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/os/Packages/g/gnutls-dane-3.8.10-5.el10_2.x86_64.rpm
     repoid: rhel-10-for-x86_64-appstream-rpms
     size: 45424
@@ -200,13 +200,13 @@ arches:
     name: gsm
     evr: 1.0.22-8.el10
     sourcerpm: gsm-1.0.22-8.el10.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/os/Packages/g/guestfs-tools-1.56.0-3.el10_3.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/os/Packages/g/guestfs-tools-1.56.0-4.el10_3.x86_64.rpm
     repoid: rhel-10-for-x86_64-appstream-rpms
-    size: 4809926
-    checksum: sha256:4104f589a3f5ab2e5c9dcb53934bea820a65c771246bdab66b267635769d8dd1
+    size: 4798863
+    checksum: sha256:02da6ff9ebc98e1025a548d01e085c8ec4806bb6f0e2a343149a6883452ea983
     name: guestfs-tools
-    evr: 1.56.0-3.el10_3
-    sourcerpm: guestfs-tools-1.56.0-3.el10_3.src.rpm
+    evr: 1.56.0-4.el10_3
+    sourcerpm: guestfs-tools-1.56.0-4.el10_3.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/os/Packages/h/hexedit-1.6-8.el10.x86_64.rpm
     repoid: rhel-10-for-x86_64-appstream-rpms
     size: 46412
@@ -242,20 +242,20 @@ arches:
     name: jose
     evr: 14-102.el10
     sourcerpm: jose-14-102.el10.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/os/Packages/k/kernel-devel-6.12.0-264.24.1.el10_3.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/os/Packages/k/kernel-devel-6.12.0-264.25.1.el10_3.x86_64.rpm
     repoid: rhel-10-for-x86_64-appstream-rpms
-    size: 25720149
-    checksum: sha256:e8bf914499b244c2e0084b96053a3871b227d89438eb25ea540395367c5eefb1
+    size: 25739273
+    checksum: sha256:f3d1dd6af7ad38ab7647b6e308be3b5518e158d39d08444f908160996cd58aa5
     name: kernel-devel
-    evr: 6.12.0-264.24.1.el10_3
-    sourcerpm: kernel-6.12.0-264.24.1.el10_3.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/os/Packages/k/kernel-headers-6.12.0-264.24.1.el10_3.x86_64.rpm
+    evr: 6.12.0-264.25.1.el10_3
+    sourcerpm: kernel-6.12.0-264.25.1.el10_3.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/os/Packages/k/kernel-headers-6.12.0-264.25.1.el10_3.x86_64.rpm
     repoid: rhel-10-for-x86_64-appstream-rpms
-    size: 3611797
-    checksum: sha256:ca1116371b3ad9c6bff73c98d929de754c0d6a971635a2ab42e8d9af688dee23
+    size: 3624289
+    checksum: sha256:2faa9973b287eee3a1fe471fffbcfdadc0a4c0daba3a274b42f32ade855724f0
     name: kernel-headers
-    evr: 6.12.0-264.24.1.el10_3
-    sourcerpm: kernel-6.12.0-264.24.1.el10_3.src.rpm
+    evr: 6.12.0-264.25.1.el10_3
+    sourcerpm: kernel-6.12.0-264.25.1.el10_3.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/os/Packages/l/lame-libs-3.100-19.el10.x86_64.rpm
     repoid: rhel-10-for-x86_64-appstream-rpms
     size: 349135
@@ -389,13 +389,13 @@ arches:
     name: libjose
     evr: 14-102.el10
     sourcerpm: jose-14-102.el10.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/os/Packages/l/libluksmeta-10-1.el10.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/os/Packages/l/libluksmeta-11-1.el10_3.x86_64.rpm
     repoid: rhel-10-for-x86_64-appstream-rpms
-    size: 25573
-    checksum: sha256:d24d5f1a71b46c2ba92761e2a153657a8856502ce760d0f36ba67e3aa8df305e
+    size: 31531
+    checksum: sha256:a30386b037b08a33e28c34af0b7d720ded4db0d5475a81b4f662fb996258a9c5
     name: libluksmeta
-    evr: 10-1.el10
-    sourcerpm: luksmeta-10-1.el10.src.rpm
+    evr: 11-1.el10_3
+    sourcerpm: luksmeta-11-1.el10_3.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/os/Packages/l/libmpc-1.3.1-7.el10.x86_64.rpm
     repoid: rhel-10-for-x86_64-appstream-rpms
     size: 75330
@@ -592,13 +592,13 @@ arches:
     name: libxslt
     evr: 1.1.39-9.el10
     sourcerpm: libxslt-1.1.39-9.el10.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/os/Packages/l/libzstd-devel-1.5.5-9.el10.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/os/Packages/l/libzstd-devel-1.5.5-9.el10_3.1.x86_64.rpm
     repoid: rhel-10-for-x86_64-appstream-rpms
-    size: 54290
-    checksum: sha256:32221508cb051ea4425b083abaa53990ce717f085ee5da930a2ecf98bdd732ab
+    size: 57572
+    checksum: sha256:45ed84449d4fcb64850cfd0fe84abbad33612018181bf40f6f51407f851cffd2
     name: libzstd-devel
-    evr: 1.5.5-9.el10
-    sourcerpm: zstd-1.5.5-9.el10.src.rpm
+    evr: 1.5.5-9.el10_3.1
+    sourcerpm: zstd-1.5.5-9.el10_3.1.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/os/Packages/l/llvm-filesystem-22.1.8-1.el10.x86_64.rpm
     repoid: rhel-10-for-x86_64-appstream-rpms
     size: 19323
@@ -613,13 +613,13 @@ arches:
     name: llvm-libs
     evr: 22.1.8-1.el10
     sourcerpm: llvm-22.1.8-1.el10.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/os/Packages/l/luksmeta-10-1.el10.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/os/Packages/l/luksmeta-11-1.el10_3.x86_64.rpm
     repoid: rhel-10-for-x86_64-appstream-rpms
-    size: 21219
-    checksum: sha256:391a8d8b7342bc16089de0f1cb805c583f91cc40fc8b5b50fc04e215370321fc
+    size: 27160
+    checksum: sha256:4ae5370492e3ca17571ef36a40bc29865382ad49e0ae1dc31facde8e2328e3ac
     name: luksmeta
-    evr: 10-1.el10
-    sourcerpm: luksmeta-10-1.el10.src.rpm
+    evr: 11-1.el10_3
+    sourcerpm: luksmeta-11-1.el10_3.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/os/Packages/m/m4-1.4.19-11.el10.x86_64.rpm
     repoid: rhel-10-for-x86_64-appstream-rpms
     size: 316657
@@ -802,13 +802,13 @@ arches:
     name: nvidia-gpu-firmware
     evr: 20261111-26.1.el10_3
     sourcerpm: linux-firmware-20261111-26.1.el10_3.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/os/Packages/o/openssl-devel-3.5.9-1.el10_3.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/os/Packages/o/openssl-devel-3.5.10-1.el10_3.x86_64.rpm
     repoid: rhel-10-for-x86_64-appstream-rpms
-    size: 4430344
-    checksum: sha256:66089419e8cfd699c8ee9333ce97954987eac66742484fcd3aa0c8f78c4dab2e
+    size: 4458177
+    checksum: sha256:27231ce440ed1dff01a7bdffbbd7fb2c4f41d6c300b6e0750420ad93c9e7b979
     name: openssl-devel
-    evr: 1:3.5.9-1.el10_3
-    sourcerpm: openssl-3.5.9-1.el10_3.src.rpm
+    evr: 1:3.5.10-1.el10_3
+    sourcerpm: openssl-3.5.10-1.el10_3.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/os/Packages/o/opus-1.4-6.el10.x86_64.rpm
     repoid: rhel-10-for-x86_64-appstream-rpms
     size: 217795
@@ -1607,20 +1607,20 @@ arches:
     name: usbredir
     evr: 0.13.0-6.el10
     sourcerpm: usbredir-0.13.0-6.el10.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/os/Packages/v/virt-v2v-2.12.0-6.el10_3.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/os/Packages/v/virt-v2v-2.12.0-7.el10_3.x86_64.rpm
     repoid: rhel-10-for-x86_64-appstream-rpms
-    size: 3909336
-    checksum: sha256:c25f4bd2e2c81847e9d4dbf6890311d84bc88e00525903e043166a93dd6b771f
+    size: 3912472
+    checksum: sha256:95eda26db7bf1811f985c33a7c50c78163af27d06a9ebce8244438ed0a7ab712
     name: virt-v2v
-    evr: 1:2.12.0-6.el10_3
-    sourcerpm: virt-v2v-2.12.0-6.el10_3.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/os/Packages/v/virt-win-reg-1.56.0-3.el10_3.noarch.rpm
+    evr: 1:2.12.0-7.el10_3
+    sourcerpm: virt-v2v-2.12.0-7.el10_3.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/os/Packages/v/virt-win-reg-1.56.0-4.el10_3.noarch.rpm
     repoid: rhel-10-for-x86_64-appstream-rpms
-    size: 37002
-    checksum: sha256:5779c8d76b504c035f421119d5694fd6ea526c3b700fb0c153ebeef42fa323b1
+    size: 37169
+    checksum: sha256:f65382ee42ababf0f1a5355ea5b105d3e581ead805d9eb1f9517e9e6c8def160
     name: virt-win-reg
-    evr: 1.56.0-3.el10_3
-    sourcerpm: guestfs-tools-1.56.0-3.el10_3.src.rpm
+    evr: 1.56.0-4.el10_3
+    sourcerpm: guestfs-tools-1.56.0-4.el10_3.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/os/Packages/v/virtio-win-1.9.63-0.el10_3.noarch.rpm
     repoid: rhel-10-for-x86_64-appstream-rpms
     size: 290833249
@@ -1866,13 +1866,13 @@ arches:
     name: cyrus-sasl-lib
     evr: 2.1.28-30.el10_2
     sourcerpm: cyrus-sasl-2.1.28-30.el10_2.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/d/dbus-1.14.10-6.el10.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/d/dbus-1.14.10-6.el10_3.1.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
-    size: 10413
-    checksum: sha256:b24bb4745fa104eb25945b0c48c000c4e9e18ced579a08531c39f20f8aa9fadc
+    size: 10481
+    checksum: sha256:e8fab2a13e75b4e076af66d82ea28bd4c7694d8ac95906b32aa0ac00000dbdf9
     name: dbus
-    evr: 1:1.14.10-6.el10
-    sourcerpm: dbus-1.14.10-6.el10.src.rpm
+    evr: 1:1.14.10-6.el10_3.1
+    sourcerpm: dbus-1.14.10-6.el10_3.1.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/d/dbus-broker-36-5.el10_3.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
     size: 184687
@@ -1880,20 +1880,20 @@ arches:
     name: dbus-broker
     evr: 36-5.el10_3
     sourcerpm: dbus-broker-36-5.el10_3.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/d/dbus-common-1.14.10-6.el10.noarch.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/d/dbus-common-1.14.10-6.el10_3.1.noarch.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
-    size: 20975
-    checksum: sha256:812383887c7d229433305fad911ca83e7771a841813e2399f6804fe70bc118aa
+    size: 21017
+    checksum: sha256:79fb95ec951146feb65576e56a379880289a048784bd9d98ce7b48a9b4bf6b08
     name: dbus-common
-    evr: 1:1.14.10-6.el10
-    sourcerpm: dbus-1.14.10-6.el10.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/d/dbus-libs-1.14.10-6.el10.x86_64.rpm
+    evr: 1:1.14.10-6.el10_3.1
+    sourcerpm: dbus-1.14.10-6.el10_3.1.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/d/dbus-libs-1.14.10-6.el10_3.1.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
-    size: 164854
-    checksum: sha256:56b2e0eaf90594eb75822382233bbf2886360a8afcc6b52bc3c047ce31d47c88
+    size: 164810
+    checksum: sha256:1f8449349368d9a2af003bf297db1af3c3dde98bcd0c8c42ec6a3fe5564c98ea
     name: dbus-libs
-    evr: 1:1.14.10-6.el10
-    sourcerpm: dbus-1.14.10-6.el10.src.rpm
+    evr: 1:1.14.10-6.el10_3.1
+    sourcerpm: dbus-1.14.10-6.el10_3.1.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/d/device-mapper-1.02.215-3.el10.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
     size: 158644
@@ -2027,13 +2027,13 @@ arches:
     name: elfutils-libs
     evr: 0.195-1.el10
     sourcerpm: elfutils-0.195-1.el10.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/e/expat-2.7.3-2.el10_3.8.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/e/expat-2.7.3-2.el10_3.11.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
-    size: 134235
-    checksum: sha256:6986a1d442981bb2ab7c17478dc5ecfba71ec3f484799e7e27f316c07a03b1ec
+    size: 134880
+    checksum: sha256:54cf706028d514ed1ecc0558dfd8d3fbafceee104139fdc0cb7dd20ecf24075b
     name: expat
-    evr: 2.7.3-2.el10_3.8
-    sourcerpm: expat-2.7.3-2.el10_3.8.src.rpm
+    evr: 2.7.3-2.el10_3.11
+    sourcerpm: expat-2.7.3-2.el10_3.11.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/f/file-5.45-12.el10.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
     size: 55468
@@ -2153,41 +2153,41 @@ arches:
     name: glib-networking
     evr: 2.80.0-3.el10_3.4
     sourcerpm: glib-networking-2.80.0-3.el10_3.4.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/g/glib2-2.80.4-22.el10_3.23.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/g/glib2-2.80.4-22.el10_3.24.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
-    size: 3200861
-    checksum: sha256:30554e5e18eee04940510593b46fcc321a9ea19058cc039545ba321d60833c47
+    size: 3201288
+    checksum: sha256:22c79e5ef16bc6461a4ec2e2e7244b11001074a81f86e9b3632b9e6893d9719a
     name: glib2
-    evr: 2.80.4-22.el10_3.23
-    sourcerpm: glib2-2.80.4-22.el10_3.23.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/g/glibc-2.39-147.el10_3.x86_64.rpm
+    evr: 2.80.4-22.el10_3.24
+    sourcerpm: glib2-2.80.4-22.el10_3.24.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/g/glibc-2.39-147.el10_3.2.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
-    size: 2207810
-    checksum: sha256:0453508bba6e1fab7a86d8806b1f45fabb0f544cde1092d5e81114468f194fb7
+    size: 2204251
+    checksum: sha256:3faf50fee1022c2cf0d27b432b2f6ee504aad15aec1fc1fbca880516ab41734a
     name: glibc
-    evr: 2.39-147.el10_3
-    sourcerpm: glibc-2.39-147.el10_3.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/g/glibc-common-2.39-147.el10_3.x86_64.rpm
+    evr: 2.39-147.el10_3.2
+    sourcerpm: glibc-2.39-147.el10_3.2.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/g/glibc-common-2.39-147.el10_3.2.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
-    size: 334808
-    checksum: sha256:5ada47a8f7f098bc8c27b01ac37ab2771b1efd3c6ff33a9020469a73bc97e0d9
+    size: 331745
+    checksum: sha256:8f1dfccfe49b15f03a346a18b99532831e84d796d3f6e7d7d9c90f94b94542b7
     name: glibc-common
-    evr: 2.39-147.el10_3
-    sourcerpm: glibc-2.39-147.el10_3.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/g/glibc-gconv-extra-2.39-147.el10_3.x86_64.rpm
+    evr: 2.39-147.el10_3.2
+    sourcerpm: glibc-2.39-147.el10_3.2.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/g/glibc-gconv-extra-2.39-147.el10_3.2.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
-    size: 1750048
-    checksum: sha256:5657bc1e0200c6c2c21c936046b37d978fd233cbf03d43e53e5363e05d7f7ca5
+    size: 1748205
+    checksum: sha256:678df7916ccf68db90fefb64c7464661ec1064bd701de27feda67e3cfcd44b8e
     name: glibc-gconv-extra
-    evr: 2.39-147.el10_3
-    sourcerpm: glibc-2.39-147.el10_3.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/g/glibc-minimal-langpack-2.39-147.el10_3.x86_64.rpm
+    evr: 2.39-147.el10_3.2
+    sourcerpm: glibc-2.39-147.el10_3.2.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/g/glibc-minimal-langpack-2.39-147.el10_3.2.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
-    size: 32733
-    checksum: sha256:a0e9da62ed7367abd26ff9cf1905fad1590efcf3dab3058f911197627763f9eb
+    size: 30073
+    checksum: sha256:c0f5aaf9039dff166ba9c2dad486552ecb989a4856d62ee9018f7bb4e729ecd9
     name: glibc-minimal-langpack
-    evr: 2.39-147.el10_3
-    sourcerpm: glibc-2.39-147.el10_3.src.rpm
+    evr: 2.39-147.el10_3.2
+    sourcerpm: glibc-2.39-147.el10_3.2.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/g/gmp-6.2.1-12.el10.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
     size: 326101
@@ -2335,20 +2335,20 @@ arches:
     name: kbd-misc
     evr: 2.6.4-8.el10_2
     sourcerpm: kbd-2.6.4-8.el10_2.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/k/kernel-core-6.12.0-264.24.1.el10_3.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/k/kernel-core-6.12.0-264.25.1.el10_3.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
-    size: 20172673
-    checksum: sha256:f967bf1f51b9b2b61cab290ad7b199e27cd9ee642061e7965000cf69c8dbf132
+    size: 20186925
+    checksum: sha256:d71976daa4496118987bfca8181870a8f895550bb1d859486b6f594fff24c882
     name: kernel-core
-    evr: 6.12.0-264.24.1.el10_3
-    sourcerpm: kernel-6.12.0-264.24.1.el10_3.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/k/kernel-modules-core-6.12.0-264.24.1.el10_3.x86_64.rpm
+    evr: 6.12.0-264.25.1.el10_3
+    sourcerpm: kernel-6.12.0-264.25.1.el10_3.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/k/kernel-modules-core-6.12.0-264.25.1.el10_3.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
-    size: 32243301
-    checksum: sha256:bf49042ff803a7afebb18ae6ad78dbdb0728a7c9b5efb512f75f256a884f754c
+    size: 32259865
+    checksum: sha256:d1af743322b50461d2bce52195162c5570303a218c698d75e7231c11b5274edc
     name: kernel-modules-core
-    evr: 6.12.0-264.24.1.el10_3
-    sourcerpm: kernel-6.12.0-264.24.1.el10_3.src.rpm
+    evr: 6.12.0-264.25.1.el10_3
+    sourcerpm: kernel-6.12.0-264.25.1.el10_3.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/k/keyutils-1.6.3-5.el10.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
     size: 81724
@@ -2923,13 +2923,13 @@ arches:
     name: libxml2
     evr: 2.12.5-15.el10_3.2
     sourcerpm: libxml2-2.12.5-15.el10_3.2.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/l/libzstd-1.5.5-9.el10.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/l/libzstd-1.5.5-9.el10_3.1.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
-    size: 300621
-    checksum: sha256:1ec63cdb7301033f1913018e9752d69befd7243854e851f15083e9ffc1d16ee6
+    size: 305209
+    checksum: sha256:23ecef2a0a2ab153251f5aa215de03f0cff3f0f497535ec520aabc4bd12167d7
     name: libzstd
-    evr: 1.5.5-9.el10
-    sourcerpm: zstd-1.5.5-9.el10.src.rpm
+    evr: 1.5.5-9.el10_3.1
+    sourcerpm: zstd-1.5.5-9.el10_3.1.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/l/linux-firmware-20261111-26.1.el10_3.noarch.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
     size: 69339980
@@ -3140,13 +3140,13 @@ arches:
     name: openssh-clients
     evr: 9.9p1-34.el10_3
     sourcerpm: openssh-9.9p1-34.el10_3.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/o/openssl-3.5.9-1.el10_3.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/o/openssl-3.5.10-1.el10_3.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
-    size: 1340049
-    checksum: sha256:6f8e0e6d780f4bdfbbbabeca48fc356d5a617eae3829117b61e966b66e6e7c1b
+    size: 1342612
+    checksum: sha256:f93289c07ec1d520a7664bd3f814e308f26d9d378582dabd04224c2f93cabf73
     name: openssl
-    evr: 1:3.5.9-1.el10_3
-    sourcerpm: openssl-3.5.9-1.el10_3.src.rpm
+    evr: 1:3.5.10-1.el10_3
+    sourcerpm: openssl-3.5.10-1.el10_3.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/o/openssl-fips-provider-3.0.7-11.el10_2.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
     size: 14156
@@ -3161,13 +3161,13 @@ arches:
     name: openssl-fips-provider-so
     evr: 3.0.7-11.el10_2
     sourcerpm: openssl-fips-provider-3.0.7-11.el10_2.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/o/openssl-libs-3.5.9-1.el10_3.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/o/openssl-libs-3.5.10-1.el10_3.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
-    size: 2379104
-    checksum: sha256:9a741cf101cae42be8b1cb362228ea1bb5ba71bfcf42810603606c4258e3657f
+    size: 2386111
+    checksum: sha256:aab4e7b1fc236452b96d047cc04f9f5eace2521c9c53633fb54a26ccc9eb3897
     name: openssl-libs
-    evr: 1:3.5.9-1.el10_3
-    sourcerpm: openssl-3.5.9-1.el10_3.src.rpm
+    evr: 1:3.5.10-1.el10_3
+    sourcerpm: openssl-3.5.10-1.el10_3.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/p/p11-kit-0.26.4-1.el10_2.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
     size: 583951
@@ -3399,34 +3399,34 @@ arches:
     name: rpcbind
     evr: 1.2.9-0.el10_3.2
     sourcerpm: rpcbind-1.2.9-0.el10_3.2.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/r/rpm-4.19.1.1-29.el10_3.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/r/rpm-4.19.1.1-31.el10_3.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
-    size: 581052
-    checksum: sha256:785205115639c60d0a869a5ba80de1b7223eef01e52a30db6fdd203efffccc9c
+    size: 581559
+    checksum: sha256:d260108cf407817c9279061b3f435bcab1fcac384801ae5500c01e8ee091852c
     name: rpm
-    evr: 4.19.1.1-29.el10_3
-    sourcerpm: rpm-4.19.1.1-29.el10_3.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/r/rpm-libs-4.19.1.1-29.el10_3.x86_64.rpm
+    evr: 4.19.1.1-31.el10_3
+    sourcerpm: rpm-4.19.1.1-31.el10_3.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/r/rpm-libs-4.19.1.1-31.el10_3.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
-    size: 323833
-    checksum: sha256:0243c2ce346e3dab1edf3abfbbc9e593ea6deab6c6635b074bdb5ee1b83ce0ed
+    size: 324280
+    checksum: sha256:221834ea21e5393c4ee89020fc908054b84a33145dab3c5a642b06647da277a1
     name: rpm-libs
-    evr: 4.19.1.1-29.el10_3
-    sourcerpm: rpm-4.19.1.1-29.el10_3.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/r/rpm-plugin-selinux-4.19.1.1-29.el10_3.x86_64.rpm
+    evr: 4.19.1.1-31.el10_3
+    sourcerpm: rpm-4.19.1.1-31.el10_3.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/r/rpm-plugin-selinux-4.19.1.1-31.el10_3.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
-    size: 23649
-    checksum: sha256:bd4b5c7826c62fd197e54b64a6cd3b1a03b017dba587e980bbbbd3345b41174e
+    size: 24068
+    checksum: sha256:964d0e3ba76ef74403e89082d9ba6be0affe9443734a9393502cc899b6a5daa5
     name: rpm-plugin-selinux
-    evr: 4.19.1.1-29.el10_3
-    sourcerpm: rpm-4.19.1.1-29.el10_3.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/r/rpm-plugin-syslog-4.19.1.1-29.el10_3.x86_64.rpm
+    evr: 4.19.1.1-31.el10_3
+    sourcerpm: rpm-4.19.1.1-31.el10_3.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/r/rpm-plugin-syslog-4.19.1.1-31.el10_3.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
-    size: 24498
-    checksum: sha256:0ffab481df84c18c280843cf2a30ce2b9507f25c0ec452e3de17f4b743c36898
+    size: 24927
+    checksum: sha256:92be16a5d582445c27372103a2f93deeb4922cbd933e80d3ee09b6c984c2e735
     name: rpm-plugin-syslog
-    evr: 4.19.1.1-29.el10_3
-    sourcerpm: rpm-4.19.1.1-29.el10_3.src.rpm
+    evr: 4.19.1.1-31.el10_3
+    sourcerpm: rpm-4.19.1.1-31.el10_3.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/r/rpm-sequoia-1.10.2.3-1.el10.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
     size: 1003932
@@ -3560,20 +3560,20 @@ arches:
     name: tzdata
     evr: 2026f-1.el10_3
     sourcerpm: tzdata-2026f-1.el10_3.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/u/unbound-anchor-1.26.1-2.el10_3.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/u/unbound-anchor-1.26.3-1.el10_3.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
-    size: 46062
-    checksum: sha256:55a076d8aa53656afe63017d0e03195c1dee5b5e0aad0116dc89762979ee7af5
+    size: 46270
+    checksum: sha256:c4c542c2a617620b0cfb974428dc82873e3d0bd4ab76f2f1b7c8f875935df2a7
     name: unbound-anchor
-    evr: 1.26.1-2.el10_3
-    sourcerpm: unbound-1.26.1-2.el10_3.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/u/unbound-libs-1.26.1-2.el10_3.x86_64.rpm
+    evr: 1.26.3-1.el10_3
+    sourcerpm: unbound-1.26.3-1.el10_3.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/u/unbound-libs-1.26.3-1.el10_3.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
-    size: 591426
-    checksum: sha256:ba611ad0f54d1a00f77cfe28ebd02a6b8879ed00f4dab387d3290686d1a0303a
+    size: 592565
+    checksum: sha256:f151b98b762b166473d328ded23ec59322128e17a11687e3a24e11b2292d9908
     name: unbound-libs
-    evr: 1.26.1-2.el10_3
-    sourcerpm: unbound-1.26.1-2.el10_3.src.rpm
+    evr: 1.26.3-1.el10_3
+    sourcerpm: unbound-1.26.3-1.el10_3.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/u/unzip-6.0-69.el10.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
     size: 194487
@@ -3658,13 +3658,13 @@ arches:
     name: zlib-ng-compat
     evr: 2.2.3-3.el10_1
     sourcerpm: zlib-ng-2.2.3-3.el10_1.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/z/zstd-1.5.5-9.el10.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/os/Packages/z/zstd-1.5.5-9.el10_3.1.x86_64.rpm
     repoid: rhel-10-for-x86_64-baseos-rpms
-    size: 479397
-    checksum: sha256:5e88efcb985ea6d4a43e147178e751771eb6ad94260b1816068e318a91d61e3d
+    size: 482077
+    checksum: sha256:8bbbe49f2ce51650770db34616f5d5793c1c240088ec92d81bb9572647410dd9
     name: zstd
-    evr: 1.5.5-9.el10
-    sourcerpm: zstd-1.5.5-9.el10.src.rpm
+    evr: 1.5.5-9.el10_3.1
+    sourcerpm: zstd-1.5.5-9.el10_3.1.src.rpm
   source:
   - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/source/SRPMS/Packages/a/augeas-1.14.2-0.9.20260120gitf4135e3.el10.src.rpm
     repoid: rhel-10-for-x86_64-appstream-source-rpms
@@ -3762,12 +3762,12 @@ arches:
     checksum: sha256:4cacc850b661e21fd77edf615b9a2af3b04fcb7f8e4414fe8922754965a34485
     name: gsm
     evr: 1.0.22-8.el10
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/source/SRPMS/Packages/g/guestfs-tools-1.56.0-3.el10_3.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/source/SRPMS/Packages/g/guestfs-tools-1.56.0-4.el10_3.src.rpm
     repoid: rhel-10-for-x86_64-appstream-source-rpms
-    size: 10735038
-    checksum: sha256:9c749945663e4028db4323ea09ed7c60b934bc5c0a2de82d2acd0d58c803f268
+    size: 10736697
+    checksum: sha256:81608ab7168ed318c7184f7b5ca5843f3b1fa5a0501bd3d9cb8c139933e904d7
     name: guestfs-tools
-    evr: 1.56.0-3.el10_3
+    evr: 1.56.0-4.el10_3
   - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/source/SRPMS/Packages/h/hexedit-1.6-8.el10.src.rpm
     repoid: rhel-10-for-x86_64-appstream-source-rpms
     size: 61059
@@ -3948,12 +3948,12 @@ arches:
     checksum: sha256:135fd5b51dddfc10debd57e1b818df5e852e073b4840c47e269a396a831f52c9
     name: llvm
     evr: 22.1.8-1.el10
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/source/SRPMS/Packages/l/luksmeta-10-1.el10.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/source/SRPMS/Packages/l/luksmeta-11-1.el10_3.src.rpm
     repoid: rhel-10-for-x86_64-appstream-source-rpms
-    size: 332819
-    checksum: sha256:42e5ffe7da27857c8a08aab5e2bdc024cef31b6aebd1aa9ef9f7bed68c6e8237
+    size: 316772
+    checksum: sha256:f45a20ab05c3cdee3078526ceac31faea031102e9059fb3c61954f93a528eced
     name: luksmeta
-    evr: 10-1.el10
+    evr: 11-1.el10_3
   - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/source/SRPMS/Packages/m/m4-1.4.19-11.el10.src.rpm
     repoid: rhel-10-for-x86_64-appstream-source-rpms
     size: 1688868
@@ -4350,12 +4350,12 @@ arches:
     checksum: sha256:aa6aa2e37c1698ff7af1df1bc6c83b492833c3e3c0df761df086831e7a5b1923
     name: usbredir
     evr: 0.13.0-6.el10
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/source/SRPMS/Packages/v/virt-v2v-2.12.0-6.el10_3.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/source/SRPMS/Packages/v/virt-v2v-2.12.0-7.el10_3.src.rpm
     repoid: rhel-10-for-x86_64-appstream-source-rpms
-    size: 9655755
-    checksum: sha256:e8434444174626b2a328048f608dd77ed12f2310071c9fbec7d6b0fb340d3b7d
+    size: 9657499
+    checksum: sha256:5a8277d3a39e22825ff35151cbaf7e319fe1e99612d5224cc5599f8627eb5421
     name: virt-v2v
-    evr: 1:2.12.0-6.el10_3
+    evr: 1:2.12.0-7.el10_3
   - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/appstream/source/SRPMS/Packages/v/virtio-win-1.9.63-0.el10_3.src.rpm
     repoid: rhel-10-for-x86_64-appstream-source-rpms
     size: 263675038
@@ -4500,12 +4500,12 @@ arches:
     checksum: sha256:00bbabd9b2c77dac54ddf5374ef30443ab41a131e89cb58f29ac2743a8db0d82
     name: cyrus-sasl
     evr: 2.1.28-30.el10_2
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/source/SRPMS/Packages/d/dbus-1.14.10-6.el10.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/source/SRPMS/Packages/d/dbus-1.14.10-6.el10_3.1.src.rpm
     repoid: rhel-10-for-x86_64-baseos-source-rpms
-    size: 1486562
-    checksum: sha256:b75adee22e9f4c49ed08d654947c6d798b426a4cf9e5cb392b6fc94dde52dd74
+    size: 1490850
+    checksum: sha256:99a37e7ccf1b61a88a3cd46ecd70071e0e4fb1c0f800b1ed73d69d45f74877cf
     name: dbus
-    evr: 1:1.14.10-6.el10
+    evr: 1:1.14.10-6.el10_3.1
   - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/source/SRPMS/Packages/d/dbus-broker-36-5.el10_3.src.rpm
     repoid: rhel-10-for-x86_64-baseos-source-rpms
     size: 307418
@@ -4584,12 +4584,12 @@ arches:
     checksum: sha256:08e750e4ba0b04a9cac0803b545e75c26bd6a2fc5e9362a7484f295637d3a2d8
     name: elfutils
     evr: 0.195-1.el10
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/source/SRPMS/Packages/e/expat-2.7.3-2.el10_3.8.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/source/SRPMS/Packages/e/expat-2.7.3-2.el10_3.11.src.rpm
     repoid: rhel-10-for-x86_64-baseos-source-rpms
-    size: 908065
-    checksum: sha256:a0549adbc7a67fb794b90da08ad568e9dd85c9f94ea0def17e8321662a8d267b
+    size: 912278
+    checksum: sha256:3ea8da95b74879410a0c15fbd08d6395baac84da9997409e434c9690875f74e0
     name: expat
-    evr: 2.7.3-2.el10_3.8
+    evr: 2.7.3-2.el10_3.11
   - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/source/SRPMS/Packages/f/file-5.45-12.el10.src.rpm
     repoid: rhel-10-for-x86_64-baseos-source-rpms
     size: 1345032
@@ -4656,18 +4656,18 @@ arches:
     checksum: sha256:e15a7d49c391bb6f1087678347800b71f940f2127e5d349ea457b046112e017d
     name: glib-networking
     evr: 2.80.0-3.el10_3.4
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/source/SRPMS/Packages/g/glib2-2.80.4-22.el10_3.23.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/source/SRPMS/Packages/g/glib2-2.80.4-22.el10_3.24.src.rpm
     repoid: rhel-10-for-x86_64-baseos-source-rpms
-    size: 5667884
-    checksum: sha256:59658ddd365a497c067f2c4d99f301bb1e19931073dfdc91157482225e952bc8
+    size: 5669773
+    checksum: sha256:4b90d8a69a9408c4aa5050c18b88e35ccd555fdf874c634ce2a24dd9a3db35e1
     name: glib2
-    evr: 2.80.4-22.el10_3.23
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/source/SRPMS/Packages/g/glibc-2.39-147.el10_3.src.rpm
+    evr: 2.80.4-22.el10_3.24
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/source/SRPMS/Packages/g/glibc-2.39-147.el10_3.2.src.rpm
     repoid: rhel-10-for-x86_64-baseos-source-rpms
-    size: 21749809
-    checksum: sha256:797e8dfaf418fd809bc50b91a1cf3471941bbdb0f171fbb7019c9e9affd969eb
+    size: 21760665
+    checksum: sha256:40803750eb88f5d1f49561f58cbe1be40086ae08d87375ee05007ec398451497
     name: glibc
-    evr: 2.39-147.el10_3
+    evr: 2.39-147.el10_3.2
   - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/source/SRPMS/Packages/g/gmp-6.2.1-12.el10.src.rpm
     repoid: rhel-10-for-x86_64-baseos-source-rpms
     size: 2107182
@@ -4770,12 +4770,12 @@ arches:
     checksum: sha256:1011780f03f5e69ddaef07c65b71190bfcd3ed1efc994ce7f2b1e6241370918a
     name: kbd
     evr: 2.6.4-8.el10_2
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/source/SRPMS/Packages/k/kernel-6.12.0-264.24.1.el10_3.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/source/SRPMS/Packages/k/kernel-6.12.0-264.25.1.el10_3.src.rpm
     repoid: rhel-10-for-x86_64-baseos-source-rpms
-    size: 161707378
-    checksum: sha256:75e361a11062c86be8bca991c21aa31737dca6ee3b5ff4a2303e5f8bf4a73b39
+    size: 161766606
+    checksum: sha256:80e3a01ee553e92e3d79a14ba7f8fcf6ce93b8f04dd0b7e455537a745d105427
     name: kernel
-    evr: 6.12.0-264.24.1.el10_3
+    evr: 6.12.0-264.25.1.el10_3
   - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/source/SRPMS/Packages/k/keyutils-1.6.3-5.el10.src.rpm
     repoid: rhel-10-for-x86_64-baseos-source-rpms
     size: 165798
@@ -5220,12 +5220,12 @@ arches:
     checksum: sha256:d818ec755433f9e2888ee9ac1ba154d792236216facd748677bf3c526c654e08
     name: openssh
     evr: 9.9p1-34.el10_3
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/source/SRPMS/Packages/o/openssl-3.5.9-1.el10_3.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/source/SRPMS/Packages/o/openssl-3.5.10-1.el10_3.src.rpm
     repoid: rhel-10-for-x86_64-baseos-source-rpms
-    size: 54111102
-    checksum: sha256:231aac48ecf66f5be2516aae08c808047f29e46494f2402a089cde9765bef421
+    size: 54261756
+    checksum: sha256:c7bc02ee3f4fe46cedcd8341870f08b085f16a1aa9d8b8b4d193d3596de7d7fd
     name: openssl
-    evr: 1:3.5.9-1.el10_3
+    evr: 1:3.5.10-1.el10_3
   - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/source/SRPMS/Packages/o/openssl-fips-provider-3.0.7-11.el10_2.src.rpm
     repoid: rhel-10-for-x86_64-baseos-source-rpms
     size: 28691851
@@ -5364,12 +5364,12 @@ arches:
     checksum: sha256:c9c3ad49e3ec6a7bed7e6401110d3d89ac9bad78bb7fc678f09f9e1c5eb49067
     name: rpcbind
     evr: 1.2.9-0.el10_3.2
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/source/SRPMS/Packages/r/rpm-4.19.1.1-29.el10_3.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/source/SRPMS/Packages/r/rpm-4.19.1.1-31.el10_3.src.rpm
     repoid: rhel-10-for-x86_64-baseos-source-rpms
-    size: 6082017
-    checksum: sha256:2f3b33cceff785a825492ac0f8753aba1badf08a13cd8cd127c41ed815109464
+    size: 6092661
+    checksum: sha256:2cc078e015e41ab7bdf3b72277fc9186d27c734e977a6813ccbc1bf497a9f736
     name: rpm
-    evr: 4.19.1.1-29.el10_3
+    evr: 4.19.1.1-31.el10_3
   - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/source/SRPMS/Packages/r/rust-rpm-sequoia-1.10.2.3-1.el10.src.rpm
     repoid: rhel-10-for-x86_64-baseos-source-rpms
     size: 16587383
@@ -5448,12 +5448,12 @@ arches:
     checksum: sha256:015f8f3a844b8bcb36a50413cf41861da073239a79df373344dd2a1166ef1cdf
     name: tzdata
     evr: 2026f-1.el10_3
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/source/SRPMS/Packages/u/unbound-1.26.1-2.el10_3.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/source/SRPMS/Packages/u/unbound-1.26.3-1.el10_3.src.rpm
     repoid: rhel-10-for-x86_64-baseos-source-rpms
-    size: 7077252
-    checksum: sha256:2cba6da79b0a592099b9c0d2d5a8787abe9a668a9c00daee8803652e3fe9b2f8
+    size: 7073415
+    checksum: sha256:65d1460a11fe4c5c8a85774b34604fc05dfb46fde0b12e825b958b30eb8ee11a
     name: unbound
-    evr: 1.26.1-2.el10_3
+    evr: 1.26.3-1.el10_3
   - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/source/SRPMS/Packages/u/unzip-6.0-69.el10.src.rpm
     repoid: rhel-10-for-x86_64-baseos-source-rpms
     size: 1469390
@@ -5508,10 +5508,10 @@ arches:
     checksum: sha256:c86216ceed786604248d99596162801aa7b074172036e5e172651ced5655907f
     name: zlib-ng
     evr: 2.2.3-3.el10_1
-  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/source/SRPMS/Packages/z/zstd-1.5.5-9.el10.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel10/10.3/x86_64/baseos/source/SRPMS/Packages/z/zstd-1.5.5-9.el10_3.1.src.rpm
     repoid: rhel-10-for-x86_64-baseos-source-rpms
-    size: 2392292
-    checksum: sha256:3c453a23e181066ee5a664aad1f0a282090d0edb2b84bc76e120ddff0a00a870
+    size: 2400407
+    checksum: sha256:5f8840cdc98dcc5cb05b11693c92f708390ced4b06a9f822514fd0ae1074ddaa
     name: zstd
-    evr: 1.5.5-9.el10
+    evr: 1.5.5-9.el10_3.1
   module_metadata: []
