@@ -418,6 +418,13 @@ type PlanSpec struct {
 	// Warning: Enabling XFSv4 support will drop support for BTRFS for the specific plan. Ensure that the plan only selects VMs with supported filesystem.
 	// +kubebuilder:default:=false
 	XfsCompatibility bool `json:"xfsCompatibility,omitempty"`
+	// Fstrim runs fstrim on the guest filesystems during conversion, discarding
+	// unused blocks (UNMAP) on the destination volumes. Useful for copy methods
+	// that copy every block of the source disk (XCOPY offload), which otherwise
+	// leave the destination fully allocated. Requires storage that honors
+	// discards; conversion takes longer when enabled.
+	// +optional
+	Fstrim bool `json:"fstrim,omitempty"`
 	// TagMapping configures how vSphere tags are converted to Kubernetes labels on the destination VM.
 	// Only applicable to vSphere sources; ignored for other providers (EC2, Hyper-V, oVirt, OpenStack).
 	// If not specified, all tags become labels (default behavior).

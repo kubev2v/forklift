@@ -185,6 +185,11 @@ type ConversionSpec struct {
 	// +optional
 	// +kubebuilder:default:=false
 	XfsCompatibility bool `json:"xfsCompatibility,omitempty"`
+	// Fstrim runs fstrim on the guest filesystems during conversion,
+	// discarding unused blocks (UNMAP) on the destination volumes.
+	// +optional
+	// +kubebuilder:default:=false
+	Fstrim bool `json:"fstrim,omitempty"`
 	// Freeform settings passed to the conversion process as environment variables.
 	// +optional
 	Settings map[string]string `json:"settings,omitempty"`

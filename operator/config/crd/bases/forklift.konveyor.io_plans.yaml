@@ -1116,6 +1116,14 @@ spec:
                   Both vmx and svm are added together so the VM is portable across Intel and AMD hosts.
                   The "optional" policy activates only the feature the host CPU supports; the other is ignored.
                 type: boolean
+              fstrim:
+                description: |-
+                  Fstrim runs fstrim on the guest filesystems during conversion, discarding
+                  unused blocks (UNMAP) on the destination volumes. Useful for copy methods
+                  that copy every block of the source disk (XCOPY offload), which otherwise
+                  leave the destination fully allocated. Requires storage that honors
+                  discards; conversion takes longer when enabled.
+                type: boolean
               installLegacyDrivers:
                 description: |-
                   InstallLegacyDrivers determines whether to install legacy windows drivers in the VM.

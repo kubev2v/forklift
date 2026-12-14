@@ -550,6 +550,7 @@ func (r *KubeVirt) EnsureConversion(vm *plan.VMStatus, conversionType api.Conver
 			},
 			Image:            convctx.GetVirtV2vImage(&resources.podConfig),
 			XfsCompatibility: resources.podConfig.XfsCompatibility,
+			Fstrim:           resources.podConfig.Fstrim,
 			Settings:         envSettings,
 			VDDKImage:        resources.vddkImage,
 			LocalMigration:   resources.localMigration,

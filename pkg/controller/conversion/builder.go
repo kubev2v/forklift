@@ -512,6 +512,13 @@ func (b *Builder) BuildV2vPodEnvironment(env []core.EnvVar, vm *plan.VMStatus) (
 				Value: "true",
 			})
 	}
+	if b.Config.Fstrim {
+		env = append(env,
+			core.EnvVar{
+				Name:  "V2V_fstrim",
+				Value: "true",
+			})
+	}
 	if settings.Settings.XfsRepairIgnore {
 		env = append(env,
 			core.EnvVar{

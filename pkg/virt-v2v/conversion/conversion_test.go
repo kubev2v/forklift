@@ -1614,4 +1614,53 @@ var _ = Describe("Conversion", func() {
 			Expect(err).ToNot(HaveOccurred())
 		})
 	})
+
+	Context("fstrim opt-out of --no-fstrim", func() {
+		prepareInspection := func() {
+			appConfig.InspectionOutputFile = config.InspectionOutputFile
+			conversion.Disks = []*Disk{
+				{Link: "/var/tmp/v2v/new-vm-name-sda"},
+			}
+			mockCommandBuilder.EXPECT().New("virt-v2v-inspector").Return(mockCommandBuilder)
+			mockCommandBuilder.EXPECT().AddFlag("-v").Return(mockCommandBuilder)
+			mockCommandBuilder.EXPECT().AddFlag("-x").Return(mockCommandBuilder)
+			mockCommandBuilder.EXPECT().AddArg("-if", "raw").Return(mockCommandBuilder)
+			mockCommandBuilder.EXPECT().AddArg("-i", "disk").Return(mockCommandBuilder)
+			mockCommandBuilder.EXPECT().AddArg("-O", config.InspectionOutputFile).Return(mockCommandBuilder)
+			mockCommandBuilder.EXPECT().AddArg("--root", "first").Return(mockCommandBuilder)
+			mockCommandBuilder.EXPECT().AddPositional("/var/tmp/v2v/new-vm-name-sda").Return(mockCommandBuilder)
+			mockCommandBuilder.EXPECT().Build().Return(mockCommandExecutor)
+			mockCommandExecutor.EXPECT().SetStdout(os.Stdout)
+			mockCommandExecutor.EXPECT().SetStderr(os.Stderr)
+			mockCommandExecutor.EXPECT().Run()
+		}
+
+		It("omits --no-fstrim when fstrim is requested", func() {
+			appConfig.Fstrim = true
+			prepareInspection()
+			err := conversion.RunVirtV2VInspection()
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		It("omits --no-fstrim when xfs compatibility is requested", func() {
+			appConfig.XfsCompatibility = true
+			prepareInspection()
+			err := conversion.RunVirtV2VInspection()
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		It("passes --no-fstrim when neither fstrim nor xfs compatibility is requested", func() {
+			mockCommandBuilder.EXPECT().AddFlag("--no-fstrim").Return(mockCommandBuilder)
+			prepareInspection()
+			err := conversion.RunVirtV2VInspection()
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		It("omits --no-fstrim on binaries without the flag even without a request", func() {
+			appConfig.SupportsNoFstrim = false
+			prepareInspection()
+			err := conversion.RunVirtV2VInspection()
+			Expect(err).ToNot(HaveOccurred())
+		})
+	})
 })
