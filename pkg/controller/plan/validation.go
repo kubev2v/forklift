@@ -2090,7 +2090,7 @@ func (r *Reconciler) validateVddkImage(plan *api.Plan) (err error) {
 		return
 	}
 
-	vddkImage := settings.GetVDDKImage(source.Spec.Settings)
+	vddkImage := settings.GetStreamingImage(source.Spec.Settings, plan)
 	if vddkImage != "" {
 		var job *batchv1.Job
 		if job, err = r.ensureVddkImageValidationJob(plan); err != nil {
@@ -2104,7 +2104,7 @@ func (r *Reconciler) validateVddkImage(plan *api.Plan) (err error) {
 			Status:   True,
 			Reason:   NotSet,
 			Category: api.CategoryCritical,
-			Message:  "VDDK image is required for warm migration. Set it on the source provider or configure a global VDDK image.",
+			Message:  "A disk streaming image (VDDK or go-nfc) is required for warm migration. Set it on the source provider or configure a global VDDK_IMAGE or GO_NFC_IMAGE.",
 		})
 	}
 	if plan.Spec.SkipGuestConversion && vddkImage == "" && !plan.IsUsingOffloadPlugin() {
@@ -2113,7 +2113,7 @@ func (r *Reconciler) validateVddkImage(plan *api.Plan) (err error) {
 			Status:   True,
 			Reason:   NotSet,
 			Category: api.CategoryCritical,
-			Message:  "VDDK image is required for raw copy mode migration. Set it on the source provider or configure a global VDDK image.",
+			Message:  "A disk streaming image (VDDK or go-nfc) is required for raw copy mode migration. Set it on the source provider or configure a global VDDK_IMAGE or GO_NFC_IMAGE.",
 		})
 	}
 
@@ -2148,7 +2148,7 @@ func jobExceedsDeadline(job *batchv1.Job) bool {
 }
 
 func (r *Reconciler) validateVddkImageJob(job *batchv1.Job, plan *api.Plan) (err error) {
-	image := settings.GetVDDKImage(plan.Provider.Source.Spec.Settings)
+	image := settings.GetStreamingImage(plan.Provider.Source.Spec.Settings, plan)
 	vddkInvalid := libcnd.Condition{
 		Type:     VDDKInvalid,
 		Status:   True,
@@ -2335,7 +2335,7 @@ func (r *Reconciler) ensureNamespace(ctx *plancontext.Context) error {
 }
 
 func getVddkImageValidationJobLabels(plan *api.Plan) map[string]string {
-	image := settings.GetVDDKImage(plan.Provider.Source.Spec.Settings)
+	image := settings.GetStreamingImage(plan.Provider.Source.Spec.Settings, plan)
 	sum := md5.Sum([]byte(image))
 	return map[string]string{
 		"plan": string(plan.UID),
@@ -2344,7 +2344,7 @@ func getVddkImageValidationJobLabels(plan *api.Plan) map[string]string {
 }
 
 func createVddkCheckJob(plan *api.Plan) *batchv1.Job {
-	image := settings.GetVDDKImage(plan.Provider.Source.Spec.Settings)
+	image := settings.GetStreamingImage(plan.Provider.Source.Spec.Settings, plan)
 
 	mount := core.VolumeMount{
 		Name:      VddkVolumeName,

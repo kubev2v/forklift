@@ -90,13 +90,15 @@ func (r *Reconciler) validateVDDKImage(conversion *api.Conversion) (err error) {
 	if conversion.Spec.IsHyperV() || conversion.Spec.Settings[api.SpecSettingsNbdDisksKey] != "" {
 		return
 	}
+	// The streaming image (VDDK or go-nfc) resolves through the vddkImage
+	// setting chain; deep inspection has no https legacy fallback.
 	if conversion.Spec.VDDKImage == "" {
 		conversion.Status.SetCondition(libcnd.Condition{
 			Type:     VDDKImageNotSet,
 			Status:   True,
 			Reason:   NotSet,
 			Category: Critical,
-			Message:  "The `vddkImage` field is required when `type` is DeepInspection.",
+			Message:  "A disk streaming image is required when `type` is DeepInspection: set `vddkImage` or the global `VDDK_IMAGE`/`GO_NFC_IMAGE`.",
 		})
 	}
 	return

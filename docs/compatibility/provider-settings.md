@@ -109,6 +109,14 @@ settings:
 **Image resolution order:**
 1. Provider-level `vddkInitImage` setting (if specified)
 2. Global `VDDK_IMAGE` from ForkliftController (fallback)
+3. Copy appliance when enabled for the plan (disks are exported over NBD; no streaming image is used)
+4. Global `GO_NFC_IMAGE` from ForkliftController (go-nfc fallback)
+
+The setting accepts either a VDDK image or the go-nfc image (which provides the nbdkit NFC plugin); the payload copied into `/opt` is detected at runtime by the conversion pod and the CDI importer.
+
+**Without a VDDK image:** when no VDDK image is configured, the go-nfc image (`GO_NFC_IMAGE`, shipped in the operator bundle) resolves through the `vddkImage` setting and streams source disks over the vSphere NFC protocol instead of the VDDK transport, for conversions, deep inspection, and CDI disk imports — warm migrations included. When the copy appliance feature is enabled for the plan, the appliance streams the disks instead and the go-nfc fallback does not apply.
+
+**Without any streaming image:** when neither a VDDK nor a go-nfc image is configured, conversion pods fall back to the legacy libvirt HTTPS transport (slower, no sidecar). Deep inspection still requires a streaming image.
 
 See the [VMware VDDK documentation](https://developer.vmware.com/web/sdk/7.0/vddk) for building the container image.
 

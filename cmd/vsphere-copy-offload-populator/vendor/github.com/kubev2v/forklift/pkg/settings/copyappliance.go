@@ -30,7 +30,8 @@ func (r *CopyAppliance) Load() error {
 }
 
 // EnabledForPlan reports whether disk transfer should use a copy appliance
-// exporting source disks over NBD. VDDK takes priority when configured.
+// exporting source disks over NBD. A configured VDDK image takes priority over
+// the appliance; the go-nfc fallback (GO_NFC_IMAGE) does not disable it.
 func (r *CopyAppliance) EnabledForPlan(p *api.Plan) bool {
 	if !Settings.Features.CopyAppliance {
 		return false
