@@ -29,20 +29,26 @@ func validateProviderOptions(options providerutil.ProviderOptions) error {
 	if options.URL == "" {
 		return fmt.Errorf("provider URL is required")
 	}
-	if options.Username == "" {
-		return fmt.Errorf("provider username is required")
+	// When a secret is provided, credentials and TLS settings are read from it.
+	if err := providerutil.ValidateNoSecretBackedFields(options.Secret,
+		providerutil.StringField("--username", options.Username),
+		providerutil.StringField("--password", options.Password),
+		providerutil.StringField("--cacert", options.CACert),
+		providerutil.BoolField("--provider-insecure-skip-tls", options.InsecureSkipTLS),
+	); err != nil {
+		return err
 	}
-	if options.Password == "" {
-		return fmt.Errorf("provider password is required")
-	}
-	if options.CACert == "" && !options.InsecureSkipTLS {
-		return fmt.Errorf("either CA certificate or insecure skip TLS must be provided")
-	}
-	if options.Secret != "" && (options.Username != "" || options.Password != "") {
-		return fmt.Errorf("if a secret is provided, username and password should not be specified")
-	}
-	if options.Secret == "" && (options.Username == "" || options.Password == "") {
-		return fmt.Errorf("if no secret is provided, username and password must be specified")
+
+	if options.Secret == "" {
+		if options.Username == "" {
+			return fmt.Errorf("provider username is required")
+		}
+		if options.Password == "" {
+			return fmt.Errorf("provider password is required")
+		}
+		if options.CACert == "" && !options.InsecureSkipTLS {
+			return fmt.Errorf("either CA certificate or insecure skip TLS must be provided")
+		}
 	}
 
 	return nil
@@ -176,10 +182,7 @@ func CreateProvider(configFlags *genericclioptions.ConfigFlags, options provider
 				Namespace: createdSecret.Namespace,
 			}
 		} else {
-			provider.Spec.Secret = corev1.ObjectReference{
-				Name:      options.Secret,
-				Namespace: options.Namespace,
-			}
+			provider.Spec.Secret = providerutil.SecretObjectReference(options.Secret, options.Namespace)
 		}
 		return provider, createdSecret, nil
 	}
@@ -196,10 +199,7 @@ func CreateProvider(configFlags *genericclioptions.ConfigFlags, options provider
 			Namespace: createdSecret.Namespace,
 		}
 	} else {
-		provider.Spec.Secret = corev1.ObjectReference{
-			Name:      options.Secret,
-			Namespace: options.Namespace,
-		}
+		provider.Spec.Secret = providerutil.SecretObjectReference(options.Secret, options.Namespace)
 	}
 
 	// Create the provider

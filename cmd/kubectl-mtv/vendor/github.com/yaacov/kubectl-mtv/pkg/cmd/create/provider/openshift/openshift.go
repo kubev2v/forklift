@@ -29,6 +29,15 @@ func validateProviderOptions(options providerutil.ProviderOptions) error {
 		return fmt.Errorf("provider URL is required when token is provided")
 	}
 
+	// When a secret is provided, the token and TLS settings are read from it.
+	if err := providerutil.ValidateNoSecretBackedFields(options.Secret,
+		providerutil.StringField("--provider-token", options.Token),
+		providerutil.StringField("--cacert", options.CACert),
+		providerutil.BoolField("--provider-insecure-skip-tls", options.InsecureSkipTLS),
+	); err != nil {
+		return err
+	}
+
 	return nil
 }
 
@@ -111,10 +120,7 @@ func CreateProvider(configFlags *genericclioptions.ConfigFlags, options provider
 
 	if options.Token != "" {
 		if options.Secret != "" {
-			provider.Spec.Secret = corev1.ObjectReference{
-				Name:      options.Secret,
-				Namespace: options.Namespace,
-			}
+			provider.Spec.Secret = providerutil.SecretObjectReference(options.Secret, options.Namespace)
 		} else {
 			if options.DryRun {
 				createdSecret = buildSecret(options.Namespace, options.Name,
@@ -137,10 +143,7 @@ func CreateProvider(configFlags *genericclioptions.ConfigFlags, options provider
 			}
 		}
 	} else if options.Secret != "" {
-		provider.Spec.Secret = corev1.ObjectReference{
-			Name:      options.Secret,
-			Namespace: options.Namespace,
-		}
+		provider.Spec.Secret = providerutil.SecretObjectReference(options.Secret, options.Namespace)
 	}
 
 	if options.DryRun {

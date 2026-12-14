@@ -28,21 +28,30 @@ func validateProviderOptions(options providerutil.ProviderOptions) error {
 		return fmt.Errorf("provider URL is required")
 	}
 
-	// If token is provided, username and password are not required
-	if options.Token == "" {
-		if options.Username == "" {
-			return fmt.Errorf("provider username is required (unless token is provided)")
-		}
-		if options.Password == "" {
-			return fmt.Errorf("provider password is required (unless token is provided)")
-		}
+	// If token is provided, username and password are not required.
+	// When a secret is provided, all credential and connection settings are read from it.
+	if err := providerutil.ValidateNoSecretBackedFields(options.Secret,
+		providerutil.StringField("--username", options.Username),
+		providerutil.StringField("--password", options.Password),
+		providerutil.StringField("--provider-token", options.Token),
+		providerutil.StringField("--cacert", options.CACert),
+		providerutil.BoolField("--provider-insecure-skip-tls", options.InsecureSkipTLS),
+		providerutil.StringField("--provider-domain-name", options.DomainName),
+		providerutil.StringField("--provider-project-name", options.ProjectName),
+		providerutil.StringField("--provider-region-name", options.RegionName),
+	); err != nil {
+		return err
 	}
 
-	if options.Secret != "" && (options.Username != "" || options.Password != "" || options.Token != "") {
-		return fmt.Errorf("if a secret is provided, username, password, and token should not be specified")
-	}
-	if options.Secret == "" && options.Token == "" && (options.Username == "" || options.Password == "") {
-		return fmt.Errorf("if no secret is provided, either token or username and password must be specified")
+	if options.Secret == "" {
+		if options.Token == "" {
+			if options.Username == "" {
+				return fmt.Errorf("provider username is required (unless token is provided)")
+			}
+			if options.Password == "" {
+				return fmt.Errorf("provider password is required (unless token is provided)")
+			}
+		}
 	}
 
 	return nil
@@ -165,10 +174,7 @@ func CreateProvider(configFlags *genericclioptions.ConfigFlags, options provider
 
 	if options.DryRun {
 		if options.Secret != "" {
-			provider.Spec.Secret = corev1.ObjectReference{
-				Name:      options.Secret,
-				Namespace: options.Namespace,
-			}
+			provider.Spec.Secret = providerutil.SecretObjectReference(options.Secret, options.Namespace)
 		} else {
 			createdSecret = buildSecret(options.Namespace, options.Name,
 				options.Username, options.Password, options.URL, options.CACert, options.Token,
@@ -182,10 +188,7 @@ func CreateProvider(configFlags *genericclioptions.ConfigFlags, options provider
 	}
 
 	if options.Secret != "" {
-		provider.Spec.Secret = corev1.ObjectReference{
-			Name:      options.Secret,
-			Namespace: options.Namespace,
-		}
+		provider.Spec.Secret = providerutil.SecretObjectReference(options.Secret, options.Namespace)
 	} else {
 		createdSecret, err = createSecret(configFlags, options.Namespace, options.Name,
 			options.Username, options.Password, options.URL, options.CACert, options.Token,
