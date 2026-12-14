@@ -14657,6 +14657,8 @@ spec:
           value: ${VSPHERE_COPY_OFFLOAD_POPULATOR_IMAGE}
         - name: COPY_APPLIANCE_TEMPLATE_BUILDER_IMAGE
           value: ${COPY_APPLIANCE_TEMPLATE_BUILDER_IMAGE}
+        - name: GO_NFC_IMAGE
+          value: ${GO_NFC_IMAGE}
         image: ${OPERATOR_IMAGE}
         imagePullPolicy: Always
         livenessProbe:
@@ -15649,6 +15651,8 @@ spec:
     name: virt_v2v_rhel9
   - image: ${COPY_APPLIANCE_TEMPLATE_BUILDER_IMAGE}
     name: copy_appliance_template_builder
+  - image: ${GO_NFC_IMAGE}
+    name: go_nfc
   version: ${MTV_VERSION}
 ---
 apiVersion: scorecard.operatorframework.io/v1alpha3

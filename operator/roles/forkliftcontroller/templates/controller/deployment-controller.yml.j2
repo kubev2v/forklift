@@ -59,6 +59,8 @@ spec:
           value: "{{ deep_inspection_image_fqin or lookup('env', 'DEEP_INSPECTION_IMAGE') or lookup('env', 'RELATED_IMAGE_DEEP_INSPECTION') }}"
         - name: DEEP_INSPECTION_IMAGE_XFS
           value: "{{ deep_inspection_image_xfs_fqin or lookup('env', 'DEEP_INSPECTION_IMAGE_XFS') or lookup('env', 'RELATED_IMAGE_DEEP_INSPECTION_XFS') }}"
+        - name: GO_NFC_IMAGE
+          value: "{{ go_nfc_image_fqin or lookup('env', 'GO_NFC_IMAGE') or lookup('env', 'RELATED_IMAGE_GO_NFC') }}"
         - name: COPY_APPLIANCE_TEMPLATE_BUILDER_IMAGE
           value: "{{ copy_appliance_template_builder_image_fqin or lookup('env', 'COPY_APPLIANCE_TEMPLATE_BUILDER_IMAGE') or lookup('env', 'RELATED_IMAGE_COPY_APPLIANCE_TEMPLATE_BUILDER') }}"
         - name: API_PORT

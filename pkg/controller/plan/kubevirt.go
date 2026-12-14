@@ -322,7 +322,7 @@ func (r *KubeVirt) resolveConversionResources(vm *plan.VMStatus, podType convctx
 		return
 	}
 
-	res.vddkImage = settings.GetVDDKImage(r.Source.Provider.Spec.Settings)
+	res.vddkImage = settings.GetStreamingImage(r.Source.Provider.Spec.Settings, r.Plan)
 	res.localMigration = r.Destination.Provider.IsHost()
 	res.udn = r.Plan.DestinationHasUdnNetwork(r.Destination)
 
@@ -1001,7 +1001,9 @@ func (r *KubeVirt) CreateDeepInspectionConversion(
 
 	useCopyApplianceTemplateNBD := settings.Settings.EnabledForPlan(r.Plan)
 	convSettings := map[string]string{api.SpecSettingsSnapshotMorefKey: snapshotMoref}
-	vddkImage := settings.GetVDDKImage(r.Source.Provider.Spec.Settings)
+	// The copy appliance exports the disks over NBD when enabled, so
+	// GetStreamingImage resolves to no streaming image for those plans.
+	vddkImage := settings.GetStreamingImage(r.Source.Provider.Spec.Settings, r.Plan)
 
 	// Connection secret goes to Plan.Namespace on the management cluster
 	// (DeepInspection pods run there, not on the destination cluster).
@@ -1012,7 +1014,6 @@ func (r *KubeVirt) CreateDeepInspectionConversion(
 			return nil, liberr.Wrap(nbdErr)
 		}
 		convSettings[api.SpecSettingsNbdDisksKey] = strings.Join(nbdURIs, ",")
-		vddkImage = ""
 		if r.Source.Provider.CopyApplianceNbdSsl() {
 			name := r.Source.Provider.Status.CopyApplianceSSHPrivateSecret
 			if name == "" {

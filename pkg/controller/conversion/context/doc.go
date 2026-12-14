@@ -52,6 +52,14 @@ type PodConfig struct {
 	ConvertorLabels            map[string]string
 	ServiceAccount             string
 
+	// VDDKImage carries the disk-streaming init image resolved from the
+	// vddkImage setting chain: Conversion spec.vddkImage, the provider
+	// spec.settings.vddkInitImage setting, the global VDDK_IMAGE, with
+	// GO_NFC_IMAGE as the go-nfc fallback (see settings.GetStreamingImage;
+	// a plan served by the copy appliance resolves to no image). The
+	// image may hold either the VDDK library or the nbdkit NFC plugin; the
+	// payload is detected at runtime. When empty, conversions stream over
+	// the legacy libvirt https transport without a sidecar.
 	VDDKImage      string
 	LocalMigration bool
 

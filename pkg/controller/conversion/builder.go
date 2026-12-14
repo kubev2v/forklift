@@ -72,6 +72,47 @@ func validateExtraInitContainers(containers []core.Container) error {
 	return nil
 }
 
+// streamingSidecar builds the init container that exposes the disk-streaming
+// payload (VDDK library and/or nbdkit plugins) through /opt of the shared
+// scratch volume: both the VDDK image and the go-nfc image copy their
+// payload there at startup.
+func streamingSidecar(name, image string) core.Container {
+	allowPrivilegeEscalation := false
+	return core.Container{
+		Name:            name,
+		Image:           image,
+		ImagePullPolicy: core.PullIfNotPresent,
+		VolumeMounts: []core.VolumeMount{
+			{Name: convctx.VddkVolumeName, MountPath: "/opt"},
+		},
+		Resources: core.ResourceRequirements{
+			Requests: core.ResourceList{
+				core.ResourceCPU:    resource.MustParse("100m"),
+				core.ResourceMemory: resource.MustParse("150Mi"),
+			},
+			Limits: core.ResourceList{
+				core.ResourceCPU:    resource.MustParse("1000m"),
+				core.ResourceMemory: resource.MustParse("500Mi"),
+			},
+		},
+		SecurityContext: &core.SecurityContext{
+			AllowPrivilegeEscalation: &allowPrivilegeEscalation,
+			Capabilities:             &core.Capabilities{Drop: []core.Capability{"ALL"}},
+		},
+	}
+}
+
+// nfcPluginOverlayMount overlays the nbdkit-nfc plugin copied by the sidecar
+// image into the scratch volume on the nbdkit plugin path, without replacing
+// the image's built-in plugin directory.
+func nfcPluginOverlayMount() core.VolumeMount {
+	return core.VolumeMount{
+		Name:      convctx.VddkVolumeName,
+		MountPath: nbdkitNfcPluginMountPath,
+		SubPath:   nbdkitNfcPluginSubPath,
+	}
+}
+
 // GetVirtV2vPodSpec builds the barebones pod spec.
 func (b *Builder) GetVirtV2vPodSpec(vm *plan.VMStatus, volumes []core.Volume, volumeMounts []core.VolumeMount, volumeDevices []core.VolumeDevice, v2vSecret *core.Secret, inPlace bool) (pod *core.Pod, environment []core.EnvVar, err error) {
 	cfg := &b.Config
@@ -138,36 +179,13 @@ func (b *Builder) GetVirtV2vPodSpec(vm *plan.VMStatus, volumes []core.Volume, vo
 	}
 
 	initContainers := append([]core.Container(nil), cfg.ExtraInitContainers...)
+	// The vddkImage setting carries either a VDDK image or the go-nfc image
+	// (resolved with the GO_NFC_IMAGE fallback); the payload copied into /opt
+	// is detected at runtime. Without any streaming image the pod falls back
+	// to the legacy libvirt https transport and streams without a sidecar.
 	if cfg.VDDKImage != "" {
-		initContainers = append(initContainers, core.Container{
-			Name:            "vddk-side-car",
-			Image:           cfg.VDDKImage,
-			ImagePullPolicy: core.PullIfNotPresent,
-			VolumeMounts: []core.VolumeMount{
-				{Name: convctx.VddkVolumeName, MountPath: "/opt"},
-			},
-			Resources: core.ResourceRequirements{
-				Requests: core.ResourceList{
-					core.ResourceCPU:    resource.MustParse("100m"),
-					core.ResourceMemory: resource.MustParse("150Mi"),
-				},
-				Limits: core.ResourceList{
-					core.ResourceCPU:    resource.MustParse("1000m"),
-					core.ResourceMemory: resource.MustParse("500Mi"),
-				},
-			},
-			SecurityContext: &core.SecurityContext{
-				AllowPrivilegeEscalation: &allowPrivilegeEscalation,
-				Capabilities:             &core.Capabilities{Drop: []core.Capability{"ALL"}},
-			},
-		})
-		// Sidecar images such as go-nfc copy /opt/nbdkit-nfc-plugin.so; overlay that file
-		// on the nbdkit plugin path without replacing the image's built-in plugin directory.
-		volumeMounts = append(volumeMounts, core.VolumeMount{
-			Name:      convctx.VddkVolumeName,
-			MountPath: nbdkitNfcPluginMountPath,
-			SubPath:   nbdkitNfcPluginSubPath,
-		})
+		initContainers = append(initContainers, streamingSidecar("vddk-side-car", cfg.VDDKImage))
+		volumeMounts = append(volumeMounts, nfcPluginOverlayMount())
 	}
 
 	annotations := map[string]string{}
@@ -297,8 +315,10 @@ func (b *Builder) GetDeepInspectionPodSpec(volumes []core.Volume, volumeMounts [
 			break
 		}
 	}
+	// Deep inspection has no https legacy fallback: it requires a streaming
+	// image (VDDK or go-nfc, resolved through the vddkImage setting).
 	if cfg.VDDKImage == "" && !isHyperV && !useNbd {
-		return nil, fmt.Errorf("VDDK image is required for deep inspection but is not set (Conversion spec.vddkImage or VDDK_IMAGE)")
+		return nil, fmt.Errorf("a disk streaming image is required for deep inspection but none is set (Conversion spec.vddkImage, VDDK_IMAGE or GO_NFC_IMAGE)")
 	}
 
 	runAsUser := int64(1001)
@@ -318,29 +338,11 @@ func (b *Builder) GetDeepInspectionPodSpec(volumes []core.Volume, volumeMounts [
 	}
 
 	var initContainers []core.Container
-	if cfg.VDDKImage != "" && !isHyperV && !useNbd {
-		initContainers = append(initContainers, core.Container{
-			Name:            "vddk-side-car",
-			Image:           cfg.VDDKImage,
-			ImagePullPolicy: core.PullIfNotPresent,
-			VolumeMounts: []core.VolumeMount{
-				{Name: convctx.VddkVolumeName, MountPath: "/opt"},
-			},
-			Resources: core.ResourceRequirements{
-				Requests: core.ResourceList{
-					core.ResourceCPU:    resource.MustParse("100m"),
-					core.ResourceMemory: resource.MustParse("150Mi"),
-				},
-				Limits: core.ResourceList{
-					core.ResourceCPU:    resource.MustParse("1000m"),
-					core.ResourceMemory: resource.MustParse("500Mi"),
-				},
-			},
-			SecurityContext: &core.SecurityContext{
-				AllowPrivilegeEscalation: &allowPrivilegeEscalation,
-				Capabilities:             &core.Capabilities{Drop: []core.Capability{"ALL"}},
-			},
-		})
+	if !isHyperV && !useNbd && cfg.VDDKImage != "" {
+		// Single streaming sidecar: the image carries either the VDDK
+		// library or the nbdkit NFC plugin; the payload is detected at
+		// runtime by the deep inspection tooling.
+		initContainers = append(initContainers, streamingSidecar("vddk-side-car", cfg.VDDKImage))
 	}
 
 	if secret != nil && secret.Name != "" {

@@ -859,7 +859,7 @@ func (r *Builder) DataVolumes(vmRef ref.Ref, secret *core.Secret, _ *core.Config
 				Blank: &cdi.DataVolumeBlankImage{},
 			}
 		} else {
-			vddkImage := settings.GetVDDKImage(r.Source.Provider.Spec.Settings)
+			vddkImage := settings.GetStreamingImage(r.Source.Provider.Spec.Settings, r.Plan)
 			uuid := vm.UUID
 			if canUseInstanceUUID && vm.InstanceUUID != "" {
 				uuid = vm.InstanceUUID
@@ -1953,7 +1953,7 @@ func (r *Builder) PopulatorVolumes(vmRef ref.Ref, annotations map[string]string,
 					pvc.Annotations[planbase.AnnImportBackingFile] = baseVolume(disk.File, r.Plan.IsWarm())
 					pvc.Annotations[planbase.AnnUUID] = uuid
 					pvc.Annotations[planbase.AnnThumbprint] = thumbprint
-					pvc.Annotations[planbase.AnnVddkInitImageURL] = settings.GetVDDKImage(r.Source.Provider.Spec.Settings)
+					pvc.Annotations[planbase.AnnVddkInitImageURL] = settings.GetStreamingImage(r.Source.Provider.Spec.Settings, r.Plan)
 					pvc.Annotations[planbase.AnnPodPhase] = "Succeeded"
 					pvc.Annotations[planbase.AnnSource] = "vddk"
 

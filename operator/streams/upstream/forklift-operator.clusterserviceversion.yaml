@@ -859,3 +859,5 @@ spec:
       image: "${VIRT_V2V_IMAGE_RHEL9}"
     - name: copy_appliance_template_builder
       image: "${COPY_APPLIANCE_TEMPLATE_BUILDER_IMAGE}"
+    - name: go_nfc
+      image: "${GO_NFC_IMAGE}"
