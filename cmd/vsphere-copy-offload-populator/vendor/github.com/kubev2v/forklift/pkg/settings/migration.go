@@ -22,6 +22,7 @@ const (
 	DeepInspectionImage                    = "DEEP_INSPECTION_IMAGE"
 	DeepInspectionImageXFS                 = "DEEP_INSPECTION_IMAGE_XFS"
 	vddkImage                              = "VDDK_IMAGE"
+	goNfcImage                             = "GO_NFC_IMAGE"
 	PrecopyInterval                        = "PRECOPY_INTERVAL"
 	BlockerGracePeriodMinutes              = "BLOCKER_GRACE_PERIOD_MINUTES"
 	VirtV2vDontRequestKVM                  = "VIRT_V2V_DONT_REQUEST_KVM"
@@ -160,6 +161,10 @@ type Migration struct {
 	OvaContainerRequestsMemory     string
 	// VDDK image for guest conversion
 	VddkImage string
+	// Go-nfc sidecar image (nbdkit NFC plugin); used by default to stream
+	// source disks in conversions and deep inspection when no VDDK image is
+	// configured
+	GoNFCImage string
 	// TlsConnectionTimeout is the timeout for TLS connections in seconds
 	TlsConnectionTimeout int
 	// WindowsRebootTimeout is the timeout in seconds for the Windows wait-for-reboot migration step.
@@ -264,6 +269,11 @@ func (r *Migration) Load() (err error) {
 	// VDDK image for guest conversion
 	if vddkImage, ok := os.LookupEnv(vddkImage); ok {
 		r.VddkImage = vddkImage
+	}
+
+	// Go-nfc sidecar image for disk streaming without VDDK
+	if goNfcImage, ok := os.LookupEnv(goNfcImage); ok {
+		r.GoNFCImage = goNfcImage
 	}
 
 	// Set timeout to 12 hours instead of the default 2

@@ -180,7 +180,8 @@ These settings define the container images used by Forklift components. Containe
 | Setting | Environment Variable | Description |
 |---------|---------------------|-------------|
 | `virt_v2v_image_fqin` | `VIRT_V2V_IMAGE`, `RELATED_IMAGE_VIRT_V2V` | Container image for virt-v2v guest conversion pods |
-| `vddk_image` | `VDDK_IMAGE` | Container image for VMware VDDK (can be overridden per-provider via `spec.settings.vddkInitImage`) |
+| `vddk_image` | `VDDK_IMAGE` | Container image for VMware VDDK (can be overridden per-provider via `spec.settings.vddkInitImage`); falls back to `GO_NFC_IMAGE` |
+| `go_nfc_image_fqin` | `GO_NFC_IMAGE`, `RELATED_IMAGE_GO_NFC` | go-nfc sidecar image providing the nbdkit NFC plugin; used as the streaming image through the `vddkImage` setting when no VDDK image is configured and the plan does not use the copy appliance |
 | `ova_provider_server_fqin` | `OVA_PROVIDER_SERVER_IMAGE` | Container image for OVA provider server deployments (one per OVA provider) |
 | `hyperv_provider_server_fqin` | `HYPERV_PROVIDER_SERVER_IMAGE` | Container image for HyperV provider server deployments (one per HyperV provider) |
 
