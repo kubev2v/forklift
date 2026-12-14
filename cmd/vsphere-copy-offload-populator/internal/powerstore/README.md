@@ -97,7 +97,7 @@ Testing validated OCP MTV VM migrations using XCOPY with PowerStore VMFS datasto
   - Migration Toolkit for Virtualization Operator: 2.10.5
 - PowerStore version: 4.4.0.x
 
-## Multi-Appliance Clusters (Co-location)
+## Multi-Appliance Clusters (Co-location) - PowerStoreOS 5.2.0.0 and later
 
 On a PowerStore cluster with more than one appliance, the migration target volume should be created on the same appliance as the source datastore volume (VMFS or vVol) so that XCOPY can run as an array-side copy. This is achieved by passing a co-location hint to the PowerStore Resource Balancer when the volume is created.
 
