@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
+	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/ref"
 	"github.com/kubev2v/forklift/pkg/controller/base"
 	libcnd "github.com/kubev2v/forklift/pkg/lib/condition"
 	liberr "github.com/kubev2v/forklift/pkg/lib/error"
@@ -14,6 +15,7 @@ import (
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/record"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
@@ -22,29 +24,27 @@ func testLog() logging.LevelLogger {
 	return logging.WithName("copy-appliance-test")
 }
 
-func testReconciler(t *testing.T, objs ...runtime.Object) *Reconciler {
+func testReconciler(t testing.TB, objs ...runtime.Object) *Reconciler {
 	t.Helper()
 	return &Reconciler{
 		Reconciler: base.Reconciler{
-			Client: testClient(t, objs...),
-			Log:    testLog(),
+			Client:        testClient(t, objs...),
+			Log:           testLog(),
+			EventRecorder: record.NewFakeRecorder(10),
 		},
 	}
 }
 
-// testClient is a cluster holding the given objects, which the runners reach
-// the setup pods through.
-func testClient(t *testing.T, objs ...runtime.Object) client.Client {
+func testClient(t testing.TB, objs ...runtime.Object) client.Client {
 	t.Helper()
 	return fake.NewClientBuilder().
 		WithScheme(testScheme(t)).
 		WithRuntimeObjects(objs...).
+		WithStatusSubresource(&api.CopyAppliance{}).
 		Build()
 }
 
-// testScheme knows the forklift kinds plus the core kinds the setup pod is
-// made of.
-func testScheme(t *testing.T) *runtime.Scheme {
+func testScheme(t testing.TB) *runtime.Scheme {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	for _, add := range []func(*runtime.Scheme) error{
@@ -66,19 +66,31 @@ func testAppliance() *api.CopyAppliance {
 			UID:       types.UID("11111111-2222-3333-4444-555555555555"),
 		},
 		Spec: api.CopyApplianceSpec{
-			Provider:       core.ObjectReference{Namespace: "forklift", Name: "vsphere"},
-			Secret:         core.ObjectReference{Namespace: "forklift", Name: "appliance-secret"},
-			ContainerImage: "quay.io/kubev2v/nbd-container:latest",
-			Datacenter:     "DC0",
-			Datastore:      "datastore1",
-			ResourcePool:   "/DC0/host/cluster/Resources",
-			Folder:         "/DC0/vm",
-			Template:       "/DC0/vm/appliance-template",
+			CopyApplianceTemplate: core.ObjectReference{Namespace: "forklift", Name: "vcenter-copy-appliance-template"},
+			Secret:                core.ObjectReference{Namespace: "forklift", Name: "appliance-secret"},
+			Datastore:             ref.Ref{ID: "datastore-41"},
+			ResourcePool:          &ref.Ref{ID: "resgroup-75"},
+			Folder:                ref.Ref{ID: "group-v20"},
 			AttachDisks: []api.AttachedDisk{
 				{VMDKPath: "[datastore13] vm-a/disk-0.vmdk", Serial: "wwn-abc", DiskKey: 2000},
 				{VMDKPath: "[datastore13] vm-b/disk-0.vmdk", Serial: "wwn-def", DiskKey: 2001},
 			},
 		},
+	}
+}
+
+func TestResolveTemplateBeforeClone(t *testing.T) {
+	template := testCopyApplianceTemplate()
+	template.Spec.Provider = core.ObjectReference{Namespace: "providers", Name: "vcenter"}
+	template.Status.Template.Moref = ""
+	r := testReconciler(t, template)
+	appliance := testAppliance()
+	if _, err := r.resolveTemplate(context.TODO(), appliance, true); err == nil {
+		t.Fatal("resolved a clone source before a VM template was imported")
+	}
+	// Teardown of an existing VM only requires its provider.
+	if _, err := r.resolveTemplate(context.TODO(), appliance, false); err != nil {
+		t.Fatalf("resolve provider for teardown: %v", err)
 	}
 }
 

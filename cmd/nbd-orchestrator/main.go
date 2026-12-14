@@ -33,7 +33,6 @@ func main() {
 	ip := flag.String("check-config", "", "verify the installed serving configuration for this guest IP")
 	ca := flag.String("ca-sha256", "", "expected CA file digest for -check-config")
 	pid := flag.Uint("active-pid", 0, "systemd MainPID for -check-config")
-	count := flag.Int("check-disks", -1, "check for at least this many identified guest disks and exit (75 if not yet enumerated)")
 	flag.StringVar(&cfg.certsDir, "certs-dir", "/etc/pki/nbd", "directory with the CA certificate, server certificate and key")
 	flag.StringVar(&cfg.listen, "listen", ":8443", "address for the HTTPS announce server")
 	flag.IntVar(&cfg.basePort, "base-port", 10809, "first port to allocate for exports")
@@ -57,30 +56,13 @@ func main() {
 		}
 		return
 	}
-	if *count >= 0 {
-		devices, err := blockdev.Discover(ctx)
-		if err != nil {
-			log.Error("disk discovery failed", "err", err)
-			os.Exit(1)
-		}
-		identified := 0
-		for _, d := range devices {
-			if d.WWID != d.Path {
-				identified++
-			}
-		}
-		if identified < *count {
-			os.Exit(75)
-		}
-		return
-	}
 	if err := run(ctx, log, cfg, blockdev.Discover); err != nil {
 		log.Error("orchestrator stopped", "err", err)
 		os.Exit(1)
 	}
 }
 
-type discovery func(context.Context, ...string) ([]blockdev.Device, error)
+type discovery func(context.Context) ([]blockdev.Device, error)
 
 func run(ctx context.Context, log *slog.Logger, cfg config, discover discovery) error {
 	srv, err := announce.New(cfg.listen, cfg.certsDir)
@@ -105,7 +87,10 @@ func run(ctx context.Context, log *slog.Logger, cfg config, discover discovery) 
 		e := announce.Export{WWID: d.WWID, Device: d.Path, Size: d.Size, Port: cfg.basePort + i}
 		children.Go(func() {
 			log := log.With("wwid", e.WWID, "device", e.Device, "port", e.Port)
-			cfg.supervise(ctx, srv, log, e, d.Node, discover)
+			err := cfg.serve(ctx, srv, log, e, d.Node)
+			if ctx.Err() == nil {
+				log.Error("export stopped", "err", err)
+			}
 		})
 	}
 	stopped := make(chan error, 1)

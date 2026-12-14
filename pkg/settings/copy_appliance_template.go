@@ -23,7 +23,6 @@ const (
 	VCenterInsecure                             = "VCENTER_INSECURE"
 	VCenterThumbprint                           = "VCENTER_THUMBPRINT"
 	DefaultBuildPodVMDKPath                     = "/work/disk-0.vmdk"
-	DefaultCopyApplianceNetwork                 = "VM Network"
 	DefaultBaseDiskContainerImage               = "registry.redhat.io/rhel9/rhel-guest-image:latest"
 )
 

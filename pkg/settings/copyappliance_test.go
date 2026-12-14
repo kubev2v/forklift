@@ -12,14 +12,10 @@ func TestCopyApplianceDefaults(t *testing.T) {
 	if applied.SSHUser != DefaultCopyApplianceSSHUser {
 		t.Errorf("SSHUser = %q, want %q", applied.SSHUser, DefaultCopyApplianceSSHUser)
 	}
-	if applied.ContainerImage != "" {
-		t.Errorf("ContainerImage = %q, want it unset", applied.ContainerImage)
-	}
 }
 
 func TestCopyApplianceFromEnvironment(t *testing.T) {
 	t.Setenv(CopyApplianceSSHUser, "appliance")
-	t.Setenv(CopyApplianceContainerImage, "copy-appliance:latest")
 
 	applied := CopyAppliance{}
 	if err := applied.Load(); err != nil {
@@ -27,8 +23,5 @@ func TestCopyApplianceFromEnvironment(t *testing.T) {
 	}
 	if applied.SSHUser != "appliance" {
 		t.Errorf("SSHUser = %q, want the configured user", applied.SSHUser)
-	}
-	if applied.ContainerImage != "copy-appliance:latest" {
-		t.Errorf("ContainerImage = %q, want the configured image", applied.ContainerImage)
 	}
 }

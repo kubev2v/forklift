@@ -209,7 +209,6 @@ func TestItinerary_ConversionOnlyPlanType(t *testing.T) {
 
 func TestItinerary_CopyApplianceCold_IncludesAppliancePhases(t *testing.T) {
 	settings.Settings.Features.CopyAppliance = true
-	settings.Settings.ContainerImage = "copy-appliance:latest"
 
 	p := &api.Plan{
 		Spec: api.PlanSpec{
@@ -238,7 +237,6 @@ func TestItinerary_CopyApplianceCold_IncludesAppliancePhases(t *testing.T) {
 
 func TestItinerary_CopyApplianceWarm_SelectsWarmCopyAppliance(t *testing.T) {
 	settings.Settings.Features.CopyAppliance = true
-	settings.Settings.ContainerImage = "copy-appliance:latest"
 	settings.Settings.VddkImage = ""
 
 	p := &api.Plan{Spec: api.PlanSpec{Warm: true, MigrateSharedDisks: true}}
@@ -335,7 +333,14 @@ func TestItinerary_CopyApplianceWarm_SelectsWarmCopyAppliance(t *testing.T) {
 		t.Fatalf("expected next phase %q after StoreSnapshotDeltas, got %q", api.PhaseAddCheckpoint, next.Name)
 	}
 
-	wantCutoverOrder := []string{
+	wantOrder := []string{
+		api.PhaseWaitForCopyApplianceReleased,
+		api.PhaseWaitForPreviousSnapshotRemoval,
+		api.PhaseCreateSnapshot,
+		api.PhaseWaitForSnapshot,
+		api.PhaseRefreshCopyAppliance,
+		api.PhaseWaitForRefreshedCopyAppliance,
+		api.PhaseAddCheckpoint,
 		api.PhaseWaitForPowerOff,
 		api.PhaseReleaseCopyApplianceBeforeCutover,
 		api.PhaseWaitForCopyApplianceReleasedBeforeCutover,
@@ -355,10 +360,10 @@ func TestItinerary_CopyApplianceWarm_SelectsWarmCopyAppliance(t *testing.T) {
 	for i, step := range list {
 		idx[step.Name] = i
 	}
-	for i := 1; i < len(wantCutoverOrder); i++ {
-		prev, cur := wantCutoverOrder[i-1], wantCutoverOrder[i]
+	for i := 1; i < len(wantOrder); i++ {
+		prev, cur := wantOrder[i-1], wantOrder[i]
 		if idx[prev] >= idx[cur] {
-			t.Fatalf("cutover order: %q (idx %d) should precede %q (idx %d)", prev, idx[prev], cur, idx[cur])
+			t.Fatalf("warm copy appliance order: %q (idx %d) should precede %q (idx %d)", prev, idx[prev], cur, idx[cur])
 		}
 	}
 
@@ -376,7 +381,6 @@ func TestItinerary_CopyApplianceWarm_SelectsWarmCopyAppliance(t *testing.T) {
 
 func TestStep_WarmCopyApplianceReleaseRefreshBelongToDiskTransfer(t *testing.T) {
 	settings.Settings.Features.CopyAppliance = true
-	settings.Settings.ContainerImage = "copy-appliance:latest"
 	migrator := newBaseMigratorWithProvider(t, &api.Plan{Spec: api.PlanSpec{Warm: true, MigrateSharedDisks: true}}, nil)
 
 	for _, phase := range []string{

@@ -47,7 +47,7 @@ func ConfigHash(spec api.CopyApplianceTemplateSpec) string {
 		mem = DefaultMemoryMiB
 	}
 	return hash(configHashInput{
-		Network:   spec.Network,
+		Network:   spec.Network.ID,
 		CPU:       cpu,
 		MemoryMiB: mem,
 	})

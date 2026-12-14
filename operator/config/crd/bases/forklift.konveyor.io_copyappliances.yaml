@@ -49,12 +49,8 @@ spec:
           metadata:
             type: object
           spec:
-            description: |-
-              CopyAppliance specification.
-
-              The appliance VM is a clone of Template, named after the CopyAppliance
-              itself, and that name is how an operator recognizes the VM in the vSphere
-              inventory. The controller finds it again by the moRef recorded in the status.
+            description: CopyApplianceSpec configures an appliance VM named after
+              the CopyAppliance.
             properties:
               attachDisks:
                 description: |-
@@ -94,17 +90,10 @@ spec:
                   type: object
                 maxItems: 59
                 type: array
-              datacenter:
-                description: Datacenter in which the appliance VM is created.
-                type: string
-              datastore:
-                description: Datastore that holds the appliance VM home directory.
-                type: string
-              folder:
-                description: Inventory folder in which the appliance VM is created.
-                type: string
-              provider:
-                description: Source provider in which the appliance VM is created.
+              copyApplianceTemplate:
+                description: CopyApplianceTemplate that supplies the source provider
+                  and the vSphere VM template to clone. Namespace defaults to the
+                  appliance namespace.
                 properties:
                   apiVersion:
                     description: API version of the referent.
@@ -146,10 +135,95 @@ spec:
                     type: string
                 type: object
                 x-kubernetes-map-type: atomic
+                x-kubernetes-validations:
+                - message: copyApplianceTemplate.name is required
+                  rule: has(self.name) && size(self.name) > 0
+                - message: copyApplianceTemplate is immutable
+                  rule: self == oldSelf
+              datastore:
+                description: Datastore for the appliance VM home directory, identified
+                  by managed object ID.
+                properties:
+                  id:
+                    description: |-
+                      The object ID.
+                      vsphere:
+                        The managed object ID.
+                    type: string
+                  name:
+                    description: |-
+                      An object Name.
+                      vsphere:
+                        A qualified name.
+                    type: string
+                  namespace:
+                    description: |-
+                      The VM Namespace
+                      Only relevant for an openshift source.
+                    type: string
+                  type:
+                    description: Type used to qualify the name.
+                    type: string
+                type: object
+                x-kubernetes-validations:
+                - message: datastore.id is required
+                  rule: has(self.id) && size(self.id) > 0
+              folder:
+                description: Target VM folder, identified by managed object ID.
+                properties:
+                  id:
+                    description: |-
+                      The object ID.
+                      vsphere:
+                        The managed object ID.
+                    type: string
+                  name:
+                    description: |-
+                      An object Name.
+                      vsphere:
+                        A qualified name.
+                    type: string
+                  namespace:
+                    description: |-
+                      The VM Namespace
+                      Only relevant for an openshift source.
+                    type: string
+                  type:
+                    description: Type used to qualify the name.
+                    type: string
+                type: object
+                x-kubernetes-validations:
+                - message: folder.id is required
+                  rule: has(self.id) && size(self.id) > 0
               resourcePool:
-                description: Resource pool for the clone. If omitted, the clone uses
-                  the root pool of the template host's compute resource.
-                type: string
+                description: Resource pool for the clone, identified by managed object
+                  ID. If omitted, the clone uses the root pool of the template host's
+                  compute resource.
+                properties:
+                  id:
+                    description: |-
+                      The object ID.
+                      vsphere:
+                        The managed object ID.
+                    type: string
+                  name:
+                    description: |-
+                      An object Name.
+                      vsphere:
+                        A qualified name.
+                    type: string
+                  namespace:
+                    description: |-
+                      The VM Namespace
+                      Only relevant for an openshift source.
+                    type: string
+                  type:
+                    description: Type used to qualify the name.
+                    type: string
+                type: object
+                x-kubernetes-validations:
+                - message: resourcePool.id is required
+                  rule: has(self.id) && size(self.id) > 0
               secret:
                 description: |-
                   Secret holding everything the controller reaches the appliance with.
@@ -207,20 +281,11 @@ spec:
                     type: string
                 type: object
                 x-kubernetes-map-type: atomic
-              template:
-                description: |-
-                  Inventory path of the VM template the appliance is cloned from. The
-                  template supplies the root disk, so it must support the controller its
-                  disks are attached to, and the one network the appliance is reached on,
-                  which the clone inherits as-is.
-                minLength: 1
-                type: string
             required:
+            - copyApplianceTemplate
             - datastore
             - folder
-            - provider
             - secret
-            - template
             type: object
           status:
             description: CopyAppliance status.
