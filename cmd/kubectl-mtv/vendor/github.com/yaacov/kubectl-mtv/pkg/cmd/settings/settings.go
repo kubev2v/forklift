@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -200,6 +201,34 @@ func extractSettingValue(spec map[string]interface{}, def SettingDefinition) Set
 				sv.Value = i
 			}
 		}
+	case TypeFloat:
+		switch v := rawValue.(type) {
+		case int64:
+			sv.Value = float64(v)
+		case float64:
+			sv.Value = v
+		case int:
+			sv.Value = float64(v)
+		case string:
+			if f, err := strconv.ParseFloat(v, 64); err == nil {
+				sv.Value = f
+			}
+		}
+	case TypeStringSlice:
+		switch v := rawValue.(type) {
+		case []interface{}:
+			items := make([]string, 0, len(v))
+			for _, item := range v {
+				if s, ok := item.(string); ok {
+					items = append(items, s)
+				}
+			}
+			sv.Value = items
+		case []string:
+			sv.Value = v
+		case string:
+			sv.Value = strings.Fields(v)
+		}
 	case TypeString:
 		if v, ok := rawValue.(string); ok {
 			sv.Value = v
@@ -367,6 +396,9 @@ func UnsetSetting(ctx context.Context, opts UnsetSettingOptions) error {
 }
 
 // validateAndConvertValue validates and converts a string value to the appropriate type.
+// Note: ForkliftController boolean settings are string-typed in the CRD (enum "true"/"false"),
+// so TypeBool patches are sent as strings. Numeric and slice settings are real CRD types
+// and must be sent as JSON numbers/arrays.
 func validateAndConvertValue(value string, def SettingDefinition) (interface{}, error) {
 	switch def.Type {
 	case TypeBool:
@@ -383,7 +415,21 @@ func validateAndConvertValue(value string, def SettingDefinition) (interface{}, 
 		if err != nil {
 			return nil, fmt.Errorf("expected integer value, got: %s", value)
 		}
-		return strconv.Itoa(i), nil
+		return i, nil
+	case TypeFloat:
+		f, err := strconv.ParseFloat(value, 64)
+		if err != nil {
+			return nil, fmt.Errorf("expected number value, got: %s", value)
+		}
+		return f, nil
+	case TypeStringSlice:
+		// The CRD stores lists (e.g. controller_cors_allowed_origins) as string arrays;
+		// accept whitespace- or comma-separated values.
+		fields := strings.FieldsFunc(value, func(r rune) bool { return unicode.IsSpace(r) || r == ',' })
+		if len(fields) == 0 {
+			return nil, fmt.Errorf("expected at least one value, got: %s", value)
+		}
+		return fields, nil
 	case TypeString:
 		return value, nil
 	default:
@@ -402,6 +448,13 @@ func FormatValue(sv SettingValue) string {
 		return strconv.FormatBool(v)
 	case int:
 		return strconv.Itoa(v)
+	case float64:
+		return strconv.FormatFloat(v, 'g', -1, 64)
+	case []string:
+		if len(v) == 0 {
+			return "(empty)"
+		}
+		return strings.Join(v, " ")
 	case string:
 		if v == "" {
 			return "(empty)"
@@ -422,6 +475,13 @@ func FormatDefault(def SettingDefinition) string {
 		return strconv.FormatBool(v)
 	case int:
 		return strconv.Itoa(v)
+	case float64:
+		return strconv.FormatFloat(v, 'g', -1, 64)
+	case []string:
+		if len(v) == 0 {
+			return "-"
+		}
+		return strings.Join(v, " ")
 	case string:
 		if v == "" {
 			return "-"
