@@ -99,18 +99,18 @@ Testing validated OCP MTV VM migrations using XCOPY with PowerStore VMFS datasto
 
 ## Multi-Appliance Clusters (Co-location)
 
-On a PowerStore cluster with more than one appliance, the migration target volume should be created on the same appliance as the source VMFS datastore volume so that XCOPY can run as a server-side copy. This is achieved by passing a co-location hint to the PowerStore Resource Balancer when the volume is created.
+On a PowerStore cluster with more than one appliance, the migration target volume should be created on the same appliance as the source datastore volume (VMFS or vVol) so that XCOPY can run as an array-side copy. This is achieved by passing a co-location hint to the PowerStore Resource Balancer when the volume is created.
 
 ### How it works
 
 1. MTV places the `volume.csi.k8s.io/affinity-source-naa` label (the NAA of the source datastore volume) on the destination PVC and propagates it to the prime PVC, which is the PVC the CSI driver actually provisions (MTV-6225).
 2. The Dell CSI PowerStore driver reads the label through the `csi-metadata-retriever` sidecar, resolves the NAA to a PowerStore volume ID, and sends `co_locate_resource_id` in the `CreateVolume` request.
-3. The PowerStore Resource Balancer honors the hint and places the new volume on the same appliance as the source volume.
+3. The PowerStore Resource Balancer uses this hint on a **best-effort basis** to place the new volume on the same appliance as the source volume. If co-location cannot be honored (for example, due to capacity or appliance limits), Forklift automatically falls back to standard host-based copy so the migration still completes.
 
 ### Requirements
 
-- MTV with the MTV-6225 fix (label propagation to the prime PVC) and `FEATURE_COPY_OFFLOAD` enabled.
-- Dell CSI PowerStore driver with co-location support (v2.18.0 or later).
+- MTV with the MTV-6225 fix (label propagation to the prime PVC), targeted for MTV 5.0.1, and `FEATURE_COPY_OFFLOAD` enabled.
+- Dell CSI PowerStore driver with co-location support. The Dell CSM release that includes it will follow the official PowerStore release.
 - The `csi-metadata-retriever` sidecar deployed with the driver, with `CSI_RETRIEVER_ENDPOINT` set. Without it the driver cannot read the affinity label.
 
 ### Validation results
@@ -120,7 +120,7 @@ The co-location chain (MTV label on prime PVC, retriever sidecar, CSI NAA to `co
 | Cluster | Appliances | Protocol | Source volume | Migration target volume | Result |
 |---|---|---|---|---|---|
 | Cluster 1 (ESXi 8.0.3, 8 GB VMDK) | A1 + A2 | iSCSI | on A1 | on A1 | PASS, `xcopyUsed=1` |
-| Cluster 2 (PowerStoreOS 5.2.0.0, ESXi 8.0.3, 15 GB VMDK) | A1 + A2 | iSCSI | on A1 | on A1 | PASS |
+| Cluster 2 (PowerStoreOS 5.2.0.0, ESXi 8.0.3, 15 GB VMDK) | A1 + A2 | iSCSI | on A1 | on A1 | PASS, `xcopyUsed=1` |
 
 All four migration phases (Initialize, DiskTransfer, ImageConversion, VirtualMachineCreation) completed on Cluster 1.
 
