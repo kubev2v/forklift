@@ -31,7 +31,7 @@ ARG MUST_GATHER_IMAGE="registry.redhat.io/mtv-candidate/mtv-must-gather-rhel9@sh
 
 ARG NUTANIX_NFS_POPULATOR_IMAGE="registry.redhat.io/mtv-candidate/mtv-nutanix-nfs-populator-rhel9@sha256:98de358c220aa476be9f735a0359ef5de83e7f9e6c2ae4640b6f3717998a42a2"
 
-ARG OPENSTACK_POPULATOR_IMAGE="registry.redhat.io/mtv-candidate/mtv-openstack-populator-rhel9@sha256:a79b83e23140c4b592f40fbc9a1c0ee55ee209526c2abdab4521f51c69bca1b5"
+ARG OPENSTACK_POPULATOR_IMAGE="registry.redhat.io/mtv-candidate/mtv-openstack-populator-rhel9@sha256:f474f17994630adb94450a85c794aa37ea9d7cc41d31892de9aadb6c61d9d48e"
 
 ARG OPERATOR_IMAGE="registry.redhat.io/mtv-candidate/mtv-rhel9-operator@sha256:bcb6d985f0cf98042ef4167ff3f6a93086a361b6febb04eb597d073b95bd8e8c"
 
