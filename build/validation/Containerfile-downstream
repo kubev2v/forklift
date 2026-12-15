@@ -9,7 +9,7 @@ COPY .konflux/validation/go.sum go.sum
 
 RUN GOOS=linux GOARCH=amd64 go build -buildvcs=false -ldflags="-w -s" -o /tmp/opa github.com/open-policy-agent/opa
 
-FROM registry.redhat.io/ubi9-minimal:9.8-1794186349
+FROM registry.redhat.io/ubi9-minimal:9.9-1796881798
 WORKDIR /app
 COPY --chown=1001:0 ./ ./
 

@@ -81,7 +81,8 @@ func Create(configFlags *genericclioptions.ConfigFlags, providerType string, opt
 	if secretResource != nil {
 		fmt.Printf("Created secret '%s' for provider authentication\n", secretResource.Name)
 	} else if options.Secret != "" {
-		fmt.Printf("Using existing secret '%s' for provider authentication\n", options.Secret)
+		secretRef := providerutil.SecretObjectReference(options.Secret, options.Namespace)
+		fmt.Printf("Using existing secret '%s/%s' for provider authentication\n", secretRef.Namespace, secretRef.Name)
 	}
 
 	return nil

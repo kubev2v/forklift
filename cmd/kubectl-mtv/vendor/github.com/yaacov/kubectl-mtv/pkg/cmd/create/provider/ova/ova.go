@@ -143,10 +143,7 @@ func CreateProvider(configFlags *genericclioptions.ConfigFlags, options provider
 				Namespace: createdSecret.Namespace,
 			}
 		} else {
-			provider.Spec.Secret = corev1.ObjectReference{
-				Name:      options.Secret,
-				Namespace: options.Namespace,
-			}
+			provider.Spec.Secret = providerutil.SecretObjectReference(options.Secret, options.Namespace)
 		}
 		return provider, createdSecret, nil
 	}
@@ -162,10 +159,7 @@ func CreateProvider(configFlags *genericclioptions.ConfigFlags, options provider
 			Namespace: createdSecret.Namespace,
 		}
 	} else {
-		provider.Spec.Secret = corev1.ObjectReference{
-			Name:      options.Secret,
-			Namespace: options.Namespace,
-		}
+		provider.Spec.Secret = providerutil.SecretObjectReference(options.Secret, options.Namespace)
 	}
 
 	// Create the provider

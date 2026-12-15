@@ -28,21 +28,25 @@ func validateProviderOptions(options providerutil.ProviderOptions, providerType 
 		return fmt.Errorf("provider URL is required")
 	}
 
-	// If token is provided, username and password are not required
-	if options.Token == "" {
+	// If token is provided, username and password are not required.
+	// When a secret is provided, all credential and connection settings are read from it.
+	if err := providerutil.ValidateNoSecretBackedFields(options.Secret,
+		providerutil.StringField("--username", options.Username),
+		providerutil.StringField("--password", options.Password),
+		providerutil.StringField("--provider-token", options.Token),
+		providerutil.StringField("--cacert", options.CACert),
+		providerutil.BoolField("--provider-insecure-skip-tls", options.InsecureSkipTLS),
+	); err != nil {
+		return err
+	}
+
+	if options.Secret == "" && options.Token == "" {
 		if options.Username == "" {
 			return fmt.Errorf("provider username is required (unless token is provided)")
 		}
 		if options.Password == "" {
 			return fmt.Errorf("provider password is required (unless token is provided)")
 		}
-	}
-
-	if options.Secret != "" && (options.Username != "" || options.Password != "" || options.Token != "") {
-		return fmt.Errorf("if a secret is provided, username, password, and token should not be specified")
-	}
-	if options.Secret == "" && options.Token == "" && (options.Username == "" || options.Password == "") {
-		return fmt.Errorf("if no secret is provided, either token or username and password must be specified")
 	}
 
 	return nil
@@ -178,10 +182,7 @@ func CreateProvider(configFlags *genericclioptions.ConfigFlags, options provider
 				Namespace: createdSecret.Namespace,
 			}
 		} else {
-			provider.Spec.Secret = corev1.ObjectReference{
-				Name:      options.Secret,
-				Namespace: options.Namespace,
-			}
+			provider.Spec.Secret = providerutil.SecretObjectReference(options.Secret, options.Namespace)
 		}
 		return provider, createdSecret, nil
 	}
@@ -199,10 +200,7 @@ func CreateProvider(configFlags *genericclioptions.ConfigFlags, options provider
 			Namespace: createdSecret.Namespace,
 		}
 	} else {
-		provider.Spec.Secret = corev1.ObjectReference{
-			Name:      options.Secret,
-			Namespace: options.Namespace,
-		}
+		provider.Spec.Secret = providerutil.SecretObjectReference(options.Secret, options.Namespace)
 	}
 
 	// Create the provider

@@ -47,31 +47,66 @@ func extractHostIPAddress(host unstructured.Unstructured) string {
 	return ip
 }
 
+// hostNotReadyConditions lists the condition types the forklift host
+// controller treats as blockers of the Ready condition (category Critical or
+// Error). When any of these is set, the host is not ready. Keep in sync with
+// pkg/controller/host/validation.go in kubev2v/forklift, including the
+// conditions introduced by MTV-7773:
+//   - NamespaceNotValid (provider or secret in a different namespace than the
+//     provider, reason NotInProviderNamespace)
+//   - IpNotValid with reason NotInInventory (address not reported by the
+//     provider inventory)
+//   - SecretNotValid with reason DataErr (missing user/password, or the
+//     secret's `provider` key references a different provider)
+var hostNotReadyConditions = map[string]bool{
+	"ProviderNotValid":     true,
+	"ProviderNotReady":     true,
+	"NamespaceNotValid":    true, // MTV-7773
+	"TypeNotValid":         true,
+	"RefNotValid":          true,
+	"IpNotValid":           true, // covers reason NotInInventory (MTV-7773)
+	"SecretNotValid":       true,
+	"InMaintenance":        true,
+	"NotHealthy":           true,
+	"ConnectionTestFailed": true,
+	"ReconcileFailed":      true,
+}
+
 // extractHostStatus gets the status from the host
 func extractHostStatus(host unstructured.Unstructured) string {
-	ready, found, _ := unstructured.NestedBool(host.Object, "status", "conditions", "Ready")
-	if found {
-		if ready {
-			return "Ready"
-		}
-		return "Not Ready"
+	conditions, found, _ := unstructured.NestedSlice(host.Object, "status", "conditions")
+	if !found || len(conditions) == 0 {
+		return "Unknown"
 	}
 
-	// Check for conditions array
-	conditions, found, _ := unstructured.NestedSlice(host.Object, "status", "conditions")
-	if found && len(conditions) > 0 {
-		// Look for Ready condition
-		for _, condition := range conditions {
-			if condMap, ok := condition.(map[string]interface{}); ok {
-				if condType, ok := condMap["type"].(string); ok && condType == "Ready" {
-					if status, ok := condMap["status"].(string); ok {
-						if status == "True" {
-							return "Ready"
-						}
-						return "Not Ready"
+	// Look for the Ready condition.
+	for _, condition := range conditions {
+		if condMap, ok := condition.(map[string]interface{}); ok {
+			if condType, ok := condMap["type"].(string); ok && condType == "Ready" {
+				if status, ok := condMap["status"].(string); ok {
+					if status == "True" {
+						return "Ready"
 					}
+					return "Not Ready"
 				}
 			}
+		}
+	}
+
+	// The controller only sets Ready when no blocker conditions are present,
+	// so an absent Ready condition with a blocker means Not Ready.
+	for _, condition := range conditions {
+		condMap, ok := condition.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		if status, ok := condMap["status"].(string); ok && status != "True" {
+			continue
+		}
+		condType, _ := condMap["type"].(string)
+		category, _ := condMap["category"].(string)
+		if hostNotReadyConditions[condType] || strings.EqualFold(category, "Critical") || strings.EqualFold(category, "Error") {
+			return "Not Ready"
 		}
 	}
 
