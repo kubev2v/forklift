@@ -66,6 +66,9 @@
       "groupName": "all dockerfile major dependencies"
     }
   ],
+  "gomod": {
+    "ignorePaths": [".konflux/**"]
+  },
   "autoApprove": true,
   "tekton": {
     "managerFilePatterns": [
