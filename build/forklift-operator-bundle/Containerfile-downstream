@@ -37,7 +37,7 @@ ARG OPERATOR_IMAGE="registry.redhat.io/mtv-candidate/mtv-rhel9-operator@sha256:b
 
 ARG OVA_PROVIDER_SERVER_IMAGE="registry.redhat.io/mtv-candidate/mtv-ova-provider-server-rhel9@sha256:ae6bdfef960bb5f054a6f8f9dc1caf39655496098dcaf8ea7b5fb74d64742a4c"
 
-ARG OVA_PROXY_IMAGE="registry.redhat.io/mtv-candidate/mtv-ova-proxy-rhel9@sha256:d8a2302fee9981e99551fcf2e1262ddedc13b0fc9a0f3bcb39b6bf482fe59ce1"
+ARG OVA_PROXY_IMAGE="registry.redhat.io/mtv-candidate/mtv-ova-proxy-rhel9@sha256:b12966e697d0964a3ad9fbd90ab4caaeeb88133c3bf790cf74c77786819c39b7"
 
 ARG OVIRT_POPULATOR_IMAGE="registry.redhat.io/mtv-candidate/mtv-rhv-populator-rhel8@sha256:c23f3e7c191dab06d5258cbac744b8bbbdf72c738b651a43bef079940e321168"
 
