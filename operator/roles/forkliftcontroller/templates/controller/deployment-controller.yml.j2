@@ -171,7 +171,7 @@ spec:
         - name: AAP_CA_SECRET_NAME
           value: "{{ aap_ca_secret_name }}"
 {% endif %}
-{% if controller_cdi_export_token_ttl is number %}
+{% if controller_cdi_export_token_ttl is defined and controller_cdi_export_token_ttl is number %}
         - name: CDI_EXPORT_TOKEN_TTL
           value: "{{ controller_cdi_export_token_ttl }}"
 {% endif %}
