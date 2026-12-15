@@ -53,13 +53,13 @@ arches:
     name: qemu-img
     evr: 15:6.2.0-53.module+el8.10.0+23760+c0926e61.6
     sourcerpm: qemu-kvm-6.2.0-53.module+el8.10.0+23760+c0926e61.6.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel8/8.10/x86_64/baseos/os/Packages/e/expat-2.5.0-10.el8_10.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel8/8.10/x86_64/baseos/os/Packages/e/expat-2.5.0-12.el8_10.x86_64.rpm
     repoid: rhel-8-for-x86_64-baseos-rpms
-    size: 138932
-    checksum: sha256:47cb7010f7df9feaf5325d1e60ebff5a0f2fd5badf49565c0aa1097289513996
+    size: 139364
+    checksum: sha256:7ff2ddaeca4d2a26e6f0d9020a55149ffeeb54e58945b82233a07230ee675601
     name: expat
-    evr: 2.5.0-10.el8_10
-    sourcerpm: expat-2.5.0-10.el8_10.src.rpm
+    evr: 2.5.0-12.el8_10
+    sourcerpm: expat-2.5.0-12.el8_10.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel8/8.10/x86_64/baseos/os/Packages/g/gdbm-1.18-2.el8.x86_64.rpm
     repoid: rhel-8-for-x86_64-baseos-rpms
     size: 132820
@@ -153,7 +153,7 @@ arches:
     sourcerpm: python-six-1.11.0-8.el8.src.rpm
   source: []
   module_metadata:
-  - url: https://cdn.redhat.com/content/dist/rhel8/8.10/x86_64/appstream/os/repodata/4973eae4d644b6aa717900d7963db2efa866c8564f5391fa8a357bc94db33abc-modules.yaml.gz
+  - url: https://cdn.redhat.com/content/dist/rhel8/8.10/x86_64/appstream/os/repodata/11ce1b300420123bd802199e0a31bfb1afd359610aacf99ef999e01f3cfd446b-modules.yaml.gz
     repoid: rhel-8-for-x86_64-appstream-rpms
-    size: 903243
-    checksum: sha256:4973eae4d644b6aa717900d7963db2efa866c8564f5391fa8a357bc94db33abc
+    size: 908527
+    checksum: sha256:11ce1b300420123bd802199e0a31bfb1afd359610aacf99ef999e01f3cfd446b
