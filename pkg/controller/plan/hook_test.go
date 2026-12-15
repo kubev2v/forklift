@@ -333,3 +333,34 @@ func TestAAPLaunchFailureIsTerminalViaReflectPipeline(t *testing.T) {
 		t.Fatal("expected Failed condition")
 	}
 }
+
+// TestHookRunnerRunNoHookForPhase verifies that a hook phase with no hook
+// defined for the VM advances instead of wedging: Run() must mark the step
+// completed so the migration proceeds to the next phase (MTV-7968).
+// Previously Run() called the MarkedCompleted() bool getter, which did
+// nothing, leaving the VM stuck in the hook phase forever with no error.
+func TestHookRunnerRunNoHookForPhase(t *testing.T) {
+	vm := &planapi.VMStatus{
+		Phase: api.PhasePostHook,
+		Pipeline: []*planapi.Step{
+			{Task: planapi.Task{Name: api.PhasePostHook, Phase: api.StepRunning}},
+		},
+	}
+	vm.Pipeline[0].MarkStarted()
+
+	runner := &HookRunner{Context: &plancontext.Context{}}
+	if err := runner.Run(vm); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	step, found := vm.FindStep(api.PhasePostHook)
+	if !found {
+		t.Fatal("step not found")
+	}
+	if !step.MarkedCompleted() {
+		t.Fatal("step must be marked completed when no hook is defined for the phase")
+	}
+	if step.Error != nil {
+		t.Fatalf("unexpected step error: %v", step.Error.Reasons)
+	}
+}

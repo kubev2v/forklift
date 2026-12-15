@@ -68,7 +68,11 @@ func (r *HookRunner) Run(vm *planapi.VMStatus) (err error) {
 			return
 		}
 	} else {
-		step.MarkedCompleted()
+		// No hook defined for this phase: mark the step completed so the
+		// VM advances to the next phase. (Was `step.MarkedCompleted()` —
+		// the bool getter — which silently did nothing and left the VM
+		// wedged in the hook phase forever.)
+		step.MarkCompleted()
 		return
 	}
 

@@ -228,7 +228,13 @@ func (r *Reconciler) reflectPlan(plan *api.Plan, migration *api.Migration) {
 			Durable:  true,
 		})
 	}
-	migration.Status.VMs = plan.Status.Migration.VMs
+	// The plan VM status is shared across migrations: only the migration of the
+	// active snapshot owns it. An older terminal snapshot reflected after a
+	// newer migration started must not claim the newer migration's VMs
+	// (MTV-7968).
+	if plan.Status.Migration.ActiveSnapshot().Migration.UID == migration.UID {
+		migration.Status.VMs = plan.Status.Migration.VMs
+	}
 }
 
 // Set owner reference for Migration.
