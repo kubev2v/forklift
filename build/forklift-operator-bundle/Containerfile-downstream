@@ -29,7 +29,7 @@ ARG HYPERV_PROVIDER_SERVER_IMAGE="registry.redhat.io/migration-toolkit-virtualiz
 
 ARG MUST_GATHER_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-must-gather-rhel9@sha256:bc6dd877998f8ff6b12c200cdb60db7e5786612b0086916436150c26d6547da4"
 
-ARG NUTANIX_NFS_POPULATOR_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-nutanix-nfs-populator-rhel9@sha256:f05055f64a11548491cace8ad805318b6e010eeeec87ff8747823747da5cd7e1"
+ARG NUTANIX_NFS_POPULATOR_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-nutanix-nfs-populator-rhel9@sha256:3ab646e432303d05e43c19155dbd3a5c8c8723bc9ac7a5033548537a0615ecc4"
 
 ARG OPENSTACK_POPULATOR_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-openstack-populator-rhel9@sha256:58b5d5a7d919cf5ba1e173e15ae2008ee39c76c40e3e1648570b57e78d0e2d75"
 
