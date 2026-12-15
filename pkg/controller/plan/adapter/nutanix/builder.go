@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/pem"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"path"
@@ -1042,28 +1043,75 @@ func (r *Builder) PodEnvironment(vmRef ref.Ref, _ *core.Secret) (env []core.EnvV
 	if staticIPs != "" {
 		env = append(env, core.EnvVar{Name: "V2V_staticIPs", Value: staticIPs})
 	}
+	if linuxMacToIP := mapLinuxMacToIP(vm, r.Context); linuxMacToIP != "" {
+		env = append(env, core.EnvVar{Name: v2vconfig.EnvLinuxMacToIPName, Value: linuxMacToIP})
+	}
 
 	return
 }
 
-// nicPreservesStaticIP returns true when the NIC's static IP should be passed
-// to virt-v2v. The NetworkMap pair's networkIPMode overrides the plan-level
-// preserveStaticIPs flag; when no matching pair exists, the flag wins.
-func nicPreservesStaticIP(nic model.NIC, ctx *plancontext.Context) bool {
+// nicIPMode returns the effective IP mode for a NIC. The NetworkMap pair's
+// networkIPMode overrides the plan-level preserveStaticIPs flag; when no
+// matching pair exists, the flag wins.
+func nicIPMode(nic model.NIC, ctx *plancontext.Context) api.NetworkIPMode {
 	if ctx.Map.Network != nil {
 		for _, pair := range ctx.Map.Network.Spec.Map {
 			if pair.Source.ID == nic.SubnetUUID {
 				if pair.Destination.Type == planbase.Ignored {
-					return false
+					return api.NetworkIPModeNone
 				}
 				if pair.NetworkIPMode != "" {
-					return pair.NetworkIPMode == api.NetworkIPModePreserve
+					return pair.NetworkIPMode
 				}
 				break
 			}
 		}
 	}
-	return ctx.Plan.Spec.PreserveStaticIPs
+	if ctx.Plan.Spec.PreserveStaticIPs {
+		return api.NetworkIPModePreserve
+	}
+	return api.NetworkIPModeNone
+}
+
+// nicPreservesStaticIP returns true when the NIC's static IP should be passed
+// to virt-v2v.
+func nicPreservesStaticIP(nic model.NIC, ctx *plancontext.Context) bool {
+	return nicIPMode(nic, ctx) == api.NetworkIPModePreserve
+}
+
+// mapLinuxMacToIP builds the V2V_linuxMacToIP value: a <MAC>:ip:<IP> entry,
+// joined with "_", for each IPv4 address Nutanix reports on a NIC in preserve
+// or dhcp mode that has no V2V_staticIPs entry. On Linux guests these entries
+// let the network scripts match the NIC to its DHCP lease or its static
+// configuration in the guest and keep its interface name. This doesn't need
+// Nutanix Guest Tools, unlike V2V_staticIPs.
+func mapLinuxMacToIP(vm *model.VM, ctx *plancontext.Context) string {
+	var entries []string
+	seen := map[string]bool{}
+	for _, nic := range vm.NICs {
+		switch nicIPMode(nic, ctx) {
+		case api.NetworkIPModePreserve:
+			if len(nic.StaticIPConfigs) > 0 {
+				continue
+			}
+		case api.NetworkIPModeDHCP:
+		default:
+			continue
+		}
+		for _, address := range nic.IPAddresses {
+			ip := net.ParseIP(address)
+			if ip == nil || ip.To4() == nil || ip.IsLinkLocalUnicast() {
+				continue
+			}
+			entry := fmt.Sprintf("%s:ip:%s", nic.MACAddress, ip.To4())
+			if seen[entry] {
+				continue
+			}
+			seen[entry] = true
+			entries = append(entries, entry)
+		}
+	}
+	return strings.Join(entries, "_")
 }
 
 // mapMacStaticIps builds the V2V_staticIPs value for virt-v2v's --mac flag.

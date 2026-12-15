@@ -501,17 +501,38 @@ func (c *Customize) appendLinuxCustomizeArgs(cmdBuilder utils.CommandBuilder) er
 	return c.addRhelFirstbootScripts(cmdBuilder)
 }
 
-// handleStaticIPConfiguration processes the static IP configuration and returns the initial extraArgs
+// handleStaticIPConfiguration uploads the MAC to IP mapping that the Linux
+// network scripts use to keep interface names. It contains the static IP
+// entries followed by any LinuxMacToIP entries that are not already present.
+// LinuxMacToIP entries can belong to DHCP NICs, so unlike StaticIPs they must
+// never be passed to virt-v2v as --mac, which forces a static address on
+// Windows guests. This runs only for Linux guests.
 func (c *Customize) handleStaticIPConfiguration(cmdBuilder utils.CommandBuilder) error {
+	var lines []string
 	if c.appConfig.StaticIPs != "" {
-		macToIPFilePath := filepath.Join(c.appConfig.Workdir, "macToIP")
-		macToIPFileContent := strings.ReplaceAll(c.appConfig.StaticIPs, "_", "\n") + "\n"
-
-		if err := c.fileSystem.WriteFile(macToIPFilePath, []byte(macToIPFileContent), 0755); err != nil {
-			return fmt.Errorf("failed to write MAC to IP mapping file: %w", err)
-		}
-		cmdBuilder.AddArg(UploadCmd, fmt.Sprintf("%s:/tmp/macToIP", macToIPFilePath))
+		lines = strings.Split(c.appConfig.StaticIPs, "_")
 	}
+	seen := make(map[string]bool, len(lines))
+	for _, line := range lines {
+		seen[line] = true
+	}
+	for _, line := range strings.Split(c.appConfig.LinuxMacToIP, "_") {
+		if line == "" || seen[line] {
+			continue
+		}
+		seen[line] = true
+		lines = append(lines, line)
+	}
+	if len(lines) == 0 {
+		return nil
+	}
+
+	macToIPFilePath := filepath.Join(c.appConfig.Workdir, "macToIP")
+	macToIPFileContent := strings.Join(lines, "\n") + "\n"
+	if err := c.fileSystem.WriteFile(macToIPFilePath, []byte(macToIPFileContent), 0755); err != nil {
+		return fmt.Errorf("failed to write MAC to IP mapping file: %w", err)
+	}
+	cmdBuilder.AddArg(UploadCmd, fmt.Sprintf("%s:/tmp/macToIP", macToIPFilePath))
 
 	return nil
 }
