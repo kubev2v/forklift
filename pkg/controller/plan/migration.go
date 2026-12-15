@@ -2251,6 +2251,21 @@ func (r *Migration) verifyDataVolumeCompletion(dv *cdi.DataVolume, vm *plan.VMSt
 		return true, ""
 	}
 
+	// A prime PVC in teardown (DeletionTimestamp set) or Lost is a normal
+	// step of the CDI populator bind: the target PVC is rebound to the
+	// prime's volume, the prime is deleted, and the volume controller marks
+	// it ClaimMisbound/Lost on the way out. Once the main PVC is Bound the
+	// transfer is complete regardless of how far along the prime teardown
+	// is; blocking on it hangs the migration whenever CDI's cleanup lags
+	// (MTV-7981).
+	if primePVC.DeletionTimestamp != nil || primePVC.Status.Phase == core.ClaimLost {
+		r.Log.V(4).Info("Prime PVC is in teardown, allowing completion",
+			"vm", vm.String(), "dv", path.Join(dv.Namespace, dv.Name),
+			"dvPhase", dv.Status.Phase, "primePVCPhase", primePVC.Status.Phase,
+			"deletionTimestamp", primePVC.DeletionTimestamp)
+		return true, ""
+	}
+
 	if primePVC.Status.Phase != core.ClaimBound {
 		r.Log.Info("DataVolume reports Succeeded but prime PVC is not bound",
 			"vm", vm.String(), "dv", path.Join(dv.Namespace, dv.Name),
