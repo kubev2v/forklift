@@ -47,6 +47,9 @@
       "enabled": false
     }
   ],
+  "gomod": {
+    "ignorePaths": [".konflux/**"]
+  },
   "autoApprove": true,
   "tekton": {
     "managerFilePatterns": ["/\\.tekton/.*\\.yaml$/"],
