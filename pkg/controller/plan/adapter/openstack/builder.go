@@ -1457,6 +1457,10 @@ func (r *Builder) RefreshImportCredentials(_ *cdi.DataVolume) (bool, error) {
 	return false, nil
 }
 
+func (r *Builder) RefreshPopulatorCredentials(_ *core.PersistentVolumeClaim) (bool, error) {
+	return false, nil
+}
+
 func (r *Builder) SourceVMLabelsAndAnnotations(vmRef ref.Ref, tagMapping *api.TagMapping) (labels map[string]string, annotations map[string]string, sanitizationReport map[string]string, err error) {
 	return
 }

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	k8serr "k8s.io/apimachinery/pkg/api/errors"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/fields"
 
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
@@ -2545,7 +2546,9 @@ func (r *Migration) updateCopyProgress(vm *plan.VMStatus, step *plan.Step) (err 
 				if r.Plan.IsWarm() && len(importer.Status.ContainerStatuses) > 0 {
 					vm.Warm.Failures = int(importer.Status.ContainerStatuses[0].RestartCount)
 				}
-				r.maybeRefreshImportCredentials(vm, dv.DataVolume, importer)
+				r.maybeRefreshDownloadCredentials(vm, dv.DataVolume, importer, func() (bool, error) {
+					return r.builder.RefreshImportCredentials(dv.DataVolume)
+				})
 				if restartLimitExceeded(importer) {
 					task.MarkedCompleted()
 					msg, _ := terminationMessage(importer)
@@ -2823,7 +2826,9 @@ func (r *Migration) updatePopulatorCopyProgress(vm *plan.VMStatus, step *plan.St
 			pvcId := string(pvc.UID)
 			refreshed := false
 			if pod := r.populatorPodForPVC(pvcId, vm.ID); pod != nil {
-				refreshed = r.maybeRefreshPopulatorCredentials(vm, pvc, pod)
+				refreshed = r.maybeRefreshDownloadCredentials(vm, pvc, pod, func() (bool, error) {
+					return r.builder.RefreshPopulatorCredentials(pvc)
+				})
 			}
 			// Skip fail when we just refreshed — the Failed pod may still be
 			// terminating while the populator controller starts a replacement.
@@ -2869,80 +2874,6 @@ func (r *Migration) populatorPodForPVC(givenPvcId string, vmID string) *core.Pod
 func (r *Migration) isPopulatorPodFailed(givenPvcId string, vmID string) bool {
 	pod := r.populatorPodForPVC(givenPvcId, vmID)
 	return pod != nil && pod.Status.Phase == core.PodFailed
-}
-
-// populatorCredentialRefresher is implemented by builders that can rotate
-// short-lived populator download credentials (Nutanix HTTP PC cookies).
-type populatorCredentialRefresher interface {
-	RefreshPopulatorCredentials(pvc *core.PersistentVolumeClaim) (refreshed bool, err error)
-}
-
-// maybeRefreshPopulatorCredentials rotates Prism Central download cookies when
-// an HTTP populate pod fails with an auth error, then deletes the pod so the
-// populator controller recreates it with the updated EnvFrom secret.
-func (r *Migration) maybeRefreshPopulatorCredentials(vm *plan.VMStatus, pvc *core.PersistentVolumeClaim, pod *core.Pod) bool {
-	refresher, ok := r.builder.(populatorCredentialRefresher)
-	if !ok || !isImportAuthFailure(pod) {
-		return false
-	}
-	if pvc.Annotations != nil {
-		if last, err := time.Parse(time.RFC3339, pvc.Annotations[annCookieRefreshedAt]); err == nil {
-			if time.Since(last) < cookieRefreshCooldown {
-				return false
-			}
-		}
-	}
-
-	refreshed, err := refresher.RefreshPopulatorCredentials(pvc)
-	if err != nil {
-		log.Error(err, "Failed to refresh populator credentials.",
-			"vm", vm.String(),
-			"pvc.name", pvc.Name,
-			"pvc.namespace", pvc.Namespace)
-		return false
-	}
-	if !refreshed {
-		return false
-	}
-
-	fresh := &core.PersistentVolumeClaim{}
-	err = r.Destination.Get(
-		context.TODO(),
-		types.NamespacedName{Namespace: pvc.Namespace, Name: pvc.Name},
-		fresh,
-	)
-	if err != nil {
-		log.Error(err, "Failed to get PVC after populator credential refresh.",
-			"pvc.name", pvc.Name,
-			"pvc.namespace", pvc.Namespace)
-		return false
-	}
-	if fresh.Annotations == nil {
-		fresh.Annotations = map[string]string{}
-	}
-	fresh.Annotations[annCookieRefreshedAt] = time.Now().UTC().Format(time.RFC3339)
-	if err = r.Destination.Update(context.TODO(), fresh); err != nil {
-		log.Error(err, "Failed to annotate PVC after populator credential refresh.",
-			"pvc.name", pvc.Name,
-			"pvc.namespace", pvc.Namespace)
-		return false
-	}
-
-	if err = r.Destination.Delete(context.TODO(), pod); err != nil && !k8serr.IsNotFound(err) {
-		log.Error(err, "Failed to restart populator after credential refresh.",
-			"pod.name", pod.Name,
-			"pod.namespace", pod.Namespace,
-			"pvc.name", pvc.Name,
-			"pvc.namespace", pvc.Namespace)
-		return false
-	}
-	log.Info("Restarted populator after credential refresh.",
-		"pod.name", pod.Name,
-		"pod.namespace", pod.Namespace,
-		"pvc.name", pvc.Name,
-		"pvc.namespace", pvc.Namespace,
-		"vm", vm.String())
-	return true
 }
 
 func (r *Migration) setPopulatorPodsWithLabels(vm *plan.VMStatus, migrationID string) {
@@ -3014,71 +2945,71 @@ func terminationMessage(pod *core.Pod) (msg string, ok bool) {
 	return
 }
 
-// maybeRefreshImportCredentials rotates short-lived download credentials
-// (e.g. Nutanix Prism Central cookies) when the CDI importer fails with an
-// auth error, then deletes the importer pod so CDI recreates it with the
-// updated SecretExtraHeaders Secret mounted — without recreating the DV.
-func (r *Migration) maybeRefreshImportCredentials(vm *plan.VMStatus, dv *cdi.DataVolume, importer *core.Pod) {
-	if !isImportAuthFailure(importer) {
-		return
+// maybeRefreshDownloadCredentials rotates short-lived download credentials
+// (e.g. Nutanix Prism Central cookies) when an importer/populator pod fails
+// with an auth error, stamps a cooldown annotation on obj, and deletes the pod
+// so the controller recreates it with the updated secret.
+func (r *Migration) maybeRefreshDownloadCredentials(
+	vm *plan.VMStatus,
+	obj client.Object,
+	pod *core.Pod,
+	refresh func() (bool, error),
+) bool {
+	if !isImportAuthFailure(pod) {
+		return false
 	}
-	if dv.Annotations != nil {
-		if last, err := time.Parse(time.RFC3339, dv.Annotations[annCookieRefreshedAt]); err == nil {
+	objMeta, err := apimeta.Accessor(obj)
+	if err != nil {
+		return false
+	}
+	if anns := objMeta.GetAnnotations(); anns != nil {
+		if last, err := time.Parse(time.RFC3339, anns[annCookieRefreshedAt]); err == nil {
 			if time.Since(last) < cookieRefreshCooldown {
-				return
+				return false
 			}
 		}
 	}
 
-	refreshed, err := r.builder.RefreshImportCredentials(dv)
+	refreshed, err := refresh()
 	if err != nil {
-		log.Error(err, "Failed to refresh import credentials.",
-			"vm", vm.String(),
-			"dv.name", dv.Name,
-			"dv.namespace", dv.Namespace)
-		return
+		log.Error(err, "Failed to refresh download credentials.", "vm", vm.String())
+		return false
 	}
 	if !refreshed {
-		return
+		return false
 	}
 
-	fresh := &cdi.DataVolume{}
-	err = r.Destination.Get(
-		context.TODO(),
-		types.NamespacedName{Namespace: dv.Namespace, Name: dv.Name},
-		fresh,
-	)
+	key := client.ObjectKeyFromObject(obj)
+	fresh := obj.DeepCopyObject().(client.Object)
+	if err = r.Destination.Get(context.TODO(), key, fresh); err != nil {
+		log.Error(err, "Failed to get object after credential refresh.", "object", key)
+		return false
+	}
+	freshMeta, err := apimeta.Accessor(fresh)
 	if err != nil {
-		log.Error(err, "Failed to get DataVolume after credential refresh.",
-			"dv.name", dv.Name,
-			"dv.namespace", dv.Namespace)
-		return
+		return false
 	}
-	if fresh.Annotations == nil {
-		fresh.Annotations = map[string]string{}
+	anns := freshMeta.GetAnnotations()
+	if anns == nil {
+		anns = map[string]string{}
 	}
-	fresh.Annotations[annCookieRefreshedAt] = time.Now().UTC().Format(time.RFC3339)
+	anns[annCookieRefreshedAt] = time.Now().UTC().Format(time.RFC3339)
+	freshMeta.SetAnnotations(anns)
 	if err = r.Destination.Update(context.TODO(), fresh); err != nil {
-		log.Error(err, "Failed to annotate DataVolume after credential refresh.",
-			"dv.name", dv.Name,
-			"dv.namespace", dv.Namespace)
-		return
+		log.Error(err, "Failed to annotate after credential refresh.", "object", key)
+		return false
 	}
-
-	if err = r.Destination.Delete(context.TODO(), importer); err != nil && !k8serr.IsNotFound(err) {
-		log.Error(err, "Failed to restart importer after credential refresh.",
-			"pod.name", importer.Name,
-			"pod.namespace", importer.Namespace,
-			"dv.name", dv.Name,
-			"dv.namespace", dv.Namespace)
-		return
+	if err = r.Destination.Delete(context.TODO(), pod); err != nil && !k8serr.IsNotFound(err) {
+		log.Error(err, "Failed to restart after credential refresh.",
+			"pod", path.Join(pod.Namespace, pod.Name),
+			"object", key)
+		return false
 	}
-	log.Info("Restarted importer after credential refresh.",
-		"pod.name", importer.Name,
-		"pod.namespace", importer.Namespace,
-		"dv.name", dv.Name,
-		"dv.namespace", dv.Namespace,
+	log.Info("Restarted after credential refresh.",
+		"pod", path.Join(pod.Namespace, pod.Name),
+		"object", key,
 		"vm", vm.String())
+	return true
 }
 
 func isImportAuthFailure(pod *core.Pod) bool {

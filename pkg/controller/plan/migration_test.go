@@ -814,7 +814,8 @@ func TestMaybeRefreshImportCredentials(t *testing.T) {
 		VM: plan.VM{Ref: ref.Ref{ID: "vm-1", Name: "test-vm"}},
 	}
 
-	m.maybeRefreshImportCredentials(vm, dv, importer)
+	refresh := func() (bool, error) { return refresher.RefreshImportCredentials(dv) }
+	g.Expect(m.maybeRefreshDownloadCredentials(vm, dv, importer, refresh)).To(gomega.BeTrue())
 
 	g.Expect(refresher.calls).To(gomega.Equal(1))
 	updated := &cdi.DataVolume{}
@@ -828,7 +829,7 @@ func TestMaybeRefreshImportCredentials(t *testing.T) {
 	importer2 := importer.DeepCopy()
 	importer2.ResourceVersion = ""
 	g.Expect(client.Create(context.TODO(), importer2)).To(gomega.Succeed())
-	m.maybeRefreshImportCredentials(vm, updated, importer2)
+	g.Expect(m.maybeRefreshDownloadCredentials(vm, updated, importer2, refresh)).To(gomega.BeFalse())
 	g.Expect(refresher.calls).To(gomega.Equal(0))
 }
 
@@ -860,7 +861,9 @@ func TestMaybeRefreshImportCredentials_NotRefreshed(t *testing.T) {
 		VM: plan.VM{Ref: ref.Ref{ID: "vm-1", Name: "test-vm"}},
 	}
 
-	m.maybeRefreshImportCredentials(vm, dv, importer)
+	g.Expect(m.maybeRefreshDownloadCredentials(vm, dv, importer, func() (bool, error) {
+		return refresher.RefreshImportCredentials(dv)
+	})).To(gomega.BeFalse())
 
 	g.Expect(refresher.calls).To(gomega.Equal(1))
 	updated := &cdi.DataVolume{}
@@ -913,7 +916,9 @@ func TestMaybeRefreshImportCredentials_NonAuthFailure(t *testing.T) {
 		VM: plan.VM{Ref: ref.Ref{ID: "vm-1", Name: "test-vm"}},
 	}
 
-	m.maybeRefreshImportCredentials(vm, dv, importer)
+	g.Expect(m.maybeRefreshDownloadCredentials(vm, dv, importer, func() (bool, error) {
+		return refresher.RefreshImportCredentials(dv)
+	})).To(gomega.BeFalse())
 
 	g.Expect(refresher.calls).To(gomega.Equal(0))
 	err := client.Get(context.TODO(), types.NamespacedName{Namespace: importer.Namespace, Name: importer.Name}, &core.Pod{})
