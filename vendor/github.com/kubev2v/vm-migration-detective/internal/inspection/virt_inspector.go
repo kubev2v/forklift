@@ -21,21 +21,17 @@ const UseVirtV2VOpen = false
 // Inspector handles VM inspection operations
 type VirtInspector struct {
 	virtInspectorPath string
-	timeout           time.Duration
 	logger            *logrus.Logger
 }
 
-// NewInspector creates a new Inspector instance
-func NewVirtInspector(virtInspectorPath string, timeout time.Duration, logger *logrus.Logger) *VirtInspector {
+// NewInspector creates a new Inspector instance.
+// Inspection runs until it completes or the caller's context is cancelled.
+func NewVirtInspector(virtInspectorPath string, logger *logrus.Logger) *VirtInspector {
 	if virtInspectorPath == "" {
 		virtInspectorPath = "virt-inspector" // Use system PATH
 	}
-	if timeout == 0 {
-		timeout = 5 * time.Minute
-	}
 	return &VirtInspector{
 		virtInspectorPath: virtInspectorPath,
-		timeout:           timeout,
 		logger:            logger,
 	}
 }
@@ -96,11 +92,8 @@ func (i *VirtInspector) attemptInspect(
 			"vcenter_url":    vcenterURL,
 		}).Info("Running virt-inspector using virt-v2v-open (VDDK + snapshot)")
 
-		openCtx, cancel := context.WithTimeout(ctx, i.timeout)
-		defer cancel()
-
 		v2vSession, err := OpenWithVirtV2V(
-			openCtx,
+			ctx,
 			vmMoref,
 			snapshotMoref,
 			vcenterURL,
@@ -129,18 +122,20 @@ func (i *VirtInspector) attemptInspect(
 		}).Debug("Using VM and snapshot morefs from caller")
 
 		// Query vSphere to get base disk paths by traversing backing chain
-		baseDiskPaths, err := i.getBaseDiskPathsFromVSphere(ctx, vcenterURL, username, password, diskInfo.VMMoref, tlsConfig)
+		vsphereClient, baseDiskPaths, err := i.getBaseDiskPathsFromVSphere(ctx, vcenterURL, username, password, diskInfo.VMMoref, tlsConfig)
 		if err != nil {
 			return nil, fmt.Errorf("failed to query base disk paths from vSphere: %w", err)
 		}
+		defer func() {
+			if vsphereClient != nil {
+				vsphereClient.Close()
+			}
+		}()
 
 		i.logger.WithFields(logrus.Fields{
 			"disk_count":      len(baseDiskPaths),
 			"base_disk_paths": baseDiskPaths,
 		}).Info("Queried base disk paths from vSphere")
-
-		openCtx, cancel := context.WithTimeout(ctx, i.timeout)
-		defer cancel()
 
 		// Start one NBDkit session per disk
 		var nbdkitSessions []*NBDKitSession
@@ -151,16 +146,9 @@ func (i *VirtInspector) attemptInspect(
 				"base_disk_path": baseDiskPath,
 			}).Debug("Starting NBDkit session for disk")
 
-			nbdkitSession, err := OpenWithNBDKitVDDK(
-				openCtx,
-				diskInfo.VMMoref,
-				diskInfo.SnapshotMoref,
-				baseDiskPath,
-				vcenterURL,
-				username,
-				password,
-				tlsConfig,
-				i.logger,
+			nbdkitSession, err := openWithNBDKit(
+				ctx, diskInfo.VMMoref, diskInfo.SnapshotMoref, baseDiskPath,
+				vcenterURL, username, password, tlsConfig, vsphereClient, i.logger,
 			)
 			if err != nil {
 				// Close any sessions we've already created
@@ -182,6 +170,8 @@ func (i *VirtInspector) attemptInspect(
 				return nil, fmt.Errorf("NBD server not ready for disk %d: %w", idx, err)
 			}
 		}
+		vsphereClient.Close()
+		vsphereClient = nil
 
 		// Create a cleanup function that closes all sessions
 		sessionCloser = func() {
@@ -191,9 +181,6 @@ func (i *VirtInspector) attemptInspect(
 		}
 	}
 	defer sessionCloser()
-
-	inspectCtx, cancel := context.WithTimeout(ctx, i.timeout)
-	defer cancel()
 
 	i.logger.WithFields(logrus.Fields{
 		"nbd_urls":   nbdURLs,
@@ -214,7 +201,16 @@ func (i *VirtInspector) attemptInspect(
 	}
 
 	// XML goes to stdout, debug logs to stderr.
-	stdout, stderr, err := diskArgs.RunSeparate(inspectCtx, i.virtInspectorPath)
+	stdout, stderr, err := diskArgs.RunSeparate(ctx, i.virtInspectorPath, nil)
+	if cancelled := cancellationError(ctx, fmt.Sprintf("virt-inspector on %d disk(s)", len(nbdURLs))); cancelled != nil {
+		if i.logger != nil {
+			i.logger.WithFields(logrus.Fields{
+				"nbd_urls":   nbdURLs,
+				"disk_count": len(nbdURLs),
+			}).Error("virt-inspector cancelled")
+		}
+		return nil, cancelled
+	}
 
 	// Log stderr (debug output) separately
 	if len(stderr) > 0 && i.logger != nil {
@@ -373,9 +369,6 @@ func parseInspectionXML(xmlData []byte) (*types.VirtInspectorXML, error) {
 // InspectLocal runs virt-inspector directly on locally-mounted disk files.
 // The args slice contains the disk arguments (e.g. ["-a", "/path.vhdx", "--format=vhdx"]).
 func (i *VirtInspector) InspectLocal(ctx context.Context, diskArgs []string) (*types.VirtInspectorXML, error) {
-	inspectCtx, cancel := context.WithTimeout(ctx, i.timeout)
-	defer cancel()
-
 	if i.logger != nil {
 		i.logger.WithField("disk_args", diskArgs).Info("Running virt-inspector on local disk(s)")
 	}
@@ -393,7 +386,10 @@ func (i *VirtInspector) InspectLocal(ctx context.Context, diskArgs []string) (*t
 		cmd.Add(args...)
 	}
 
-	stdout, stderr, err := cmd.RunSeparate(inspectCtx, i.virtInspectorPath)
+	stdout, stderr, err := cmd.RunSeparate(ctx, i.virtInspectorPath, nil)
+	if cancelled := cancellationError(ctx, "virt-inspector (local)"); cancelled != nil {
+		return nil, cancelled
+	}
 
 	if len(stderr) > 0 && i.logger != nil {
 		i.logger.WithField("stderr", string(stderr)).Debug("virt-inspector stderr output (local)")
@@ -433,19 +429,19 @@ func (i *VirtInspector) InspectLocal(ctx context.Context, diskArgs []string) (*t
 }
 
 // getBaseDiskPathsFromVSphere queries vSphere to get base disk paths by traversing the backing chain
-func (i *VirtInspector) getBaseDiskPathsFromVSphere(ctx context.Context, vcenterURL, username, password, vmMoref string, tlsConfig *tlsconfig.Config) ([]string, error) {
+func (i *VirtInspector) getBaseDiskPathsFromVSphere(ctx context.Context, vcenterURL, username, password, vmMoref string, tlsConfig *tlsconfig.Config) (*vsphere.Client, []string, error) {
 	// Import the vsphere package
 	vsphereClient, err := vsphere.NewClient(ctx, vcenterURL, username, password, tlsConfig, i.logger)
 	if err != nil {
-		return nil, fmt.Errorf("failed to connect to vSphere: %w", err)
+		return nil, nil, fmt.Errorf("failed to connect to vSphere: %w", err)
 	}
-	defer vsphereClient.Close()
 
 	// Query base disk paths
 	baseDiskPaths, err := vsphereClient.GetBaseDiskPaths(ctx, vmMoref)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get base disk paths: %w", err)
+		vsphereClient.Close()
+		return nil, nil, fmt.Errorf("failed to get base disk paths: %w", err)
 	}
 
-	return baseDiskPaths, nil
+	return vsphereClient, baseDiskPaths, nil
 }
