@@ -120,7 +120,38 @@ spec:
         - name: MIGRATION_SERVICE_ACCOUNT
           value: "{{ controller_migration_service_account }}"
 {% endif %}
-{% if controller_cdi_export_token_ttl is number %}
+{% if controller_pvc_name_template is defined and controller_pvc_name_template|length > 0 %}
+        - name: PVC_NAME_TEMPLATE
+          value: '{{ controller_pvc_name_template }}'
+{% endif %}
+{% if controller_ocp_pvc_name_template is defined and controller_ocp_pvc_name_template|length > 0 %}
+        - name: OCP_PVC_NAME_TEMPLATE
+          value: '{{ controller_ocp_pvc_name_template }}'
+{% endif %}
+{% if aap_url is defined and aap_url is string and aap_url|length > 0 %}
+        - name: AAP_URL
+          value: "{{ aap_url }}"
+{% endif %}
+{% if aap_token_secret_name is defined and aap_token_secret_name is string and aap_token_secret_name|length > 0 %}
+        - name: AAP_TOKEN_SECRET_NAME
+          value: "{{ aap_token_secret_name }}"
+{% endif %}
+{% if aap_timeout is defined and aap_timeout is string and aap_timeout|length > 0 %}
+        - name: AAP_TIMEOUT
+          value: "{{ aap_timeout }}"
+{% elif aap_timeout is defined and aap_timeout is number %}
+        - name: AAP_TIMEOUT
+          value: "{{ aap_timeout }}"
+{% endif %}
+{% if aap_insecure_skip_verify is defined and aap_insecure_skip_verify|bool %}
+        - name: AAP_INSECURE_SKIP_VERIFY
+          value: "true"
+{% endif %}
+{% if aap_ca_secret_name is defined and aap_ca_secret_name is string and aap_ca_secret_name|length > 0 %}
+        - name: AAP_CA_SECRET_NAME
+          value: "{{ aap_ca_secret_name }}"
+{% endif %}
+{% if controller_cdi_export_token_ttl is defined and controller_cdi_export_token_ttl is number %}
         - name: CDI_EXPORT_TOKEN_TTL
           value: "{{ controller_cdi_export_token_ttl }}"
 {% endif %}
