@@ -199,6 +199,46 @@ func TestMacRemapForPlan_CreatesStatusWhenMissing(t *testing.T) {
 	}
 }
 
+func TestMacRemapForPlan_MergesMissingSourceMACs(t *testing.T) {
+	srcA := "00:50:56:11:22:33"
+	srcB := "00:50:56:44:55:66"
+	p := &api.Plan{}
+	p.UID = "merge-missing-mac-uid"
+	p.Spec.RegenerateNicMacAddress = true
+	statusVM := &planapi.VMStatus{}
+	statusVM.ID = "vm-1"
+	p.Status.Migration.VMs = []*planapi.VMStatus{statusVM}
+
+	emptyInv := &MockInventoryClient{
+		ListFunc: func(obj interface{}, _ ...webbase.Param) error {
+			*obj.(*[]ocp.VM) = nil
+			return nil
+		},
+	}
+	first, err := MacRemapForPlan(p, emptyInv, "hmac-1", "vm-1", []string{srcA})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantA := first[strings.ToLower(srcA)]
+	if wantA == "" {
+		t.Fatal("expected MAC for srcA")
+	}
+
+	merged, err := MacRemapForPlan(p, emptyInv, "hmac-1", "vm-1", []string{srcA, srcB})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := merged[strings.ToLower(srcA)]; got != wantA {
+		t.Fatalf("srcA mapping changed: got %q want %q", got, wantA)
+	}
+	if got := merged[strings.ToLower(srcB)]; got == "" {
+		t.Fatal("expected newly allocated MAC for srcB")
+	}
+	if !strings.Contains(statusVM.MacRemap, strings.ToLower(srcB)+"=") {
+		t.Fatalf("status missing srcB: %q", statusVM.MacRemap)
+	}
+}
+
 func TestMacRemapForPlan_MemoHitReappliesStatus(t *testing.T) {
 	src := "00:50:56:11:22:33"
 	p := &api.Plan{}

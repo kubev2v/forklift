@@ -171,17 +171,23 @@ func MacRemapForPlan(p *api.Plan, inventory InventoryClient, hmacVMID, persistID
 		persistID = hmacVMID
 	}
 	memoKey := string(p.UID) + "|" + hmacVMID
+	var existing map[string]string
 	if cached, ok := macRemapMemo.Load(memoKey); ok {
 		if s, _ := cached.(string); s != "" {
-			// Re-apply every call so Plan status Update cannot lose macRemap
-			// after a memo hit on a freshly fetched Plan.
-			ensureMigrationVMStatus(p, persistID).MacRemap = s
-			return ParseMacRemap(s), nil
+			existing = ParseMacRemap(s)
 		}
 	}
-	if statusVM := findMigrationVMStatus(p, persistID); statusVM != nil && statusVM.MacRemap != "" {
-		macRemapMemo.Store(memoKey, statusVM.MacRemap)
-		return ParseMacRemap(statusVM.MacRemap), nil
+	if existing == nil {
+		if statusVM := findMigrationVMStatus(p, persistID); statusVM != nil && statusVM.MacRemap != "" {
+			existing = ParseMacRemap(statusVM.MacRemap)
+		}
+	}
+	if existing != nil {
+		remap, err := mergeMacRemap(p, inventory, hmacVMID, persistID, memoKey, sourceMACs, existing)
+		if err != nil {
+			return nil, err
+		}
+		return remap, nil
 	}
 	remap, err := BuildMacRemap(inventory, string(p.UID), hmacVMID, sourceMACs, reservedMacsFromPlan(p, memoKey, persistID))
 	if err != nil {
@@ -192,6 +198,43 @@ func MacRemapForPlan(p *api.Plan, inventory InventoryClient, hmacVMID, persistID
 		ensureMigrationVMStatus(p, persistID).MacRemap = formatted
 	}
 	return remap, nil
+}
+
+// mergeMacRemap keeps existing old→new entries and allocates only for source
+// MACs that are missing (e.g. a NIC added on retry).
+func mergeMacRemap(p *api.Plan, inventory InventoryClient, hmacVMID, persistID, memoKey string, sourceMACs []string, existing map[string]string) (map[string]string, error) {
+	var missing []string
+	for _, src := range sourceMACs {
+		if src == "" {
+			continue
+		}
+		key := strings.ToLower(src)
+		if _, ok := existing[key]; ok {
+			continue
+		}
+		missing = append(missing, src)
+	}
+	if len(missing) == 0 {
+		formatted := FormatMacRemap(existing)
+		macRemapMemo.Store(memoKey, formatted)
+		ensureMigrationVMStatus(p, persistID).MacRemap = formatted
+		return existing, nil
+	}
+	reserved := reservedMacsFromPlan(p, memoKey, persistID)
+	for _, neu := range existing {
+		reserved = append(reserved, neu)
+	}
+	added, err := BuildMacRemap(inventory, string(p.UID), hmacVMID, missing, reserved)
+	if err != nil {
+		return nil, err
+	}
+	for old, neu := range added {
+		existing[old] = neu
+	}
+	formatted := FormatMacRemap(existing)
+	macRemapMemo.Store(memoKey, formatted)
+	ensureMigrationVMStatus(p, persistID).MacRemap = formatted
+	return existing, nil
 }
 
 func findMigrationVMStatus(p *api.Plan, persistID string) *plan.VMStatus {

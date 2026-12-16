@@ -139,6 +139,12 @@ const (
 	// RegenerateNicMacRequiresConversion (Critical) blocks regenerateNicMacAddress
 	// with skipGuestConversion (RawCopy) because guest remap needs conversion.
 	RegenerateNicMacRequiresConversion = "RegenerateNicMacRequiresConversion"
+	// RegenerateNicMacUnsupportedUdn (Critical) blocks regenerateNicMacAddress when
+	// the destination is a primary UDN without MAC pinning support.
+	RegenerateNicMacUnsupportedUdn = "RegenerateNicMacUnsupportedUdn"
+	// RegenerateNicMacUnsupportedProvider (Critical) blocks regenerateNicMacAddress
+	// for source providers that do not implement MAC regeneration.
+	RegenerateNicMacUnsupportedProvider = "RegenerateNicMacUnsupportedProvider"
 )
 
 // Categories
@@ -211,6 +217,7 @@ func (r *Reconciler) validate(plan *api.Plan) error {
 
 	r.validateNicMacAddressFlags(plan)
 	r.validateRegenerateNicMacAddress(plan)
+	r.validateRegenerateNicMacProvider(plan)
 
 	if err = r.validateNetworkMap(plan); err != nil {
 		return err
@@ -234,6 +241,10 @@ func (r *Reconciler) validate(plan *api.Plan) error {
 	}
 
 	if err = r.validateUserDefinedNetwork(ctx); err != nil {
+		return err
+	}
+
+	if err = r.validateRegenerateNicMacUdn(plan); err != nil {
 		return err
 	}
 
@@ -735,6 +746,46 @@ func (r *Reconciler) validateRegenerateNicMacAddress(plan *api.Plan) {
 			Message:  "regenerateNicMacAddress requires guest conversion and cannot be used with skipGuestConversion.",
 		})
 	}
+}
+
+// validateRegenerateNicMacProvider rejects regenerateNicMacAddress for source
+// providers that do not implement MAC regeneration.
+func (r *Reconciler) validateRegenerateNicMacProvider(plan *api.Plan) {
+	if !plan.Spec.RegenerateNicMacAddress || plan.Provider.Source == nil {
+		return
+	}
+	switch plan.Provider.Source.Type() {
+	case api.EC2, api.Azure:
+		plan.Status.SetCondition(libcnd.Condition{
+			Type:     RegenerateNicMacUnsupportedProvider,
+			Status:   True,
+			Category: Critical,
+			Reason:   NotSupported,
+			Message:  "regenerateNicMacAddress is not supported for this source provider.",
+		})
+	}
+}
+
+// validateRegenerateNicMacUdn rejects regenerateNicMacAddress on primary UDN
+// destinations when the cluster does not support UDN MAC pinning.
+func (r *Reconciler) validateRegenerateNicMacUdn(plan *api.Plan) error {
+	if !plan.Spec.RegenerateNicMacAddress || settings.Settings.UdnSupportsMac {
+		return nil
+	}
+	hasUDN, err := plan.DestinationHasUdnNetworkErr(r.Client)
+	if err != nil {
+		return liberr.Wrap(err)
+	}
+	if hasUDN {
+		plan.Status.SetCondition(libcnd.Condition{
+			Type:     RegenerateNicMacUnsupportedUdn,
+			Status:   True,
+			Category: Critical,
+			Reason:   NotSupported,
+			Message:  "regenerateNicMacAddress requires UDN MAC address support.",
+		})
+	}
+	return nil
 }
 
 // Validate unsupported User Defined Network configurations in the destination namespace.

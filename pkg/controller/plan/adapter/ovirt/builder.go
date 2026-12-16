@@ -501,7 +501,8 @@ func BuildNICPinningUserData(nics []model.XNIC) string {
 
 		cmds = append(cmds, fmt.Sprintf(
 			"|\n    for f in $(grep -rl 'IPADDR=%s$' /etc/sysconfig/network-scripts/ifcfg-* 2>/dev/null); do\n"+
-				"      grep -qi HWADDR \"$f\" || echo 'HWADDR=%s' >> \"$f\"\n"+
+				"      sed -i '/^HWADDR=/Id' \"$f\"\n"+
+				"      echo 'HWADDR=%s' >> \"$f\"\n"+
 				"      sed -i '/^DEVICE=/d' \"$f\"\n"+
 				"    done",
 			p.ip, p.mac))

@@ -64,14 +64,16 @@ ifcfg_mac() {
 # $1 reads a file's binding MAC: nmconnection_mac or ifcfg_mac.
 # Prefer an exact MAC match, else the first unbound profile (no MAC).
 # Never fall back to a profile bound to a different MAC.
+# Optional $3 is an alternate MAC (remapped) also accepted as an exact match.
 select_file_for_mac() {
-    local mac_reader="$1" want="" unbound="" f="" file_mac=""
+    local mac_reader="$1" want="" want2="" unbound="" f="" file_mac=""
     want=$(normalize_mac "$2")
+    [ -n "${3:-}" ] && want2=$(normalize_mac "$3")
     while IFS= read -r f; do
         [ -z "$f" ] && continue
         [ -f "$f" ] || continue
         file_mac=$("$mac_reader" "$f")
-        if [ -n "$file_mac" ] && [ "$file_mac" = "$want" ]; then
+        if [ -n "$file_mac" ] && { [ "$file_mac" = "$want" ] || { [ -n "$want2" ] && [ "$file_mac" = "$want2" ]; }; }; then
             echo "$f"
             return 0
         fi
@@ -537,7 +539,7 @@ udev_from_nm() {
         # Several profiles can have the same IP, so match on MAC too.
         NM_FILE=$(grep -El "address[0-9]*=.*$S_IP\b" \
                       "$NETWORK_CONNECTIONS_DIR"/*.nmconnection 2>/dev/null |
-                      select_file_for_mac nmconnection_mac "$S_HW")
+                      select_file_for_mac nmconnection_mac "$S_HW" "$S_HW_WRITE")
         if [ -z "$NM_FILE" ]; then
             log "Info: no nm config file name found for $S_IP."
             continue
@@ -892,10 +894,11 @@ generate_link_files() {
         fi
 
         # Find the NM connection profile that owns this IP.
+        # Accept source or already-remapped MAC (udev_from_nm may have rewritten first).
         local NM_FILE
         NM_FILE=$(grep -El "address[0-9]*=.*$S_IP\b" \
                       "$NETWORK_CONNECTIONS_DIR"/*.nmconnection 2>/dev/null |
-                      select_file_for_mac nmconnection_mac "$S_HW")
+                      select_file_for_mac nmconnection_mac "$S_HW" "$S_HW_WRITE")
         if [ -z "$NM_FILE" ]; then
             continue
         fi
@@ -975,9 +978,68 @@ filter_existing_udev_rules() {
     done
 }
 
+# Rewrite macaddress: values in netplan YAML from old to new. Prints the
+# ethernet interface key when a match is rewritten (for udev NAME=).
+rewrite_netplan_mac() {
+    local old="$1" new="$2"
+    local dir="${NETPLAN_DIR%/}/etc/netplan"
+    local np device="" old_esc
+    [ -d "$dir" ] || return 0
+    old_esc=$(echo "$old" | sed 's/:/\\:/g')
+    for np in "$dir"/*.yaml "$dir"/*.yml; do
+        [ -f "$np" ] || continue
+        grep -qiE "macaddress:[[:space:]]*[\"']?${old_esc}" "$np" 2>/dev/null || continue
+        # Interface key is the nearest non-reserved YAML key above macaddress.
+        device=$(awk -v want="$(normalize_mac "$old")" '
+            BEGIN { iface="" }
+            /^[[:space:]]*[A-Za-z0-9_-]+:[[:space:]]*$/ {
+                key=$1
+                sub(/:.*/, "", key)
+                gsub(/^[[:space:]]+/, "", key)
+                if (key != "network" && key != "ethernets" && key != "version" && key != "match")
+                    iface=key
+            }
+            tolower($0) ~ /macaddress:/ {
+                mac=$0
+                sub(/.*[Mm][Aa][Cc][Aa][Dd][Dd][Rr][Ee][Ss][Ss]:[[:space:]]*/, "", mac)
+                gsub(/["\047[:space:]]/, "", mac)
+                if (tolower(mac) == want && iface != "") {
+                    print iface
+                    exit
+                }
+            }
+        ' "$np")
+        sed -i -E "s/(macaddress:[[:space:]]*[\"']?)${old_esc}([\"']?)/\1${new}\2/Ig" "$np"
+        log "Rewrote netplan MAC in $np: $old -> $new"
+        if [ -n "$device" ]; then
+            echo "$device"
+            return 0
+        fi
+    done
+    return 0
+}
+
+# Drop existing udev rules whose ATTR{address} matches a remapped source MAC
+# so the new-MAC rule can claim the same NAME without being filtered.
+purge_udev_rules_for_old_macs() {
+    [ -f "$UDEV_RULES_FILE" ] && [ -s "$UDEV_RULES_FILE" ] || return 0
+    [ -f "$V2V_MAC_REMAP_FILE" ] || return 0
+    local tmp old new
+    tmp=$(mktemp)
+    cp "$UDEV_RULES_FILE" "$tmp"
+    while IFS='=' read -r old new || [ -n "$old" ]; do
+        old=$(echo "$old" | tr -d '[:space:]')
+        [ -z "$old" ] && continue
+        grep -vi "ATTR{address}==\"${old}\"" "$tmp" > "${tmp}.out" || true
+        mv "${tmp}.out" "$tmp"
+    done < "$V2V_MAC_REMAP_FILE"
+    mv "$tmp" "$UDEV_RULES_FILE"
+}
+
 # When regenerateNicMacAddress is set without preserveStaticIPs there is no
 # macToIP map, but /tmp/macRemap is still uploaded. Rewrite guest NIC bindings
-# (HWADDR / mac-address) and emit udev + .link rules from old=new pairs alone.
+# (HWADDR / mac-address / netplan macaddress) and emit udev + .link rules from
+# old=new pairs alone.
 apply_mac_remap_only() {
     if [ ! -f "$V2V_MAC_REMAP_FILE" ]; then
         log "No $V2V_MAC_REMAP_FILE; nothing to remap without $V2V_MAP_FILE."
@@ -985,6 +1047,7 @@ apply_mac_remap_only() {
     fi
 
     mkdir -p "$(dirname "$UDEV_RULES_FILE")"
+    purge_udev_rules_for_old_macs
     local old new DEVICE IFCFG NM_FILE MAC_LOWER LINK_FILE rules=""
     while IFS='=' read -r old new || [ -n "$old" ]; do
         old=$(echo "$old" | tr -d '[:space:]')
@@ -1014,12 +1077,18 @@ apply_mac_remap_only() {
                 break
             done
         fi
+        if [ -z "$DEVICE" ]; then
+            DEVICE=$(rewrite_netplan_mac "$old" "$new")
+        else
+            # Still rewrite netplan when ifcfg/NM already found the device.
+            rewrite_netplan_mac "$old" "$new" >/dev/null
+        fi
         [ -z "$DEVICE" ] || [ "$DEVICE" = "lo" ] && continue
 
         rules="${rules}SUBSYSTEM==\"net\",ACTION==\"add\",ATTR{address}==\"$(remove_quotes "$new")\",NAME=\"$(remove_quotes "$DEVICE")\"
 "
         MAC_LOWER=$(echo "$new" | tr 'A-F' 'a-f')
-        if [ -d "$NETWORK_CONNECTIONS_DIR" ]; then
+        if [ -d "$NETWORK_CONNECTIONS_DIR" ] || [ -d "${NETPLAN_DIR%/}/etc/netplan" ]; then
             mkdir -p "$SYSTEMD_LINK_DIR"
             LINK_FILE="$SYSTEMD_LINK_DIR/10-v2v-${DEVICE}.link"
             printf '[Match]\nMACAddress=%s\n\n[Link]\nName=%s\n' "$MAC_LOWER" "$DEVICE" > "$LINK_FILE"

@@ -350,6 +350,78 @@ else
 fi
 rm -rf "$REMAP_ONLY_DIR"
 
+header "Remap-only: replace old-MAC udev rule so NAME can move"
+REMAP_UDEV_DIR=$(mktemp -d --suffix="-remap-udev-test")
+mkdir -p "$REMAP_UDEV_DIR/network-scripts"
+echo "00:50:56:b4:de:42=26:93:a9:0e:1e:42" > "$REMAP_UDEV_DIR/macRemap"
+cat > "$REMAP_UDEV_DIR/network-scripts/ifcfg-eth1" <<'EOF'
+TYPE=Ethernet
+BOOTPROTO=none
+ONBOOT=yes
+DEVICE=eth1
+HWADDR=00:50:56:b4:de:42
+IPADDR=192.168.1.10
+EOF
+printf 'SUBSYSTEM=="net",ACTION=="add",ATTR{address}=="00:50:56:b4:de:42",NAME="eth1"\n' \
+  > "$REMAP_UDEV_DIR/70-persistent-net.rules"
+(
+  export V2V_MAP_FILE="$REMAP_UDEV_DIR/no-macToIP"
+  export V2V_MAC_REMAP_FILE="$REMAP_UDEV_DIR/macRemap"
+  export V2V_POD_NETWORK_IPV6_MACS_FILE="$REMAP_UDEV_DIR/no-pod-macs"
+  export NETWORK_SCRIPTS_DIR="$REMAP_UDEV_DIR/network-scripts"
+  export NETWORK_SCRIPTS_DIR_SUSE="$REMAP_UDEV_DIR/ns-suse-absent"
+  export NETWORK_CONNECTIONS_DIR="$REMAP_UDEV_DIR/nm-absent"
+  export UDEV_RULES_FILE="$REMAP_UDEV_DIR/70-persistent-net.rules"
+  export SYSTEMD_LINK_DIR="$REMAP_UDEV_DIR/systemd-network"
+  . "${SCRIPT_DIR}/network_config_util.sh"
+) >/dev/null 2>&1 || true
+if ! grep -qi 'ATTR{address}=="00:50:56:b4:de:42"' "$REMAP_UDEV_DIR/70-persistent-net.rules" \
+    && grep -q 'ATTR{address}=="26:93:a9:0e:1e:42"' "$REMAP_UDEV_DIR/70-persistent-net.rules" \
+    && grep -q 'NAME="eth1"' "$REMAP_UDEV_DIR/70-persistent-net.rules"; then
+    PASS "remap-only replaced old-MAC udev rule for same NAME"
+else
+    echo "--- udev ---"; cat "$REMAP_UDEV_DIR/70-persistent-net.rules"
+    FAIL "remap-only left old-MAC udev rule or dropped new NAME"
+fi
+rm -rf "$REMAP_UDEV_DIR"
+
+header "Remap-only: rewrite netplan macaddress without macToIP"
+REMAP_NETPLAN_DIR=$(mktemp -d --suffix="-remap-netplan-test")
+mkdir -p "$REMAP_NETPLAN_DIR/root/etc/netplan" "$REMAP_NETPLAN_DIR/systemd-network"
+echo "00:50:56:b4:de:42=26:93:a9:0e:1e:42" > "$REMAP_NETPLAN_DIR/macRemap"
+cat > "$REMAP_NETPLAN_DIR/root/etc/netplan/50-cloud-init.yaml" <<'EOF'
+network:
+  version: 2
+  ethernets:
+    ens3:
+      match:
+        macaddress: "00:50:56:b4:de:42"
+      set-name: ens3
+      dhcp4: true
+EOF
+(
+  export V2V_MAP_FILE="$REMAP_NETPLAN_DIR/no-macToIP"
+  export V2V_MAC_REMAP_FILE="$REMAP_NETPLAN_DIR/macRemap"
+  export V2V_POD_NETWORK_IPV6_MACS_FILE="$REMAP_NETPLAN_DIR/no-pod-macs"
+  export NETWORK_SCRIPTS_DIR="$REMAP_NETPLAN_DIR/ns-absent"
+  export NETWORK_SCRIPTS_DIR_SUSE="$REMAP_NETPLAN_DIR/ns-suse-absent"
+  export NETWORK_CONNECTIONS_DIR="$REMAP_NETPLAN_DIR/nm-absent"
+  export NETPLAN_DIR="$REMAP_NETPLAN_DIR/root"
+  export UDEV_RULES_FILE="$REMAP_NETPLAN_DIR/70-persistent-net.rules"
+  export SYSTEMD_LINK_DIR="$REMAP_NETPLAN_DIR/systemd-network"
+  . "${SCRIPT_DIR}/network_config_util.sh"
+) >/dev/null 2>&1 || true
+if grep -qi 'macaddress:.*"26:93:a9:0e:1e:42"' "$REMAP_NETPLAN_DIR/root/etc/netplan/50-cloud-init.yaml" \
+    && grep -q 'ATTR{address}=="26:93:a9:0e:1e:42"' "$REMAP_NETPLAN_DIR/70-persistent-net.rules" \
+    && grep -q 'NAME="ens3"' "$REMAP_NETPLAN_DIR/70-persistent-net.rules"; then
+    PASS "remap-only rewrote netplan macaddress and udev without macToIP"
+else
+    echo "--- netplan ---"; cat "$REMAP_NETPLAN_DIR/root/etc/netplan/50-cloud-init.yaml"
+    echo "--- udev ---"; cat "$REMAP_NETPLAN_DIR/70-persistent-net.rules" 2>/dev/null || echo "(missing)"
+    FAIL "remap-only did not rewrite netplan MAC"
+fi
+rm -rf "$REMAP_NETPLAN_DIR"
+
 PASS "All Pod and pass/fail tests behaved as expected."
 
 # Test systems using systemd (expected to fail — pre-existing)
