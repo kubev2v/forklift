@@ -1757,7 +1757,7 @@ func (r *Builder) httpPopulatorVolumes(vmRef ref.Ref, annotations map[string]str
 			},
 		}
 
-		if err = r.ensureHTTPPopulatorPVCAndCR(pvc, populator); err != nil {
+		if err = r.ensurePopulatorPVCAndCR(pvc, populator); err != nil {
 			return nil, err
 		}
 		pvcs = append(pvcs, pvc)
@@ -2009,7 +2009,9 @@ func (r *Builder) ensureHTTPPopulatorLeaseRBAC(namespace, saName string) error {
 	return nil
 }
 
-func (r *Builder) ensureHTTPPopulatorPVCAndCR(pvc *core.PersistentVolumeClaim, populator *api.NutanixHTTPVolumePopulator) error {
+// ensurePopulatorPVCAndCR creates the target PVC and its populator CR
+// idempotently, wiring an OwnerReference from the CR back to the created PVC.
+func (r *Builder) ensurePopulatorPVCAndCR(pvc *core.PersistentVolumeClaim, populator client.Object) error {
 	err := r.Destination.Create(context.TODO(), pvc, &client.CreateOptions{})
 	if err != nil && !k8serr.IsAlreadyExists(err) {
 		return liberr.Wrap(err)
@@ -2020,12 +2022,12 @@ func (r *Builder) ensureHTTPPopulatorPVCAndCR(pvc *core.PersistentVolumeClaim, p
 	}
 	pvc.ObjectMeta = created.ObjectMeta
 
-	populator.OwnerReferences = []meta.OwnerReference{{
+	populator.SetOwnerReferences([]meta.OwnerReference{{
 		APIVersion: "v1",
 		Kind:       "PersistentVolumeClaim",
 		Name:       created.Name,
 		UID:        created.UID,
-	}}
+	}})
 	err = r.Destination.Create(context.TODO(), populator, &client.CreateOptions{})
 	if err != nil && !k8serr.IsAlreadyExists(err) {
 		return liberr.Wrap(err)
@@ -2104,41 +2106,25 @@ func (r *Builder) resolveCatalogImage(client *Client, endpoint, imageName string
 	return "", "", notReady
 }
 
-// ensurePopulatorPVCAndCR creates the target PVC and its populator CR
-// idempotently, wiring an OwnerReference from the CR back to the created PVC.
-func (r *Builder) ensurePopulatorPVCAndCR(pvc *core.PersistentVolumeClaim, populator *api.NutanixNfsVolumePopulator) error {
-	err := r.Destination.Create(context.TODO(), pvc, &client.CreateOptions{})
-	if err != nil && !k8serr.IsAlreadyExists(err) {
-		return liberr.Wrap(err)
-	}
-	// Fetch back to get the UID assigned by Kubernetes.
-	created := &core.PersistentVolumeClaim{}
-	if err = r.Destination.Get(context.TODO(), client.ObjectKey{Namespace: pvc.Namespace, Name: pvc.Name}, created); err != nil {
-		return liberr.Wrap(err)
-	}
-	pvc.ObjectMeta = created.ObjectMeta
-
-	populator.OwnerReferences = []meta.OwnerReference{{
-		APIVersion: "v1",
-		Kind:       "PersistentVolumeClaim",
-		Name:       created.Name,
-		UID:        created.UID,
-	}}
-	err = r.Destination.Create(context.TODO(), populator, &client.CreateOptions{})
-	if err != nil && !k8serr.IsAlreadyExists(err) {
-		return liberr.Wrap(err)
-	}
-	return nil
-}
-
 // PopulatorTransferredBytes derives transferred bytes from the percentage the
 // populator-machinery writes to the CR's status.progress (0-100), scaled by the
 // disk's provisioned size. The migration controller reconverts this to a
 // percentage against the task total (in MiB).
 func (r *Builder) PopulatorTransferredBytes(pvc *core.PersistentVolumeClaim) (int64, error) {
-	httpPop := &api.NutanixHTTPVolumePopulator{}
-	err := r.Destination.Get(context.TODO(), client.ObjectKey{Namespace: pvc.Namespace, Name: pvc.Name}, httpPop)
-	if err == nil {
+	ref := pvc.Spec.DataSourceRef
+	if ref == nil {
+		return 0, nil
+	}
+	switch ref.Kind {
+	case api.NutanixHTTPVolumePopulatorKind:
+		httpPop := &api.NutanixHTTPVolumePopulator{}
+		err := r.Destination.Get(context.TODO(), client.ObjectKey{Namespace: pvc.Namespace, Name: pvc.Name}, httpPop)
+		if err != nil {
+			if k8serr.IsNotFound(err) {
+				return 0, nil
+			}
+			return 0, liberr.Wrap(err)
+		}
 		pct := 0.0
 		if httpPop.Status.Progress != "" {
 			if parsed, perr := strconv.ParseFloat(httpPop.Status.Progress, 64); perr == nil {
@@ -2146,25 +2132,25 @@ func (r *Builder) PopulatorTransferredBytes(pvc *core.PersistentVolumeClaim) (in
 			}
 		}
 		return int64(pct / 100.0 * float64(httpPop.Spec.DiskSizeBytes)), nil
-	}
-	if !k8serr.IsNotFound(err) {
-		return 0, liberr.Wrap(err)
-	}
-	nfsPop := &api.NutanixNfsVolumePopulator{}
-	err = r.Destination.Get(context.TODO(), client.ObjectKey{Namespace: pvc.Namespace, Name: pvc.Name}, nfsPop)
-	if err != nil {
-		if k8serr.IsNotFound(err) {
-			return 0, nil
+	case api.NutanixNfsVolumePopulatorKind:
+		nfsPop := &api.NutanixNfsVolumePopulator{}
+		err := r.Destination.Get(context.TODO(), client.ObjectKey{Namespace: pvc.Namespace, Name: pvc.Name}, nfsPop)
+		if err != nil {
+			if k8serr.IsNotFound(err) {
+				return 0, nil
+			}
+			return 0, liberr.Wrap(err)
 		}
-		return 0, liberr.Wrap(err)
-	}
-	pct := 0.0
-	if nfsPop.Status.Progress != "" {
-		if parsed, perr := strconv.ParseFloat(nfsPop.Status.Progress, 64); perr == nil {
-			pct = parsed
+		pct := 0.0
+		if nfsPop.Status.Progress != "" {
+			if parsed, perr := strconv.ParseFloat(nfsPop.Status.Progress, 64); perr == nil {
+				pct = parsed
+			}
 		}
+		return int64(pct / 100.0 * float64(nfsPop.Spec.DiskSizeBytes)), nil
+	default:
+		return 0, nil
 	}
-	return int64(pct / 100.0 * float64(nfsPop.Spec.DiskSizeBytes)), nil
 }
 
 func (r *Builder) PopulatorOffloadInfo(_ *core.PersistentVolumeClaim) (map[string]string, error) {

@@ -2,7 +2,8 @@ package main
 
 import (
 	"context"
-	"errors"
+	"net/http"
+	"syscall"
 	"testing"
 )
 
@@ -26,7 +27,7 @@ func TestEntityDownloadFallback(t *testing.T) {
 
 	t.Run("preserves 401 for cookie refresh", func(t *testing.T) {
 		t.Setenv("Cookie", "session=abc")
-		_, _, ok := entityDownloadFallback(errors.New(`download failed: status=401 body="expired"`), raw)
+		_, _, ok := entityDownloadFallback(&statusError{Code: http.StatusUnauthorized, Body: "expired"}, raw)
 		if ok {
 			t.Fatal("status=401 must not fall back")
 		}
@@ -34,8 +35,7 @@ func TestEntityDownloadFallback(t *testing.T) {
 
 	t.Run("cookie path retries /file with Cookie", func(t *testing.T) {
 		t.Setenv("Cookie", "session=abc")
-		t.Setenv("cookie", "")
-		fileURL, forceBasic, ok := entityDownloadFallback(errors.New("status=503"), raw)
+		fileURL, forceBasic, ok := entityDownloadFallback(&statusError{Code: http.StatusServiceUnavailable}, raw)
 		if !ok {
 			t.Fatal("expected fallback")
 		}
@@ -49,8 +49,7 @@ func TestEntityDownloadFallback(t *testing.T) {
 
 	t.Run("no cookie uses Basic Auth", func(t *testing.T) {
 		t.Setenv("Cookie", "")
-		t.Setenv("cookie", "")
-		fileURL, forceBasic, ok := entityDownloadFallback(errors.New("status=503"), raw)
+		fileURL, forceBasic, ok := entityDownloadFallback(&statusError{Code: http.StatusServiceUnavailable}, raw)
 		if !ok {
 			t.Fatal("expected fallback")
 		}
@@ -64,7 +63,7 @@ func TestEntityDownloadFallback(t *testing.T) {
 
 	t.Run("non entity_download URL skips fallback", func(t *testing.T) {
 		_, _, ok := entityDownloadFallback(
-			errors.New("status=503"),
+			&statusError{Code: http.StatusServiceUnavailable},
 			"https://pe.example:9440/api/nutanix/v3/images/abc/file",
 		)
 		if ok {
@@ -82,6 +81,15 @@ func TestIsRetryable(t *testing.T) {
 	}
 	if !isRetryable(errBodyIdleTimeout) {
 		t.Fatal("body idle timeout must retry")
+	}
+	if !isRetryable(syscall.ECONNRESET) {
+		t.Fatal("ECONNRESET must retry")
+	}
+	if !isRetryable(&statusError{Code: http.StatusTooManyRequests}) {
+		t.Fatal("status 429 must retry")
+	}
+	if isRetryable(&statusError{Code: http.StatusUnauthorized}) {
+		t.Fatal("status 401 must not retry")
 	}
 	if isRetryable(nil) {
 		t.Fatal("nil must not retry")

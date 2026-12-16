@@ -103,11 +103,11 @@ func (h *downloadLeaseLocker) withLock(ctx context.Context, leaseKey string, wor
 			return fmt.Errorf("context canceled while waiting for download lease: %w", ctx.Err())
 		}
 		for slot := 0; slot < h.maxConcurrentHolders; slot++ {
-			lease, ok, err := h.tryAcquireSlot(ctx, leaseClient, holder, leaseKey, slot)
+			lease, err := h.tryAcquireSlot(ctx, leaseClient, holder, leaseKey, slot)
 			if err != nil {
 				return err
 			}
-			if ok {
+			if lease != nil {
 				log.Info("download lease acquired", "slot", slot, "key", leaseKey)
 				return h.execute(ctx, leaseClient, lease, leaseKey, slot, work)
 			}
@@ -122,17 +122,17 @@ func (h *downloadLeaseLocker) withLock(ctx context.Context, leaseKey string, wor
 }
 
 // tryAcquireSlot attempts to Create or take over one lease slot.
-// ok is false when the slot is held by someone else.
+// A nil lease means the slot is held by someone else.
 func (h *downloadLeaseLocker) tryAcquireSlot(
 	ctx context.Context,
 	leaseClient coordinationclientv1.LeaseInterface,
 	holder, leaseKey string,
 	slot int,
-) (lease *coordinationv1.Lease, ok bool, err error) {
+) (*coordinationv1.Lease, error) {
 	leaseDurationSec := int32(h.leaseDuration.Seconds())
 	leaseName := fmt.Sprintf("nutanix-http-%s-slot-%d", leaseKey, slot)
 	now := metav1.NewMicroTime(time.Now())
-	lease = &coordinationv1.Lease{
+	lease := &coordinationv1.Lease{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      leaseName,
 			Namespace: h.namespace,
@@ -146,22 +146,22 @@ func (h *downloadLeaseLocker) tryAcquireSlot(
 	}
 	created, err := leaseClient.Create(ctx, lease, metav1.CreateOptions{})
 	if err == nil {
-		return created, true, nil
+		return created, nil
 	}
 	if !apierrors.IsAlreadyExists(err) {
-		return nil, false, fmt.Errorf("create lease %s: %w", leaseName, err)
+		return nil, fmt.Errorf("create lease %s: %w", leaseName, err)
 	}
 	existing, getErr := leaseClient.Get(ctx, leaseName, metav1.GetOptions{})
 	if getErr != nil {
 		// Lost the race with a delete; try the next slot (or the
 		// outer retry) instead of tight-looping on this index.
 		if apierrors.IsNotFound(getErr) {
-			return nil, false, nil
+			return nil, nil //nolint:nilnil
 		}
-		return nil, false, fmt.Errorf("get lease %s: %w", leaseName, getErr)
+		return nil, fmt.Errorf("get lease %s: %w", leaseName, getErr)
 	}
 	if !h.expired(existing) {
-		return nil, false, nil
+		return nil, nil //nolint:nilnil
 	}
 	existing.Spec.HolderIdentity = &holder
 	now = metav1.NewMicroTime(time.Now())
@@ -170,11 +170,11 @@ func (h *downloadLeaseLocker) tryAcquireSlot(
 	updated, updateErr := leaseClient.Update(ctx, existing, metav1.UpdateOptions{})
 	if updateErr != nil {
 		if apierrors.IsConflict(updateErr) || apierrors.IsNotFound(updateErr) {
-			return nil, false, nil
+			return nil, nil //nolint:nilnil
 		}
-		return nil, false, fmt.Errorf("take over lease %s: %w", leaseName, updateErr)
+		return nil, fmt.Errorf("take over lease %s: %w", leaseName, updateErr)
 	}
-	return updated, true, nil
+	return updated, nil
 }
 
 func (h *downloadLeaseLocker) expired(lease *coordinationv1.Lease) bool {

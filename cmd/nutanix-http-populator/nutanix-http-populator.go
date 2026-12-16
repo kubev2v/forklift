@@ -4,7 +4,8 @@
 // Auth comes from the EnvFrom secret wired by the populator machinery:
 //   - Basic Auth: user + password (Prism Element /file)
 //   - Cookie header: Cookie env (Prism Central entity_download; also used if
-//     entity_download is rewritten to v3 /file on the same host)
+//     entity_download is rewritten to v3 /file on the same host). The Cookie
+//     value is the raw cookie string, not a "Cookie: …" header line.
 //
 // TLS: cacert env (mapped from ca.crt) and insecureSkipVerify.
 //
@@ -25,6 +26,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/kubev2v/forklift/pkg/metrics"
@@ -42,6 +44,17 @@ const (
 )
 
 var errBodyIdleTimeout = errors.New("download body idle timeout")
+
+// statusError is returned for non-200 Prism HTTP responses. Error() keeps the
+// status=NNN form so migration auth-failure detection can match the pod log.
+type statusError struct {
+	Code int
+	Body string
+}
+
+func (e *statusError) Error() string {
+	return fmt.Sprintf("download failed: status=%d body=%q", e.Code, e.Body)
+}
 
 type config struct {
 	volumePath           string
@@ -157,15 +170,18 @@ func download(ctx context.Context, cfg *config, progress *prometheus.GaugeVec) e
 // When a Cookie is present, /file keeps that Cookie — Prism Central Basic Auth
 // must not be sent to a Prism Element VIP.
 func entityDownloadFallback(err error, rawURL string) (fileURL string, forceBasic bool, ok bool) {
-	if err == nil || strings.Contains(err.Error(), "status=401") {
+	if err == nil {
+		return "", false, false
+	}
+	var se *statusError
+	if errors.As(err, &se) && se.Code == http.StatusUnauthorized {
 		return "", false, false
 	}
 	fileURL, ok = entityDownloadToV3FileURL(rawURL)
 	if !ok {
 		return "", false, false
 	}
-	forceBasic = os.Getenv("Cookie") == "" &&
-		!strings.HasPrefix(os.Getenv("cookie"), "Cookie: ")
+	forceBasic = os.Getenv("Cookie") == ""
 	return fileURL, forceBasic, true
 }
 
@@ -211,10 +227,6 @@ func applyDownloadAuth(req *http.Request, forceBasic bool) error {
 	if !forceBasic {
 		if cookie := os.Getenv("Cookie"); cookie != "" {
 			req.Header.Set("Cookie", cookie)
-			return nil
-		}
-		if header := os.Getenv("cookie"); strings.HasPrefix(header, "Cookie: ") {
-			req.Header.Set("Cookie", strings.TrimPrefix(header, "Cookie: "))
 			return nil
 		}
 	}
@@ -272,7 +284,7 @@ func downloadOnce(ctx context.Context, cfg *config, progress *prometheus.GaugeVe
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(
 			&idleReader{r: resp.Body, idle: httpBodyIdleTimeout}, 512))
-		return fmt.Errorf("download failed: status=%d body=%q", resp.StatusCode, string(body))
+		return &statusError{Code: resp.StatusCode, Body: string(body)}
 	}
 
 	file, err := openVolume(cfg.volumePath)
@@ -391,20 +403,23 @@ func isRetryable(err error) bool {
 	}
 	if errors.Is(err, io.ErrUnexpectedEOF) ||
 		errors.Is(err, errBodyIdleTimeout) ||
-		errors.Is(err, context.DeadlineExceeded) {
+		errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, net.ErrClosed) ||
+		errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, syscall.EPIPE) {
 		return true
+	}
+	var se *statusError
+	if errors.As(err, &se) {
+		return se.Code == http.StatusTooManyRequests || se.Code == http.StatusServiceUnavailable
 	}
 	var netErr net.Error
 	if errors.As(err, &netErr) && netErr.Timeout() {
 		return true
 	}
+	// Remaining transport strings are not always wrapped as typed errors.
 	s := err.Error()
-	return strings.Contains(s, "status=429") ||
-		strings.Contains(s, "status=503") ||
-		strings.Contains(s, "connection reset") ||
-		strings.Contains(s, "broken pipe") ||
-		strings.Contains(s, "Server closed idle connection") ||
-		strings.Contains(s, "use of closed network connection") ||
+	return strings.Contains(s, "Server closed idle connection") ||
 		strings.Contains(s, "timeout awaiting response headers")
 }
 
