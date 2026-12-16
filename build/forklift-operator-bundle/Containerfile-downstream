@@ -47,9 +47,9 @@ ARG UI_PLUGIN_IMAGE="registry.redhat.io/mtv-candidate/mtv-console-plugin-rhel9@s
 
 ARG VALIDATION_IMAGE="registry.redhat.io/mtv-candidate/mtv-validation-rhel9@sha256:db8646523543bc9b4d25dd8692878dab0882adea471d078670d54b7bfa7fbf4d"
 
-ARG VIRT_V2V_IMAGE="registry.redhat.io/mtv-candidate/mtv-virt-v2v-rhel10@sha256:380051c4d2202d488791a932db4544f5a252e1809ed522bb747cc9c80e0fcf9f"
+ARG VIRT_V2V_IMAGE="registry.redhat.io/mtv-candidate/mtv-virt-v2v-rhel10@sha256:98cf0ca06858cb732d5e3901930a82103b75e85b9fabeda9d1c7ba66753b9d22"
 
-ARG VIRT_V2V_IMAGE_RHEL9="registry.redhat.io/mtv-candidate/mtv-virt-v2v-rhel9kernel@sha256:dad14947090bc50a1b23c8a8b75aa30dca61a651145b8a8acadf82ba811ac421"
+ARG VIRT_V2V_IMAGE_RHEL9="registry.redhat.io/mtv-candidate/mtv-virt-v2v-rhel9kernel@sha256:066b1c8b5814bd1cc13ec45a95763b5928d06a7082e414bce981571e13b8c16b"
 
 ARG VSPHERE_COPY_OFFLOAD_POPULATOR_IMAGE="registry.redhat.io/mtv-candidate/mtv-vsphere-copy-offload-populator-rhel9@sha256:9825f539f841c3984f3a9ad1e1f052601a40da674b7236fc45c3c928e38552a7"
 
