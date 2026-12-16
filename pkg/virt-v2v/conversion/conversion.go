@@ -118,11 +118,14 @@ func (c *Conversion) addInspectorExtraArgs(cmd utils.CommandBuilder) {
 	}
 }
 
-// addNoFstrimUnlessXfsCompat passes --no-fstrim when the binary supports it
-// and XFS compatibility mode is not enabled. The --no-fstrim flag is a
-// RHEL-only downstream patch. upstream virt-v2v (CentOS/Fedora) lacks it.
-func (c *Conversion) addNoFstrimUnlessXfsCompat(cmd utils.CommandBuilder) {
-	if !c.XfsCompatibility && c.SupportsNoFstrim {
+// addNoFstrimUnlessRequested passes --no-fstrim when the binary supports it
+// and neither XFS compatibility mode nor an explicit fstrim request is set.
+// Omitting the flag lets virt-v2v trim guest filesystems, discarding unused
+// blocks (UNMAP) on the destination volumes — the way to reclaim space on
+// copy methods that copy every block (XCOPY offload). The --no-fstrim flag
+// is a RHEL-only downstream patch. upstream virt-v2v (CentOS/Fedora) lacks it.
+func (c *Conversion) addNoFstrimUnlessRequested(cmd utils.CommandBuilder) {
+	if !c.XfsCompatibility && !c.Fstrim && c.SupportsNoFstrim {
 		cmd.AddFlag("--no-fstrim")
 	}
 }
@@ -147,7 +150,7 @@ func (c *Conversion) RunInputInspection() error {
 	default:
 		return fmt.Errorf("unsupported migration source: %s", c.Source)
 	}
-	c.addNoFstrimUnlessXfsCompat(cmd)
+	c.addNoFstrimUnlessRequested(cmd)
 	c.addInspectorExtraArgs(cmd)
 	switch c.Source {
 	case config.OVA:
@@ -173,7 +176,7 @@ func (c *Conversion) RunVirtV2VInspection() error {
 	if err := c.addCommonArgs(v2vCmdBuilder); err != nil {
 		return err
 	}
-	c.addNoFstrimUnlessXfsCompat(v2vCmdBuilder)
+	c.addNoFstrimUnlessRequested(v2vCmdBuilder)
 	c.addInspectorExtraArgs(v2vCmdBuilder)
 	for _, disk := range c.Disks {
 		v2vCmdBuilder.AddPositional(disk.Link)
@@ -193,7 +196,7 @@ func (c *Conversion) RunVirtV2vInPlace(osinfo *utils.InspectionOS) error {
 	if err != nil {
 		return err
 	}
-	c.addNoFstrimUnlessXfsCompat(v2vCmdBuilder)
+	c.addNoFstrimUnlessRequested(v2vCmdBuilder)
 	c.addConversionExtraArgs(v2vCmdBuilder)
 	if osinfo != nil {
 		if err := customize.NewCustomize(c.AppConfig, nil, *osinfo).AppendConversionArgs(v2vCmdBuilder); err != nil {
@@ -224,7 +227,7 @@ func (c *Conversion) RunVirtV2vInPlaceDisk(osinfo *utils.InspectionOS) error {
 	if err != nil {
 		return err
 	}
-	c.addNoFstrimUnlessXfsCompat(v2vCmdBuilder)
+	c.addNoFstrimUnlessRequested(v2vCmdBuilder)
 	c.addConversionExtraArgs(v2vCmdBuilder)
 	if osinfo != nil {
 		if err := customize.NewCustomize(c.AppConfig, nil, *osinfo).AppendConversionArgs(v2vCmdBuilder); err != nil {
@@ -357,7 +360,7 @@ func (c *Conversion) addVirtV2vVsphereInspectionConnectionArgs(cmd utils.Command
 			cmd.AddArg("-io", fmt.Sprintf("vddk-config=%s", c.VddkConfFile))
 		}
 	}
-	c.addNoFstrimUnlessXfsCompat(cmd)
+	c.addNoFstrimUnlessRequested(cmd)
 	return nil
 }
 

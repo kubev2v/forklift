@@ -45,6 +45,7 @@ type PodConfig struct {
 	TargetNamespace            string
 	Image                      string
 	XfsCompatibility           bool
+	Fstrim                     bool
 	ConversionTempStorageClass string
 	ConversionTempStorageSize  string
 	TransferNetwork            *core.ObjectReference
@@ -108,6 +109,7 @@ func PodConfigFromSpec(conversion *api.Conversion) PodConfig {
 		TargetNamespace:  ns,
 		Image:            conversion.Spec.Image,
 		XfsCompatibility: conversion.Spec.XfsCompatibility,
+		Fstrim:           conversion.Spec.Fstrim,
 		VDDKImage:        conversion.Spec.VDDKImage,
 		LocalMigration:   conversion.Spec.LocalMigration,
 	}
@@ -155,6 +157,7 @@ func PodConfigFromPlan(p *api.Plan) PodConfig {
 		TargetNamespace:            p.Spec.TargetNamespace,
 		Image:                      p.Spec.VirtV2vImage,
 		XfsCompatibility:           p.Spec.XfsCompatibility,
+		Fstrim:                     p.Spec.Fstrim,
 		ConversionTempStorageClass: p.Spec.ConversionTempStorageClass,
 		ConversionTempStorageSize:  p.Spec.ConversionTempStorageSize,
 		TransferNetwork:            p.Spec.TransferNetwork,

@@ -46,6 +46,7 @@ const (
 	EnvSelinuxRelabelExcludeName        = "V2V_selinuxRelabelExclude"
 	EnvXfsCompatibilityName             = "V2V_xfsCompatibility"
 	EnvXfsRepairIgnoreName              = "V2V_xfsRepairIgnore"
+	EnvFstrimName                       = "V2V_fstrim"
 	EnvOverlayEnabledName               = "V2V_overlayEnabled"
 	EnvExcludeDiskBusAddressesName      = "V2V_excludeDiskBusAddresses"
 	EnvSplitVirtCustomizeName           = "V2V_splitVirtCustomize"
@@ -139,6 +140,9 @@ type AppConfig struct {
 	SelinuxRelabelExclude []string
 	// V2V_xfsCompatibility — use XFS-capable virt-v2v; omit --no-fstrim when true
 	XfsCompatibility bool
+	// V2V_fstrim — omit --no-fstrim so virt-v2v trims guest filesystems,
+	// discarding unused blocks (UNMAP) on the destination volumes
+	Fstrim bool
 	// SupportsNoFstrim is true when the virt-v2v binary supports --no-fstrim
 	// (RHEL-only downstream patch. upstream CentOS/Fedora builds lack this flag)
 	SupportsNoFstrim bool
@@ -208,6 +212,7 @@ func (s *AppConfig) Load() (err error) {
 	excludeDirs := stringSliceFlag(s.getSelinuxRelabelExclude())
 	flag.Var(&excludeDirs, "selinux-relabel-exclude", "Exclude guest directory from SELinux relabeling (repeatable)")
 	flag.BoolVar(&s.XfsCompatibility, "xfs-compatibility", s.getEnvBool(EnvXfsCompatibilityName, false), "XFS compatibility mode: do not pass --no-fstrim to virt-v2v")
+	flag.BoolVar(&s.Fstrim, "fstrim", s.getEnvBool(EnvFstrimName, false), "Run fstrim on guest filesystems during conversion (do not pass --no-fstrim to virt-v2v)")
 	s.RemoteInspectionDisks = s.getRemoteInspectionDisks()
 	s.NbdDisks = s.getNbdDisks()
 	flag.Parse()
