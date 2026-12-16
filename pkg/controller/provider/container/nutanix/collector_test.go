@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -576,5 +577,157 @@ func TestVMs_NoChangesWhenSourceUnchanged(t *testing.T) {
 	}
 	if len(vms) != 1 {
 		t.Fatalf("Expected 1 VM, got %d", len(vms))
+	}
+}
+
+// vmWithNICsEntity builds a VM entity with the given power state whose NICs
+// report the IP addresses in ips, keyed by MAC address. A MAC mapped to no
+// addresses reports an empty ip_endpoint_list, as Prism does for a NIC whose
+// learned address it has dropped.
+func vmWithNICsEntity(uuid, powerState string, ips map[string][]string) map[string]interface{} {
+	var specNICs, statusNICs []interface{}
+	for mac, addresses := range ips {
+		endpoints := []interface{}{}
+		for _, ip := range addresses {
+			endpoints = append(endpoints, map[string]interface{}{"ip": ip, "type": "LEARNED"})
+		}
+		specNICs = append(specNICs, map[string]interface{}{
+			"mac_address":      mac,
+			"subnet_reference": map[string]interface{}{"uuid": "subnet-1"},
+		})
+		statusNICs = append(statusNICs, map[string]interface{}{
+			"mac_address":      mac,
+			"ip_endpoint_list": endpoints,
+		})
+	}
+	return map[string]interface{}{
+		"metadata": map[string]interface{}{"uuid": uuid},
+		"spec": map[string]interface{}{
+			"name":      uuid,
+			"resources": map[string]interface{}{"nic_list": specNICs},
+		},
+		"status": map[string]interface{}{
+			"resources": map[string]interface{}{
+				"power_state": powerState,
+				"nic_list":    statusNICs,
+			},
+		},
+	}
+}
+
+// collectVMIPs runs one VM collection cycle and returns each NIC's IP
+// addresses for the given VM, keyed by MAC address.
+func collectVMIPs(t *testing.T, collector *Collector, db libmodel.DB, id string) map[string][]string {
+	t.Helper()
+	if err := collector.vms(); err != nil {
+		t.Fatalf("Unexpected error collecting VMs: %v", err)
+	}
+	vm := &model.VM{Base: model.Base{ID: id}}
+	if err := db.Get(vm); err != nil {
+		t.Fatalf("Unexpected error getting VM %s: %v", id, err)
+	}
+	ips := map[string][]string{}
+	for _, nic := range vm.NICs {
+		ips[nic.MACAddress] = nic.IPAddresses
+	}
+	return ips
+}
+
+func TestVMs_KeepsLastKnownIPsAfterPowerOff(t *testing.T) {
+	url, setEntities, closeServer := entityServer(t)
+	defer closeServer()
+	collector, db := newTestCollector(t, url)
+
+	setEntities([]map[string]interface{}{vmWithNICsEntity("vm-1", "ON", map[string][]string{
+		"50:6b:8d:83:c1:22": {"10.37.160.184"},
+		"50:6b:8d:de:00:81": {"192.168.10.19"},
+	})})
+	collectVMIPs(t, collector, db, "vm-1")
+
+	// Powered off: Prism drops the learned address of the first NIC only.
+	setEntities([]map[string]interface{}{vmWithNICsEntity("vm-1", "OFF", map[string][]string{
+		"50:6b:8d:83:c1:22": nil,
+		"50:6b:8d:de:00:81": {"192.168.10.19"},
+	})})
+	got := collectVMIPs(t, collector, db, "vm-1")
+	if want := []string{"10.37.160.184"}; !slices.Equal(got["50:6b:8d:83:c1:22"], want) {
+		t.Errorf("first NIC IPs = %v, want %v", got["50:6b:8d:83:c1:22"], want)
+	}
+	if want := []string{"192.168.10.19"}; !slices.Equal(got["50:6b:8d:de:00:81"], want) {
+		t.Errorf("second NIC IPs = %v, want %v", got["50:6b:8d:de:00:81"], want)
+	}
+
+	// Still kept on a later cycle while the VM stays off.
+	got = collectVMIPs(t, collector, db, "vm-1")
+	if want := []string{"10.37.160.184"}; !slices.Equal(got["50:6b:8d:83:c1:22"], want) {
+		t.Errorf("first NIC IPs on second off cycle = %v, want %v", got["50:6b:8d:83:c1:22"], want)
+	}
+}
+
+func TestVMs_RunningVMReplacesLastKnownIPs(t *testing.T) {
+	url, setEntities, closeServer := entityServer(t)
+	defer closeServer()
+	collector, db := newTestCollector(t, url)
+	const mac = "50:6b:8d:83:c1:22"
+
+	setEntities([]map[string]interface{}{vmWithNICsEntity("vm-1", "ON", map[string][]string{mac: {"10.37.160.184"}})})
+	collectVMIPs(t, collector, db, "vm-1")
+	setEntities([]map[string]interface{}{vmWithNICsEntity("vm-1", "OFF", map[string][]string{mac: nil})})
+	collectVMIPs(t, collector, db, "vm-1")
+
+	// Powered on with a new lease: the new address replaces the old one.
+	setEntities([]map[string]interface{}{vmWithNICsEntity("vm-1", "ON", map[string][]string{mac: {"10.37.160.200"}})})
+	if got, want := collectVMIPs(t, collector, db, "vm-1")[mac], []string{"10.37.160.200"}; !slices.Equal(got, want) {
+		t.Errorf("IPs after power on = %v, want %v", got, want)
+	}
+
+	// Running without an address: nothing is kept.
+	setEntities([]map[string]interface{}{vmWithNICsEntity("vm-1", "ON", map[string][]string{mac: nil})})
+	if got := collectVMIPs(t, collector, db, "vm-1")[mac]; len(got) != 0 {
+		t.Errorf("IPs for running VM without addresses = %v, want none", got)
+	}
+}
+
+func TestVMs_DoesNotInventIPs(t *testing.T) {
+	url, setEntities, closeServer := entityServer(t)
+	defer closeServer()
+	collector, db := newTestCollector(t, url)
+
+	// First seen while off: there is nothing to keep.
+	setEntities([]map[string]interface{}{vmWithNICsEntity("vm-1", "OFF", map[string][]string{
+		"50:6b:8d:83:c1:22": nil,
+	})})
+	if got := collectVMIPs(t, collector, db, "vm-1")["50:6b:8d:83:c1:22"]; len(got) != 0 {
+		t.Errorf("IPs for VM first seen off = %v, want none", got)
+	}
+
+	// A NIC never gets another NIC's addresses.
+	setEntities([]map[string]interface{}{vmWithNICsEntity("vm-2", "ON", map[string][]string{
+		"50:6b:8d:83:c1:22": {"10.37.160.184"},
+		"50:6b:8d:de:00:81": nil,
+	})})
+	collectVMIPs(t, collector, db, "vm-2")
+	setEntities([]map[string]interface{}{vmWithNICsEntity("vm-2", "OFF", map[string][]string{
+		"50:6b:8d:83:c1:22": nil,
+		"50:6b:8d:de:00:81": nil,
+	})})
+	if got := collectVMIPs(t, collector, db, "vm-2")["50:6b:8d:de:00:81"]; len(got) != 0 {
+		t.Errorf("IPs for NIC that never had any = %v, want none", got)
+	}
+}
+
+func TestVMs_PoweredOffVMKeepsFreshIPs(t *testing.T) {
+	url, setEntities, closeServer := entityServer(t)
+	defer closeServer()
+	collector, db := newTestCollector(t, url)
+	const mac = "50:6b:8d:de:00:81"
+
+	setEntities([]map[string]interface{}{vmWithNICsEntity("vm-1", "ON", map[string][]string{mac: {"192.168.10.19"}})})
+	collectVMIPs(t, collector, db, "vm-1")
+
+	// Addresses Prism still reports while the VM is off take precedence.
+	setEntities([]map[string]interface{}{vmWithNICsEntity("vm-1", "OFF", map[string][]string{mac: {"192.168.10.20"}})})
+	if got, want := collectVMIPs(t, collector, db, "vm-1")[mac], []string{"192.168.10.20"}; !slices.Equal(got, want) {
+		t.Errorf("IPs = %v, want %v", got, want)
 	}
 }
