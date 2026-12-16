@@ -2,6 +2,7 @@
 
 # Global variables with default values
 V2V_MAP_FILE="${V2V_MAP_FILE:-/tmp/macToIP}"
+V2V_MAC_REMAP_FILE="${V2V_MAC_REMAP_FILE:-/tmp/macRemap}"
 V2V_POD_NETWORK_IPV6_MACS_FILE="${V2V_POD_NETWORK_IPV6_MACS_FILE:-/tmp/podNetworkIPv6MACs}"
 KVIRT_POD_IPV6_GW="fd10:0:2::1"
 NETWORK_SCRIPTS_DIR="${NETWORK_SCRIPTS_DIR:-/etc/sysconfig/network-scripts}"
@@ -336,16 +337,6 @@ fix_pod_network_ipv6() {
     done < "$V2V_POD_NETWORK_IPV6_MACS_FILE"
 }
 
-# Sanity checks
-# -------------
-
-# Check if mapping file does not exist
-if [ ! -f "$V2V_MAP_FILE" ]; then
-    fix_pod_network_ipv6
-    log "File $V2V_MAP_FILE does not exist. Exiting."
-    exit 0
-fi
-
 # Helper functions
 # ----------------
 
@@ -354,13 +345,47 @@ remove_quotes() {
     echo "$1" | tr -d '"' | tr -d "'" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'
 }
 
+# Look up new MAC for an old MAC from V2V_macRemap (old=new per line).
+# Lookup stays on the old MAC. Writes (HWADDR, udev ATTR, .link) use the new one.
+remap_mac() {
+    local want new
+    want=$(normalize_mac "$1")
+    if [ -z "$want" ] || [ ! -f "$V2V_MAC_REMAP_FILE" ]; then
+        echo "$1"
+        return
+    fi
+    while IFS='=' read -r old new || [ -n "$old" ]; do
+        [ -z "$old" ] && continue
+        if [ "$(normalize_mac "$old")" = "$want" ]; then
+            echo "$new"
+            return
+        fi
+    done < "$V2V_MAC_REMAP_FILE"
+    echo "$1"
+}
+
+# Rewrite binding MAC in ifcfg / NM keyfile from old to new when remapping.
+rewrite_profile_mac() {
+    local f="$1" old="$2" new="$3"
+    [ -z "$f" ] || [ -z "$old" ] || [ -z "$new" ] && return
+    [ "$(normalize_mac "$old")" = "$(normalize_mac "$new")" ] && return
+    if grep -qi '^HWADDR=' "$f" 2>/dev/null; then
+        sed -i "s/^HWADDR=.*/HWADDR=${new}/I" "$f"
+    fi
+    if grep -qi '^mac-address=' "$f" 2>/dev/null; then
+        sed -i "s/^mac-address=.*/mac-address=${new}/I" "$f"
+    fi
+}
+
 # Validate MAC address and IPv4 address and extract them
 extract_mac_ip() {
     S_HW=""
     S_IP=""
+    S_HW_WRITE=""
     if echo "$1" | grep -qE '^([0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}):ip:([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}).*$'; then
         S_HW=$(echo "$1" | sed -nE 's/^([0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}):ip:.*$/\1/p')
         S_IP=$(echo "$1" | sed -nE 's/^.*:ip:([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}).*$/\1/p')
+        S_HW_WRITE=$(remap_mac "$S_HW")
     fi
 }
 
@@ -427,7 +452,7 @@ udev_from_wicked() {
             continue
         fi
 
-        echo "SUBSYSTEM==\"net\",ACTION==\"add\",ATTR{address}==\"$(remove_quotes "$S_HW")\",NAME=\"$(remove_quotes "$DEVICE")\""
+        echo "SUBSYSTEM==\"net\",ACTION==\"add\",ATTR{address}==\"$(remove_quotes "$S_HW_WRITE")\",NAME=\"$(remove_quotes "$DEVICE")\""
     done
 }
 
@@ -468,6 +493,7 @@ udev_from_ifcfg() {
             log "Info: no ifcfg config file found for $S_IP in $SCRIPTS_DIR."
             continue
         fi
+        rewrite_profile_mac "$IFCFG" "$S_HW" "$S_HW_WRITE"
 
         # Extract device name from ifcfg file
         # RHEL/CentOS: typically has DEVICE= or HWADDR= inside the file
@@ -483,7 +509,7 @@ udev_from_ifcfg() {
             continue
         fi
 
-        echo "SUBSYSTEM==\"net\",ACTION==\"add\",ATTR{address}==\"$(remove_quotes "$S_HW")\",NAME=\"$(remove_quotes "$DEVICE")\""
+        echo "SUBSYSTEM==\"net\",ACTION==\"add\",ATTR{address}==\"$(remove_quotes "$S_HW_WRITE")\",NAME=\"$(remove_quotes "$DEVICE")\""
     done
 }
 
@@ -516,6 +542,7 @@ udev_from_nm() {
             log "Info: no nm config file name found for $S_IP."
             continue
         fi
+        rewrite_profile_mac "$NM_FILE" "$S_HW" "$S_HW_WRITE"
 
         # Extract the DEVICE (interface name) from the matching file
         DEVICE=$(grep '^interface-name=' "$NM_FILE" | cut -d'=' -f2)
@@ -524,7 +551,7 @@ udev_from_nm() {
             continue
         fi
 
-        echo "SUBSYSTEM==\"net\",ACTION==\"add\",ATTR{address}==\"$(remove_quotes "$S_HW")\",NAME=\"$(remove_quotes "$DEVICE")\""
+        echo "SUBSYSTEM==\"net\",ACTION==\"add\",ATTR{address}==\"$(remove_quotes "$S_HW_WRITE")\",NAME=\"$(remove_quotes "$DEVICE")\""
     done
 }
 
@@ -611,7 +638,7 @@ udev_from_nm_dhcp_lease() {
             continue
         fi
 
-        echo "SUBSYSTEM==\"net\",ACTION==\"add\",ATTR{address}==\"$(remove_quotes "$S_HW")\",NAME=\"$(remove_quotes "$DEVICE")\""
+        echo "SUBSYSTEM==\"net\",ACTION==\"add\",ATTR{address}==\"$(remove_quotes "$S_HW_WRITE")\",NAME=\"$(remove_quotes "$DEVICE")\""
     done < "$V2V_MAP_FILE"
 }
 
@@ -706,7 +733,7 @@ udev_from_dhclient_lease() {
             continue
         fi
 
-        echo "SUBSYSTEM==\"net\",ACTION==\"add\",ATTR{address}==\"$(remove_quotes "$S_HW")\",NAME=\"$(remove_quotes "$DEVICE")\""
+        echo "SUBSYSTEM==\"net\",ACTION==\"add\",ATTR{address}==\"$(remove_quotes "$S_HW_WRITE")\",NAME=\"$(remove_quotes "$DEVICE")\""
     done < "$V2V_MAP_FILE"
 }
 
@@ -785,7 +812,7 @@ udev_from_netplan() {
         fi
 
         # Create the udev rule based on the extracted MAC address and interface name
-        echo "SUBSYSTEM==\"net\",ACTION==\"add\",ATTR{address}==\"$(remove_quotes "$S_HW")\",NAME=\"$(remove_quotes "$interface_name")\""
+        echo "SUBSYSTEM==\"net\",ACTION==\"add\",ATTR{address}==\"$(remove_quotes "$S_HW_WRITE")\",NAME=\"$(remove_quotes "$interface_name")\""
     done
 }
 
@@ -836,7 +863,7 @@ udev_from_ifquery() {
         fi
 
         # Create the udev rule based on the extracted MAC address and interface name
-        echo "SUBSYSTEM==\"net\",ACTION==\"add\",ATTR{address}==\"$(remove_quotes "$S_HW")\",NAME=\"$(remove_quotes "$interface_name")\""
+        echo "SUBSYSTEM==\"net\",ACTION==\"add\",ATTR{address}==\"$(remove_quotes "$S_HW_WRITE")\",NAME=\"$(remove_quotes "$interface_name")\""
     done
 }
 
@@ -872,6 +899,7 @@ generate_link_files() {
         if [ -z "$NM_FILE" ]; then
             continue
         fi
+        rewrite_profile_mac "$NM_FILE" "$S_HW" "$S_HW_WRITE"
 
         # Read the interface name the connection is bound to.
         local DEVICE
@@ -881,7 +909,7 @@ generate_link_files() {
         fi
 
         local MAC_LOWER
-        MAC_LOWER=$(echo "$S_HW" | tr 'A-F' 'a-f')
+        MAC_LOWER=$(echo "$S_HW_WRITE" | tr 'A-F' 'a-f')
 
         # Create the target directory only when the first .link file is needed.
         if [ "$CREATED" = false ]; then
@@ -947,6 +975,70 @@ filter_existing_udev_rules() {
     done
 }
 
+# When regenerateNicMacAddress is set without preserveStaticIPs there is no
+# macToIP map, but /tmp/macRemap is still uploaded. Rewrite guest NIC bindings
+# (HWADDR / mac-address) and emit udev + .link rules from old=new pairs alone.
+apply_mac_remap_only() {
+    if [ ! -f "$V2V_MAC_REMAP_FILE" ]; then
+        log "No $V2V_MAC_REMAP_FILE; nothing to remap without $V2V_MAP_FILE."
+        return 0
+    fi
+
+    mkdir -p "$(dirname "$UDEV_RULES_FILE")"
+    local old new DEVICE IFCFG NM_FILE MAC_LOWER LINK_FILE rules=""
+    while IFS='=' read -r old new || [ -n "$old" ]; do
+        old=$(echo "$old" | tr -d '[:space:]')
+        new=$(echo "$new" | tr -d '[:space:]')
+        [ -z "$old" ] || [ -z "$new" ] && continue
+
+        DEVICE=""
+        if [ -d "$NETWORK_SCRIPTS_DIR" ] || [ -d "$NETWORK_SCRIPTS_DIR_SUSE" ]; then
+            local SCRIPTS_DIR="$NETWORK_SCRIPTS_DIR"
+            [ -d "$NETWORK_SCRIPTS_DIR" ] || SCRIPTS_DIR="$NETWORK_SCRIPTS_DIR_SUSE"
+            for IFCFG in "$SCRIPTS_DIR"/ifcfg-*; do
+                [ -f "$IFCFG" ] || continue
+                case "$(basename "$IFCFG")" in ifcfg-lo|*.bak|*.orig|*~) continue ;; esac
+                [ "$(ifcfg_mac "$IFCFG")" = "$(normalize_mac "$old")" ] || continue
+                rewrite_profile_mac "$IFCFG" "$old" "$new"
+                DEVICE=$(get_device_from_ifcfg "$IFCFG" "$new")
+                [ -n "$DEVICE" ] || DEVICE=$(basename "$IFCFG" | sed 's/^ifcfg-//')
+                break
+            done
+        fi
+        if [ -z "$DEVICE" ] && [ -d "$NETWORK_CONNECTIONS_DIR" ]; then
+            for NM_FILE in "$NETWORK_CONNECTIONS_DIR"/*.nmconnection; do
+                [ -f "$NM_FILE" ] || continue
+                [ "$(nmconnection_mac "$NM_FILE")" = "$(normalize_mac "$old")" ] || continue
+                rewrite_profile_mac "$NM_FILE" "$old" "$new"
+                DEVICE=$(grep '^interface-name=' "$NM_FILE" | cut -d'=' -f2)
+                break
+            done
+        fi
+        [ -z "$DEVICE" ] || [ "$DEVICE" = "lo" ] && continue
+
+        rules="${rules}SUBSYSTEM==\"net\",ACTION==\"add\",ATTR{address}==\"$(remove_quotes "$new")\",NAME=\"$(remove_quotes "$DEVICE")\"
+"
+        MAC_LOWER=$(echo "$new" | tr 'A-F' 'a-f')
+        if [ -d "$NETWORK_CONNECTIONS_DIR" ]; then
+            mkdir -p "$SYSTEMD_LINK_DIR"
+            LINK_FILE="$SYSTEMD_LINK_DIR/10-v2v-${DEVICE}.link"
+            printf '[Match]\nMACAddress=%s\n\n[Link]\nName=%s\n' "$MAC_LOWER" "$DEVICE" > "$LINK_FILE"
+            log "Created $LINK_FILE: $MAC_LOWER -> $DEVICE"
+        fi
+    done < "$V2V_MAC_REMAP_FILE"
+
+    if [ -n "$rules" ]; then
+        rules=$(printf '%s' "$rules" | check_dupe_hws | filter_existing_udev_rules)
+        if [ -n "$rules" ]; then
+            if [ -s "$UDEV_RULES_FILE" ] && [ "$(tail -c1 "$UDEV_RULES_FILE")" != "" ]; then
+                printf '\n' >> "$UDEV_RULES_FILE"
+            fi
+            printf '%s\n' "$rules" >> "$UDEV_RULES_FILE"
+            log "Wrote udev rules to $UDEV_RULES_FILE"
+        fi
+    fi
+}
+
 # Create udev rules check for duplicates and write them to udev file
 main() {
     mkdir -p "$(dirname "$UDEV_RULES_FILE")"
@@ -979,6 +1071,13 @@ main() {
 
     generate_link_files
 }
+
+if [ ! -f "$V2V_MAP_FILE" ]; then
+    apply_mac_remap_only
+    fix_pod_network_ipv6
+    log "File $V2V_MAP_FILE does not exist. Exiting."
+    exit 0
+fi
 
 main
 fix_pod_network_ipv6

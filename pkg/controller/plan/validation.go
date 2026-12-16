@@ -133,6 +133,12 @@ const (
 	// PreCopyRequiresBlockStorage (Critical) blocks Hyper-V preCopySourceDisks when a mapped
 	// destination StorageClass has no Block claim property on its CDI StorageProfile.
 	PreCopyRequiresBlockStorage = "PreCopyRequiresBlockStorage"
+	// NicMacAddressFlagsConflict (Critical) blocks when both skipNicMacAddress
+	// and regenerateNicMacAddress are set on the plan.
+	NicMacAddressFlagsConflict = "NicMacAddressFlagsConflict"
+	// RegenerateNicMacRequiresConversion (Critical) blocks regenerateNicMacAddress
+	// with skipGuestConversion (RawCopy) because guest remap needs conversion.
+	RegenerateNicMacRequiresConversion = "RegenerateNicMacRequiresConversion"
 )
 
 // Categories
@@ -202,6 +208,9 @@ func (r *Reconciler) validate(plan *api.Plan) error {
 	if err = r.validateTargetNamespace(plan); err != nil {
 		return err
 	}
+
+	r.validateNicMacAddressFlags(plan)
+	r.validateRegenerateNicMacAddress(plan)
 
 	if err = r.validateNetworkMap(plan); err != nil {
 		return err
@@ -700,6 +709,32 @@ func (r *Reconciler) validateTargetNamespace(plan *api.Plan) (err error) {
 		plan.Status.SetCondition(newCnd)
 	}
 	return
+}
+
+// validateNicMacAddressFlags rejects skipNicMacAddress combined with regenerateNicMacAddress.
+func (r *Reconciler) validateNicMacAddressFlags(plan *api.Plan) {
+	if plan.Spec.SkipNicMacAddress && plan.Spec.RegenerateNicMacAddress {
+		plan.Status.SetCondition(libcnd.Condition{
+			Type:     NicMacAddressFlagsConflict,
+			Status:   True,
+			Category: Critical,
+			Reason:   NotValid,
+			Message:  "skipNicMacAddress and regenerateNicMacAddress are mutually exclusive.",
+		})
+	}
+}
+
+// validateRegenerateNicMacAddress rejects RawCopy with regenerateNicMacAddress.
+func (r *Reconciler) validateRegenerateNicMacAddress(plan *api.Plan) {
+	if plan.Spec.RegenerateNicMacAddress && plan.Spec.SkipGuestConversion {
+		plan.Status.SetCondition(libcnd.Condition{
+			Type:     RegenerateNicMacRequiresConversion,
+			Status:   True,
+			Category: Critical,
+			Reason:   NotValid,
+			Message:  "regenerateNicMacAddress requires guest conversion and cannot be used with skipGuestConversion.",
+		})
+	}
 }
 
 // Validate unsupported User Defined Network configurations in the destination namespace.

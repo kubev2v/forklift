@@ -80,9 +80,12 @@ func (c *Conversion) addCommonArgs(cmd utils.CommandBuilder) error {
 		cmd.AddArg("--smp", fmt.Sprintf("%d", c.Smp))
 	}
 
-	// Add the mapping to the virt-v2v, used mainly in the windows when migrating VMs with static IP
+	// Add the mapping to the virt-v2v, used mainly in the windows when migrating VMs with static IP.
+	// When V2V_macRemap is set, rewrite --mac keys to the regenerated MACs so virt-v2v's
+	// built-in network-configure matches the live adapters (MTV complementary scripts
+	// already remap via customize).
 	if c.StaticIPs != "" {
-		for _, mac := range strings.Split(c.StaticIPs, "_") {
+		for _, mac := range strings.Split(remapStaticIPs(c.StaticIPs, c.MacRemap), "_") {
 			cmd.AddArg("--mac", mac)
 		}
 	}
@@ -725,4 +728,37 @@ func (c *Conversion) updateDiskSourcesToNbd(domainXML string) (string, error) {
 		return "", fmt.Errorf("failed to marshal modified domain XML: %w", err)
 	}
 	return modifiedXML, nil
+}
+
+// remapStaticIPs rewrites MAC prefixes in V2V_staticIPs segments using V2V_macRemap
+// (old=new pairs). Segments without a matching remap are left unchanged.
+func remapStaticIPs(staticIPs, macRemap string) string {
+	if staticIPs == "" || macRemap == "" {
+		return staticIPs
+	}
+	remap := map[string]string{}
+	for _, part := range strings.Split(macRemap, ",") {
+		old, neu, ok := strings.Cut(strings.TrimSpace(part), "=")
+		if !ok || old == "" || neu == "" {
+			continue
+		}
+		remap[strings.ToLower(strings.TrimSpace(old))] = strings.ToLower(strings.TrimSpace(neu))
+	}
+	if len(remap) == 0 {
+		return staticIPs
+	}
+	var out []string
+	for _, segment := range strings.Split(staticIPs, "_") {
+		mac, rest, ok := strings.Cut(segment, ":ip:")
+		if !ok {
+			out = append(out, segment)
+			continue
+		}
+		if neu, hit := remap[strings.ToLower(mac)]; hit {
+			out = append(out, neu+":ip:"+rest)
+			continue
+		}
+		out = append(out, segment)
+	}
+	return strings.Join(out, "_")
 }

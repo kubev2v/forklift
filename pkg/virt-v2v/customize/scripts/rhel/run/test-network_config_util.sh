@@ -317,6 +317,39 @@ else
 fi
 rm -rf "$POD_IPV6_DIR"
 
+header "Remap-only: rewrite HWADDR without macToIP"
+REMAP_ONLY_DIR=$(mktemp -d --suffix="-remap-only-test")
+mkdir -p "$REMAP_ONLY_DIR/network-scripts"
+echo "00:50:56:b4:de:42=26:93:a9:0e:1e:42" > "$REMAP_ONLY_DIR/macRemap"
+cat > "$REMAP_ONLY_DIR/network-scripts/ifcfg-ens224" <<'EOF'
+TYPE=Ethernet
+BOOTPROTO=none
+ONBOOT=yes
+DEVICE=ens224
+HWADDR=00:50:56:b4:de:42
+IPADDR=192.168.24.94
+EOF
+(
+  export V2V_MAP_FILE="$REMAP_ONLY_DIR/no-macToIP"
+  export V2V_MAC_REMAP_FILE="$REMAP_ONLY_DIR/macRemap"
+  export V2V_POD_NETWORK_IPV6_MACS_FILE="$REMAP_ONLY_DIR/no-pod-macs"
+  export NETWORK_SCRIPTS_DIR="$REMAP_ONLY_DIR/network-scripts"
+  export NETWORK_SCRIPTS_DIR_SUSE="$REMAP_ONLY_DIR/ns-suse-absent"
+  export NETWORK_CONNECTIONS_DIR="$REMAP_ONLY_DIR/nm-absent"
+  export UDEV_RULES_FILE="$REMAP_ONLY_DIR/70-persistent-net.rules"
+  export SYSTEMD_LINK_DIR="$REMAP_ONLY_DIR/systemd-network"
+  . "${SCRIPT_DIR}/network_config_util.sh"
+) >/dev/null 2>&1 || true
+if grep -qi '^HWADDR=26:93:a9:0e:1e:42' "$REMAP_ONLY_DIR/network-scripts/ifcfg-ens224" \
+    && grep -q 'ATTR{address}=="26:93:a9:0e:1e:42"' "$REMAP_ONLY_DIR/70-persistent-net.rules"; then
+    PASS "remap-only rewrote HWADDR and udev without macToIP"
+else
+    echo "--- ifcfg ---"; cat "$REMAP_ONLY_DIR/network-scripts/ifcfg-ens224"
+    echo "--- udev ---"; cat "$REMAP_ONLY_DIR/70-persistent-net.rules" 2>/dev/null || echo "(missing)"
+    FAIL "remap-only did not rewrite guest NIC MAC"
+fi
+rm -rf "$REMAP_ONLY_DIR"
+
 PASS "All Pod and pass/fail tests behaved as expected."
 
 # Test systems using systemd (expected to fail — pre-existing)

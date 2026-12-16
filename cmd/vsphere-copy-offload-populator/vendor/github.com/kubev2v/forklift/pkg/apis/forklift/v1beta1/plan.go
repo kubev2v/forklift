@@ -153,8 +153,16 @@ type PlanSpec struct {
 	// - false (default): copy the source MAC when one is available and the
 	//   destination network allows it
 	// - true: do not set macAddress. KubeVirt assigns a MAC
+	// Mutually exclusive with regenerateNicMacAddress.
 	// +optional
 	SkipNicMacAddress bool `json:"skipNicMacAddress,omitempty"`
+	// RegenerateNicMacAddress, when true, makes MTV generate a new LAA MAC per
+	// NIC before conversion, pin it on the target VM, and remap static-IP /
+	// guest NIC config from the source MAC to the new MAC.
+	// Mutually exclusive with skipNicMacAddress.
+	// Supported for providers that preserve source NIC MACs / static IPs.
+	// +optional
+	RegenerateNicMacAddress bool `json:"regenerateNicMacAddress,omitempty"`
 	// SkipNicPciAddress controls whether the source NIC PCI address is copied
 	// onto the target VM interface.
 	// Only applicable to vSphere sources. Ignored for other providers (EC2, Hyper-V, oVirt, OpenStack).

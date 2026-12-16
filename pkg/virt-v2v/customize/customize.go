@@ -186,6 +186,46 @@ func (c *Customize) addDisksToCustomize(cmdBuilder utils.CommandBuilder) {
 	}
 }
 
+// parseMacRemap parses V2V_macRemap "old=new,old2=new2" into a map keyed by
+// lower-case colon or dash normalized forms of the old MAC.
+func parseMacRemap(macRemap string) map[string]string {
+	if macRemap == "" {
+		return nil
+	}
+	out := make(map[string]string)
+	for _, part := range strings.Split(macRemap, ",") {
+		part = strings.TrimSpace(part)
+		old, neu, ok := strings.Cut(part, "=")
+		if !ok || old == "" || neu == "" {
+			continue
+		}
+		old = strings.ToLower(strings.TrimSpace(old))
+		neu = strings.ToLower(strings.TrimSpace(neu))
+		out[old] = neu
+		out[strings.ReplaceAll(old, ":", "-")] = strings.ReplaceAll(neu, ":", "-")
+		out[strings.ReplaceAll(old, "-", ":")] = strings.ReplaceAll(neu, "-", ":")
+	}
+	return out
+}
+
+// applyMacRemapToConfigs replaces config MAC keys with regenerated MACs when present in remap.
+func applyMacRemapToConfigs(configs []IPConfig, remap map[string]string) []IPConfig {
+	if len(remap) == 0 {
+		return configs
+	}
+	for i := range configs {
+		mac := strings.ToLower(configs[i].MAC)
+		if neu, ok := remap[mac]; ok {
+			configs[i].MAC = neu
+			continue
+		}
+		if neu, ok := remap[strings.ReplaceAll(mac, "-", ":")]; ok {
+			configs[i].MAC = strings.ReplaceAll(neu, ":", "-")
+		}
+	}
+	return configs
+}
+
 // parseStaticIPConfigs parses the encoded V2V_staticIPs transport string
 // into typed []IPConfig grouped by MAC. Each MAC:ip:IP,GW,PREFIX[,DNS...]
 // segment becomes an IPEntry under its MAC.
@@ -257,11 +297,18 @@ func (c *Customize) renderIPv6PodGatewayScript(windowsScriptsPath string) error 
 		PodMACs []string
 	}
 
+	remap := parseMacRemap(c.appConfig.MacRemap)
 	var podMACs []string
 	if c.appConfig.PodNetworkIPv6MACs != "" {
 		podMACs = strings.Split(c.appConfig.PodNetworkIPv6MACs, ",")
 		for i := range podMACs {
 			podMACs[i] = strings.TrimSpace(podMACs[i])
+			mac := strings.ToLower(podMACs[i])
+			if neu, ok := remap[mac]; ok {
+				podMACs[i] = neu
+			} else if neu, ok := remap[strings.ReplaceAll(mac, "-", ":")]; ok {
+				podMACs[i] = neu
+			}
 		}
 	}
 
@@ -297,7 +344,7 @@ func renderTemplate(templatePath, outputPath, name string, data interface{}) err
 // injectComplementaryStaticIPTemplate renders the complementary-IP template
 // with secondary IPs only (primary IPs are handled by the main network config script).
 func (c *Customize) injectComplementaryStaticIPTemplate(templatePath, outputPath string) error {
-	allConfigs := parseStaticIPConfigs(c.appConfig.StaticIPs)
+	allConfigs := applyMacRemapToConfigs(parseStaticIPConfigs(c.appConfig.StaticIPs), parseMacRemap(c.appConfig.MacRemap))
 
 	var complementary []IPConfig
 	for _, cfg := range allConfigs {
@@ -311,8 +358,10 @@ func (c *Customize) injectComplementaryStaticIPTemplate(templatePath, outputPath
 
 // injectStaticIPTemplate renders the primary network config template with
 // typed []IPConfig data parsed from the V2V_staticIPs transport string.
+// When V2V_macRemap is set, template MACs are the regenerated (new) values so
+// Windows firstboot matches the live adapter.
 func (c *Customize) injectStaticIPTemplate(templatePath, outputPath string) error {
-	configs := parseStaticIPConfigs(c.appConfig.StaticIPs)
+	configs := applyMacRemapToConfigs(parseStaticIPConfigs(c.appConfig.StaticIPs), parseMacRemap(c.appConfig.MacRemap))
 	return renderTemplate(templatePath, outputPath, "netConfigScript", configs)
 }
 
@@ -512,7 +561,35 @@ func (c *Customize) handleStaticIPConfiguration(cmdBuilder utils.CommandBuilder)
 		}
 		cmdBuilder.AddArg(UploadCmd, fmt.Sprintf("%s:/tmp/macToIP", macToIPFilePath))
 	}
+	if err := c.handleMacRemapFile(cmdBuilder); err != nil {
+		return err
+	}
 
+	return nil
+}
+
+// handleMacRemapFile uploads V2V_macRemap as /tmp/macRemap (old=new per line)
+// for Linux customize scripts that look up by old MAC and write the new one.
+func (c *Customize) handleMacRemapFile(cmdBuilder utils.CommandBuilder) error {
+	if c.appConfig.MacRemap == "" {
+		return nil
+	}
+	var lines []string
+	for _, part := range strings.Split(c.appConfig.MacRemap, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		lines = append(lines, part)
+	}
+	if len(lines) == 0 {
+		return nil
+	}
+	path := filepath.Join(c.appConfig.Workdir, "macRemap")
+	if err := c.fileSystem.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0644); err != nil {
+		return fmt.Errorf("failed to write MAC remap file: %w", err)
+	}
+	cmdBuilder.AddArg(UploadCmd, fmt.Sprintf("%s:/tmp/macRemap", path))
 	return nil
 }
 
@@ -520,12 +597,22 @@ func (c *Customize) handlePodNetworkIPv6MACsFile(cmdBuilder utils.CommandBuilder
 	if c.appConfig.PodNetworkIPv6MACs == "" {
 		return nil
 	}
+	// Match Windows IPv6 template path: when regenerateNicMacAddress is set,
+	// upload regenerated MACs so Linux firstboot finds the live adapters.
+	remap := parseMacRemap(c.appConfig.MacRemap)
 	var lines []string
 	for _, mac := range strings.Split(c.appConfig.PodNetworkIPv6MACs, ",") {
 		mac = strings.TrimSpace(mac)
-		if mac != "" {
-			lines = append(lines, mac)
+		if mac == "" {
+			continue
 		}
+		key := strings.ToLower(mac)
+		if neu, ok := remap[key]; ok {
+			mac = neu
+		} else if neu, ok := remap[strings.ReplaceAll(key, "-", ":")]; ok {
+			mac = neu
+		}
+		lines = append(lines, mac)
 	}
 	if len(lines) == 0 {
 		return nil
