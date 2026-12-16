@@ -159,20 +159,12 @@ func (r *Client) SetCheckpoints(vmRef ref.Ref, precopies []planapi.Precopy, data
 		previous = precopies[n-2]
 	}
 
-	// Remap the stored vCenter MoRef to one the transfer client understands
-	// (often ESXi when Host CRs are present). Deep inspection still uses Precopy.Snapshot.
-	currentCheckpoint, err := r.checkpointIDForTransfer(vmRef, current.Snapshot, hosts)
-	if err != nil {
-		return err
-	}
-
 	r.Log.V(1).Info("SetCheckpoint",
 		"vmRef", vmRef,
 		"precopies", precopies,
 		"datavolumes", datavolumes,
 		"final", final,
 		"current", current.Snapshot,
-		"currentCheckpoint", currentCheckpoint,
 		"previous", previous.Snapshot)
 
 	changeIds := previous.DeltaMap()
@@ -180,7 +172,7 @@ func (r *Client) SetCheckpoints(vmRef ref.Ref, precopies []planapi.Precopy, data
 		dv := &datavolumes[i]
 		alreadyExists := false
 		for _, checkpoint := range dv.Spec.Checkpoints {
-			if checkpoint.Current == currentCheckpoint {
+			if checkpoint.Current == current.Snapshot {
 				r.Log.V(1).Info("Snapshot already exists in DataVolume checkpoints list", "vmRef", vmRef, "DataVolume", dv.Name, "checkpoints", dv.Spec.Checkpoints)
 				alreadyExists = true
 				break
@@ -188,7 +180,7 @@ func (r *Client) SetCheckpoints(vmRef ref.Ref, precopies []planapi.Precopy, data
 		}
 		if !alreadyExists {
 			dv.Spec.Checkpoints = append(dv.Spec.Checkpoints, cdi.DataVolumeCheckpoint{
-				Current:  currentCheckpoint,
+				Current:  current.Snapshot,
 				Previous: changeIds[dv.Spec.Source.VDDK.BackingFile],
 			})
 		}
@@ -599,23 +591,6 @@ func isSnapshotAbsentError(err error) bool {
 	msg := err.Error()
 	return msg == "no snapshots for this VM" ||
 		msg == fmt.Sprintf("snapshot %q not found", snapshotName)
-}
-
-// checkpointIDForTransfer remaps a stored precopy MoRef to one valid on the
-// transfer client (ESXi when a Host CR exists). Empty input is returned as-is.
-func (r *Client) checkpointIDForTransfer(vmRef ref.Ref, snapshot string, hosts util.HostsFunc) (string, error) {
-	if strings.TrimSpace(snapshot) == "" {
-		return snapshot, nil
-	}
-	vm, err := r.getVM(vmRef, hosts)
-	if err != nil {
-		return "", liberr.Wrap(err)
-	}
-	id, err := snapshotIDOnClient(vm, snapshot)
-	if err != nil {
-		return "", liberr.Wrap(err, "vmRef", vmRef.String(), "snapshot", snapshot)
-	}
-	return id, nil
 }
 
 // snapshotIDOnClient resolves snapshotId on vm's client. If the stored vCenter MoRef

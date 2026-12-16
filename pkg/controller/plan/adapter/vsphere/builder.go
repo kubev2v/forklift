@@ -1782,27 +1782,6 @@ func (r *Builder) PopulatorVolumes(vmRef ref.Ref, annotations map[string]string,
 
 	rdmMapped := r.rdmStorageMappings(dsMapIn, sortedDisks, naaPrefixes)
 
-	// Warm offload PVC markers must use the same checkpoint id CDI will see on
-	// the DataVolume (transfer-client MoRef when Host CRs are present).
-	warmCheckpoint := ""
-	if r.Plan.IsWarm() {
-		if v := r.getPlanVMStatus(vm); v != nil && v.Warm != nil && len(v.Warm.Precopies) > 0 {
-			warmCheckpoint = v.Warm.Precopies[len(v.Warm.Precopies)-1].Snapshot
-			if strings.TrimSpace(warmCheckpoint) != "" {
-				vsphereClient := &Client{Context: r.Context}
-				if err = vsphereClient.connect(); err != nil {
-					return
-				}
-				hostsFn := func() (map[string]*api.Host, error) { return r.hosts, nil }
-				warmCheckpoint, err = vsphereClient.checkpointIDForTransfer(vmRef, warmCheckpoint, hostsFn)
-				vsphereClient.Close()
-				if err != nil {
-					return
-				}
-			}
-		}
-	}
-
 	for i := range dsMapIn {
 		mapped := &dsMapIn[i]
 		sourceRef := mapped.Source
@@ -1960,12 +1939,14 @@ func (r *Builder) PopulatorVolumes(vmRef ref.Ref, annotations map[string]string,
 					pvc.Annotations[planbase.AnnPodPhase] = "Succeeded"
 					pvc.Annotations[planbase.AnnSource] = "vddk"
 
-					if warmCheckpoint != "" {
+					n := len(v.Warm.Precopies)
+					if n > 0 { // Should be 1 at this point
+						snapshot := v.Warm.Precopies[n-1].Snapshot
 						pvc.Annotations[planbase.AnnFinalCheckpoint] = "false"
-						pvc.Annotations[planbase.AnnCurrentCheckpoint] = warmCheckpoint
+						pvc.Annotations[planbase.AnnCurrentCheckpoint] = snapshot
 						pvc.Annotations[planbase.AnnPreviousCheckpoint] = ""
 
-						copied := fmt.Sprintf("%s.%s", planbase.AnnCheckpointsCopied, warmCheckpoint)
+						copied := fmt.Sprintf("%s.%s", planbase.AnnCheckpointsCopied, snapshot)
 						pvc.Annotations[copied] = "xcopy-initial-offload"                // Any value should work here
 						pvc.Annotations[planbase.AnnImportPod] = "xcopy-initial-offload" // Should match above
 					}
