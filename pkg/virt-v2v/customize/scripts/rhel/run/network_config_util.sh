@@ -813,6 +813,10 @@ udev_from_netplan() {
             continue
         fi
 
+        # Same as ifcfg/NM: rewrite netplan match MAC when remapping.
+        # Discard stdout so the interface key does not pollute udev rules.
+        rewrite_netplan_mac "$S_HW" "$S_HW_WRITE" >/dev/null
+
         # Create the udev rule based on the extracted MAC address and interface name
         echo "SUBSYSTEM==\"net\",ACTION==\"add\",ATTR{address}==\"$(remove_quotes "$S_HW_WRITE")\",NAME=\"$(remove_quotes "$interface_name")\""
     done
@@ -1111,6 +1115,11 @@ apply_mac_remap_only() {
 # Create udev rules check for duplicates and write them to udev file
 main() {
     mkdir -p "$(dirname "$UDEV_RULES_FILE")"
+
+    # With regenerateNicMacAddress + preserveStaticIPs, drop old-MAC udev rules
+    # before emitting remapped ones so filter_existing_udev_rules does not
+    # skip the new ATTR for an already-claimed NAME.
+    [ -f "$V2V_MAC_REMAP_FILE" ] && purge_udev_rules_for_old_macs
 
     new_rules=$(
         {
