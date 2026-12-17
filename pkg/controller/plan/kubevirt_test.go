@@ -28,6 +28,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/utils/ptr"
 	cnv "kubevirt.io/api/core/v1"
+	instancetypeapi "kubevirt.io/api/instancetype"
+	instancetype "kubevirt.io/api/instancetype/v1beta1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
@@ -2117,3 +2119,104 @@ type fakeDomainXMLBuilder struct {
 func (f *fakeDomainXMLBuilder) DomainXML(_ ref.Ref, _ []*v1.PersistentVolumeClaim) (string, error) {
 	return f.xml, nil
 }
+
+// preferenceBuilderStub is a base.Builder that only names preferences, used to
+// exercise preference resolution and fallback in KubeVirt.vmPreference.
+type preferenceBuilderStub struct {
+	planbase.Builder
+	name     string
+	fallback string
+}
+
+func (s *preferenceBuilderStub) PreferenceName(_ ref.Ref, _ *v1.ConfigMap) (string, error) {
+	return s.name, nil
+}
+
+func (s *preferenceBuilderStub) FallbackPreferenceName(_ ref.Ref) (string, error) {
+	return s.fallback, nil
+}
+
+// preferenceOnlyBuilderStub implements base.Builder without PreferenceFallback.
+type preferenceOnlyBuilderStub struct {
+	planbase.Builder
+	name string
+}
+
+func (s *preferenceOnlyBuilderStub) PreferenceName(_ ref.Ref, _ *v1.ConfigMap) (string, error) {
+	return s.name, nil
+}
+
+var _ = ginkgo.Describe("resolvePreference", func() {
+	newKubeVirt := func(clusterPreferences []string, builder adapter.Builder) *KubeVirt {
+		scheme := runtime.NewScheme()
+		Expect(instancetype.AddToScheme(scheme)).To(Succeed())
+		objs := []client.Object{}
+		for _, name := range clusterPreferences {
+			objs = append(objs, &instancetype.VirtualMachineClusterPreference{
+				ObjectMeta: metav1.ObjectMeta{Name: name},
+			})
+		}
+		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build()
+		return &KubeVirt{
+			Context: &plancontext.Context{
+				Plan: &v1beta1.Plan{
+					ObjectMeta: metav1.ObjectMeta{Name: "plan", Namespace: "ns"},
+					Spec:       v1beta1.PlanSpec{TargetNamespace: "target"},
+				},
+				Destination: plancontext.Destination{Client: c},
+				Log:         KubeVirtLog,
+			},
+			Builder: builder,
+		}
+	}
+
+	vm := &plan.VMStatus{VM: plan.VM{Ref: ref.Ref{ID: "vm-1", Name: "win-vm"}}}
+
+	ginkgo.It("uses the detected preference when it exists on the destination", func() {
+		kv := newKubeVirt([]string{"windows.2k25", "windows"},
+			&preferenceBuilderStub{name: "windows.2k25", fallback: "windows"})
+		name, kind, err := kv.resolvePreference(vm, "windows.2k25")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(name).To(Equal("windows.2k25"))
+		Expect(kind).To(Equal(instancetypeapi.ClusterSingularPreferenceResourceName))
+	})
+
+	ginkgo.It("falls back to the guest family preference when the detected one is missing", func() {
+		kv := newKubeVirt([]string{"windows"},
+			&preferenceBuilderStub{name: "windows.2k25", fallback: "windows"})
+		name, kind, err := kv.resolvePreference(vm, "windows.2k25")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(name).To(Equal("windows"))
+		Expect(kind).To(Equal(instancetypeapi.ClusterSingularPreferenceResourceName))
+	})
+
+	ginkgo.It("falls back when no preference was detected for the VM", func() {
+		kv := newKubeVirt([]string{"linux"},
+			&preferenceBuilderStub{name: "", fallback: "linux"})
+		name, _, err := kv.resolvePreference(vm, "")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(name).To(Equal("linux"))
+	})
+
+	ginkgo.It("returns an error when neither the detected nor the fallback preference exists", func() {
+		kv := newKubeVirt(nil,
+			&preferenceBuilderStub{name: "windows.2k25", fallback: "windows"})
+		_, _, err := kv.resolvePreference(vm, "windows.2k25")
+		Expect(err).To(HaveOccurred())
+	})
+
+	ginkgo.It("returns an error when nothing is detected and there is no fallback", func() {
+		kv := newKubeVirt(nil, &preferenceBuilderStub{})
+		_, _, err := kv.resolvePreference(vm, "")
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("couldn't find a corresponding preference"))
+	})
+
+	ginkgo.It("keeps the previous behavior for builders without a fallback", func() {
+		kv := newKubeVirt([]string{"windows"},
+			&preferenceOnlyBuilderStub{name: "windows"})
+		name, _, err := kv.resolvePreference(vm, "windows")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(name).To(Equal("windows"))
+	})
+})
