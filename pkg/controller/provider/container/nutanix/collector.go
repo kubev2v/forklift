@@ -5,6 +5,7 @@ import (
 	"net/http"
 	liburl "net/url"
 	libpath "path"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -19,10 +20,24 @@ import (
 
 // Settings
 const (
-	// Retry interval.
+	// RetryInterval is the initial backoff between failed load/refresh
+	// attempts. The backoff doubles on consecutive failures up to
+	// MaxRetryInterval, so a Prism appliance that is slow or overloaded
+	// (e.g. while a large migration is copying) is not hammered with
+	// refresh attempts every few seconds.
 	RetryInterval = 5 * time.Second
-	// Refresh interval.
+	// MaxRetryInterval caps the failure backoff.
+	MaxRetryInterval = 60 * time.Second
+	// RefreshInterval is the interval after a successful refresh.
 	RefreshInterval = 10 * time.Second
+	// RefreshFailureTolerance is how stale the last known good inventory may
+	// get while refresh failures persist before parity is dropped (and the
+	// provider goes NotReady). Brief Prism brownouts must not flip the
+	// provider and fail in-flight migrations; the last known good inventory
+	// is served instead. Measured from the last successful collection.
+	// Keep it comfortably above the plan controller's blocker grace period
+	// (default 5m) so a transient outage never fails a migration.
+	RefreshFailureTolerance = 10 * time.Minute
 	// Default timeout for the HTTP client
 	DefaultClientTimeout = 30 * time.Second
 )
@@ -47,6 +62,18 @@ type Collector struct {
 	// has parity. Atomic: written by the run loop goroutine and read by
 	// reconcilers and the inventory web handler through HasParity().
 	parity atomic.Bool
+	// Consecutive failed load/refresh streak and the time of the last
+	// successful collection. Guards parity: once parity has been reached, it
+	// is retained until the last known good inventory is older than
+	// RefreshFailureTolerance, so a transient Prism brownout does not flip
+	// the provider NotReady mid-migration. Staleness is measured from the
+	// last success (not from the first failed attempt) because a single
+	// collect() can itself block for minutes on per-request timeouts.
+	// Guarded by stateMu (also written by Reset()).
+	stateMu         sync.Mutex
+	refreshFailures int
+	lastSuccess     time.Time
+	failureBackoff  time.Duration
 	// REST client.
 	client *Client
 	// cancel function.
@@ -55,6 +82,10 @@ type Collector struct {
 	phase string
 	// Context
 	ctx context.Context
+	// sleep, when set, replaces the production wait behavior. Tests stub it
+	// out to avoid real delays; production leaves it nil so wait() can
+	// select on the collector context.
+	sleep func(time.Duration)
 }
 
 // New collector.
@@ -117,11 +148,72 @@ func (r *Collector) DB() libmodel.DB {
 // Reset.
 func (r *Collector) Reset() {
 	r.parity.Store(false)
+	r.stateMu.Lock()
+	defer r.stateMu.Unlock()
+	r.refreshFailures = 0
+	r.lastSuccess = time.Time{}
+	r.failureBackoff = 0
 }
 
 // Has parity.
 func (r *Collector) HasParity() bool {
 	return r.parity.Load()
+}
+
+// noteRefreshFailure records a failed load/refresh cycle and reports the
+// length of the current failure streak and whether the last known good
+// inventory is older than RefreshFailureTolerance (i.e. parity is no longer
+// trustworthy and must be dropped). Staleness is measured from the last
+// successful collection, so a collect() that blocks for minutes on
+// per-request timeouts counts towards the budget.
+func (r *Collector) noteRefreshFailure() (failures int, expired bool) {
+	r.stateMu.Lock()
+	defer r.stateMu.Unlock()
+	r.refreshFailures++
+	return r.refreshFailures, r.lastSuccess.IsZero() || time.Since(r.lastSuccess) >= RefreshFailureTolerance
+}
+
+// noteRefreshSuccess resets the failure streak and backoff and records the
+// time of the last successful collection.
+func (r *Collector) noteRefreshSuccess() {
+	r.stateMu.Lock()
+	defer r.stateMu.Unlock()
+	r.refreshFailures = 0
+	r.lastSuccess = time.Now()
+	r.failureBackoff = 0
+}
+
+// wait sleeps for d, returning early when the collector context is
+// cancelled. Tests stub r.sleep to avoid real delays.
+func (r *Collector) wait(d time.Duration) {
+	if r.sleep != nil {
+		r.sleep(d)
+		return
+	}
+	var done <-chan struct{}
+	if r.ctx != nil {
+		done = r.ctx.Done()
+	}
+	select {
+	case <-done:
+	case <-time.After(d):
+	}
+}
+
+// nextFailureBackoff returns how long to wait after a failed run, doubling
+// on consecutive failures up to MaxRetryInterval.
+func (r *Collector) nextFailureBackoff() time.Duration {
+	r.stateMu.Lock()
+	defer r.stateMu.Unlock()
+	if r.failureBackoff <= 0 {
+		r.failureBackoff = RetryInterval
+		return r.failureBackoff
+	}
+	r.failureBackoff *= 2
+	if r.failureBackoff > MaxRetryInterval {
+		r.failureBackoff = MaxRetryInterval
+	}
+	return r.failureBackoff
 }
 
 // Follow link.
@@ -192,6 +284,7 @@ func (r *Collector) run() (err error) {
 	case Load:
 		err = r.collect()
 		if err == nil {
+			r.noteRefreshSuccess()
 			r.phase = Loaded
 			r.log.Info("Initial load completed.")
 		}
@@ -204,21 +297,40 @@ func (r *Collector) run() (err error) {
 	case Refresh:
 		err = r.collect()
 		if err == nil {
+			r.noteRefreshSuccess()
 			r.parity.Store(true)
-			time.Sleep(RefreshInterval)
+			r.wait(RefreshInterval)
 		} else {
-			r.parity.Store(false)
+			failures, expired := r.noteRefreshFailure()
+			if !expired && r.parity.Load() {
+				// Ride through transient Prism brownouts (e.g. during a
+				// large migration): keep serving the last known inventory
+				// so the provider stays Ready and in-flight migrations are
+				// not failed. Parity is dropped once the last successful
+				// inventory is older than RefreshFailureTolerance.
+				r.log.V(1).Info(
+					"Inventory refresh failed, keeping last known parity.",
+					"consecutiveFailures",
+					failures,
+					"tolerance",
+					RefreshFailureTolerance)
+			} else {
+				r.parity.Store(false)
+			}
 		}
 	default:
 		err = liberr.New("Phase unknown.")
 	}
 	if err != nil {
+		backoff := r.nextFailureBackoff()
 		r.log.Error(
 			err,
 			"Failed.",
 			"phase",
-			r.phase)
-		time.Sleep(RetryInterval)
+			r.phase,
+			"retryAfter",
+			backoff)
+		r.wait(backoff)
 	}
 
 	return
