@@ -695,6 +695,51 @@ func (r *Migration) removeLastWarmSnapshot(vm *plan.VMStatus) {
 	}
 }
 
+// warmSnapshotPresent reports whether the VM has a warm precopy snapshot
+// that may still exist on the source.
+func warmSnapshotPresent(vm *plan.VMStatus) bool {
+	return vm.Warm != nil &&
+		len(vm.Warm.Precopies) > 0 &&
+		vm.Warm.Precopies[len(vm.Warm.Precopies)-1].Snapshot != ""
+}
+
+// ensureLastWarmSnapshotRemoved removes the last warm precopy snapshot of a
+// failed VM and reports whether its removal has been confirmed. The removal
+// task is fired once and tracked via the precopy's RemoveTaskId; subsequent
+// calls verify the task (or, once the task is gone, the snapshot itself) via
+// CheckSnapshotRemove. When the check reports an error the task id is
+// cleared so the next reconciliation fires a fresh task — RemoveSnapshot
+// returns the id of a still-running task instead of starting a duplicate,
+// so re-firing is safe.
+func (r *Migration) ensureLastWarmSnapshotRemoved(vm *plan.VMStatus) (removed bool, err error) {
+	n := len(vm.Warm.Precopies)
+	precopy := &vm.Warm.Precopies[n-1]
+
+	if precopy.RemoveTaskId != "" {
+		removed, err = r.provider.CheckSnapshotRemove(vm.Ref, *precopy, r.kubevirt.loadHosts)
+		if err != nil {
+			// Lost or failed task: forget it and fire a new one on the next
+			// reconciliation.
+			precopy.RemoveTaskId = ""
+			return false, liberr.Wrap(err)
+		}
+		if removed {
+			r.Log.Info("Warm migration snapshot removed after failed VM migration.",
+				"vm", vm.String(), "snapshot", precopy.Snapshot)
+		}
+		return removed, nil
+	}
+
+	r.Log.Info("Removing warm migration snapshot after failed VM migration.",
+		"vm", vm.String(), "snapshot", precopy.Snapshot)
+	taskId, err := r.provider.RemoveSnapshot(vm.Ref, precopy.Snapshot, r.kubevirt.loadHosts)
+	if err != nil {
+		return false, liberr.Wrap(err)
+	}
+	precopy.RemoveTaskId = taskId
+	return false, nil
+}
+
 func (r *Migration) deleteImporterPods(vm *plan.VMStatus) (err error) {
 	if r.vmMap == nil {
 		r.vmMap, err = r.kubevirt.VirtualMachineMap()
@@ -2042,15 +2087,29 @@ func (r *Migration) execute(vm *plan.VMStatus) (err error) {
 		}, false)
 
 	} else if vm.Error != nil {
-		vm.Phase = api.PhaseCompleted
-
-		// Failed warm migration can't follow its planned itinerary to snapshot removal phase
-		// so we remove the snapshot here to prevent an orphaned snapshot.
-		firstFailure := !vm.HasCondition(api.ConditionFailed)
-		if r.Plan.IsWarm() && firstFailure && !r.IsResumeConversion() {
-			r.removeLastWarmSnapshot(vm)
+		// A failed warm migration can't follow its planned itinerary to the
+		// snapshot-removal phases, so the last snapshot is removed here to
+		// prevent an orphaned snapshot. The removal is verified across
+		// reconciliations: the VM is kept non-terminal until the snapshot is
+		// confirmed gone, so a failed or lost removal task is retried instead
+		// of silently orphaning the snapshot and blocking later attempts with
+		// VMHasSnapshots.
+		if r.Plan.IsWarm() && !r.IsResumeConversion() && warmSnapshotPresent(vm) {
+			removed, remErr := r.ensureLastWarmSnapshotRemoved(vm)
+			if remErr != nil {
+				r.Log.Error(remErr,
+					"Failed to remove warm migration snapshot after failed VM migration.",
+					"vm",
+					vm.String())
+			}
+			if !removed {
+				// Removal pending; retry on the next reconciliation.
+				return
+			}
 		}
 
+		firstFailure := !vm.HasCondition(api.ConditionFailed)
+		vm.Phase = api.PhaseCompleted
 		vm.SetCondition(
 			libcnd.Condition{
 				Type:     api.ConditionFailed,
