@@ -33,7 +33,7 @@ ARG NUTANIX_NFS_POPULATOR_IMAGE="registry.redhat.io/mtv-candidate/mtv-nutanix-nf
 
 ARG OPENSTACK_POPULATOR_IMAGE="registry.redhat.io/mtv-candidate/mtv-openstack-populator-rhel9@sha256:f474f17994630adb94450a85c794aa37ea9d7cc41d31892de9aadb6c61d9d48e"
 
-ARG OPERATOR_IMAGE="registry.redhat.io/mtv-candidate/mtv-rhel9-operator@sha256:da569b7b69e3bc2b610ff465c5ba0f9f36ba4dfdfe4d39986237fc42e9b6ca12"
+ARG OPERATOR_IMAGE="registry.redhat.io/mtv-candidate/mtv-rhel9-operator@sha256:36e3312514ec865c3e7515d7aecb7029186d48231071f50f763506dc0cdf8646"
 
 ARG OVA_PROVIDER_SERVER_IMAGE="registry.redhat.io/mtv-candidate/mtv-ova-provider-server-rhel9@sha256:ae6bdfef960bb5f054a6f8f9dc1caf39655496098dcaf8ea7b5fb74d64742a4c"
 
