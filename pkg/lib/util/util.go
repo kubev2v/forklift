@@ -140,3 +140,26 @@ func HasCACert(secret *core.Secret) bool {
 	_, ok := GetCACert(secret)
 	return ok
 }
+
+// SecretWithFallback returns a deep copy of secret where keys that are missing
+// or empty are filled from fallback. A nil fallback returns a copy of secret
+// unchanged. Existing non-empty values in secret always win, so explicitly
+// configured values are never overridden.
+func SecretWithFallback(secret, fallback *core.Secret, keys ...string) *core.Secret {
+	merged := secret.DeepCopy()
+	if merged.Data == nil {
+		merged.Data = map[string][]byte{}
+	}
+	if fallback == nil {
+		return merged
+	}
+	for _, key := range keys {
+		if len(merged.Data[key]) > 0 {
+			continue
+		}
+		if value, ok := fallback.Data[key]; ok && len(value) > 0 {
+			merged.Data[key] = value
+		}
+	}
+	return merged
+}
