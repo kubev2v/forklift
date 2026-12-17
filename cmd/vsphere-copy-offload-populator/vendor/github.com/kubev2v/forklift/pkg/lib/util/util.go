@@ -9,6 +9,7 @@ import (
 	"net"
 	liburl "net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
@@ -94,6 +95,55 @@ func tlsConfig(secret *core.Secret) (cfg *tls.Config, err error) {
 	return
 }
 
+// NormalizeEndpointHost normalizes an endpoint to its host part: lowercase, without
+// scheme, port, path, query or user info.
+func NormalizeEndpointHost(s string) string {
+	s = strings.TrimSpace(strings.ToLower(s))
+	if s == "" {
+		return ""
+	}
+	if u, err := liburl.Parse(s); err == nil && u.Host != "" {
+		s = u.Host
+	} else if strings.Contains(s, "://") {
+		return ""
+	}
+	if h, _, err := net.SplitHostPort(s); err == nil {
+		s = h
+	}
+	s = strings.TrimPrefix(s, "[")
+	s = strings.TrimSuffix(s, "]")
+	return strings.TrimSuffix(s, ".")
+}
+
+// VerifyTlsCertificate dials the endpoint with certificate verification
+// enabled and returns an error when the endpoint certificate cannot be
+// authenticated. The trust root is the secret's CA certificate (ca.crt or
+// cacert) or the system pool; the server name is taken from the URL and
+// verified by the handshake. The explicit insecureSkipVerify mode is not
+// affected by this function.
+func VerifyTlsCertificate(url *liburl.URL, secret *core.Secret) error {
+	cfg, err := tlsConfig(secret)
+	if err != nil {
+		return liberr.Wrap(err)
+	}
+	host := url.Host
+	if host == "" {
+		host = url.Path
+	}
+	if host == "" {
+		return liberr.New("URL host or path is empty")
+	}
+	cfg.ServerName = extractServerName(host)
+	if _, _, err := net.SplitHostPort(host); err != nil {
+		host += ":443"
+	}
+	conn, err := dialTLSWithTimeout(host, cfg, time.Duration(settings.Settings.TlsConnectionTimeout)*time.Second)
+	if err != nil {
+		return liberr.Wrap(err, "url", url)
+	}
+	return conn.Close()
+}
+
 func Fingerprint(cert *x509.Certificate) string {
 	sum := sha1.Sum(cert.Raw)
 	var buf bytes.Buffer
@@ -139,4 +189,27 @@ func GetCACert(secret *core.Secret) ([]byte, bool) {
 func HasCACert(secret *core.Secret) bool {
 	_, ok := GetCACert(secret)
 	return ok
+}
+
+// SecretWithFallback returns a deep copy of secret where keys that are missing
+// or empty are filled from fallback. A nil fallback returns a copy of secret
+// unchanged. Existing non-empty values in secret always win, so explicitly
+// configured values are never overridden.
+func SecretWithFallback(secret, fallback *core.Secret, keys ...string) *core.Secret {
+	merged := secret.DeepCopy()
+	if merged.Data == nil {
+		merged.Data = map[string][]byte{}
+	}
+	if fallback == nil {
+		return merged
+	}
+	for _, key := range keys {
+		if len(merged.Data[key]) > 0 {
+			continue
+		}
+		if value, ok := fallback.Data[key]; ok && len(value) > 0 {
+			merged.Data[key] = value
+		}
+	}
+	return merged
 }

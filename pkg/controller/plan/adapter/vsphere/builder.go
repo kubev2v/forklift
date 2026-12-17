@@ -1552,6 +1552,21 @@ func (r *Builder) loadHosts() (err error) {
 				return
 			}
 		}
+		// Ready can be stale (a cached status), so the binding is
+		// re-verified against the current state before staging credentials.
+		secret := &core.Secret{}
+		if r.Get(
+			context.TODO(),
+			client.ObjectKey{
+				Namespace: host.Spec.Secret.Namespace,
+				Name:      host.Spec.Secret.Name,
+			},
+			secret) != nil {
+			continue
+		}
+		if model.CheckHostBinding(host, r.Source.Provider, secret, m) != nil {
+			continue
+		}
 		ref.ID = m.ID
 		ref.Name = m.Name
 		hostMap[ref.ID] = host
@@ -1632,6 +1647,13 @@ func (r *Builder) resolveHostCredentials(hostID string) (address string, user, p
 		}
 		return
 	}
+	// Re-verify the binding at staging time; the address was verified at
+	// load time, so only the generation, secret namespace and provider key
+	// are re-checked here (nil inventory host).
+	if bErr := model.CheckHostBinding(hostDef, r.Source.Provider, hostSecret, nil); bErr != nil {
+		err = &HostCredentialsError{HostID: hostID, Reason: bErr.Error()}
+		return
+	}
 	user, password = hostSecret.Data["user"], hostSecret.Data["password"]
 	if len(user) == 0 || len(password) == 0 {
 		err = &HostCredentialsError{
@@ -1667,7 +1689,12 @@ func (r *Builder) addHostCredentialsToSecret(secret *core.Secret, hostID string)
 	return nil
 }
 
-// Find host CR secret.
+// Find host CR secret. The returned secret carries the credentials a host
+// connection would use: the host secret's own values. Only the source
+// provider secret of an ESXi endpoint provider (sdkEndpoint=esxi) can
+// supply missing keys; for vCenter providers the provider secret
+// authenticates to vCenter, not to ESXi, so the host secret alone is used.
+// The stored secret is left unchanged.
 func (r *Builder) hostSecret(host *api.Host) (secret *core.Secret, err error) {
 	ref := host.Spec.Secret
 	secret = &core.Secret{}
@@ -1678,9 +1705,13 @@ func (r *Builder) hostSecret(host *api.Host) (secret *core.Secret, err error) {
 			Name:      ref.Name,
 		},
 		secret)
-	err = liberr.Wrap(err)
-
-	return
+	if err != nil {
+		return nil, liberr.Wrap(err)
+	}
+	if r.Source.Provider.Spec.Settings[api.SDK] == api.ESXI {
+		secret = util.SecretWithFallback(secret, r.Source.Secret, "user", "password", "insecureSkipVerify")
+	}
+	return secret, nil
 }
 
 // Find host in the inventory.

@@ -11,6 +11,7 @@ import (
 	plancontext "github.com/kubev2v/forklift/pkg/controller/plan/context"
 	"github.com/kubev2v/forklift/pkg/controller/provider/model/vsphere"
 	model "github.com/kubev2v/forklift/pkg/controller/provider/web/vsphere"
+	libcnd "github.com/kubev2v/forklift/pkg/lib/condition"
 	"github.com/kubev2v/forklift/pkg/lib/logging"
 	"github.com/kubev2v/forklift/pkg/settings"
 	. "github.com/onsi/ginkgo/v2"
@@ -447,7 +448,7 @@ var _ = Describe("vSphere builder", func() {
 			)
 			builder.Plan.Spec.OffloadPopulatorPriorityClassName = "xcopy-migration"
 			builder.Source.Provider.Spec.Settings = map[string]string{v1beta1.ESXiCloneMethod: method}
-			builder.hosts = map[string]*v1beta1.Host{"vm-host": {Spec: v1beta1.HostSpec{IpAddress: "10.0.0.10", Secret: core.ObjectReference{Name: "test-secret", Namespace: "test"}}}}
+			builder.hosts = map[string]*v1beta1.Host{"vm-host": readyHost(&v1beta1.Host{ObjectMeta: meta.ObjectMeta{Name: "esxi-host", Namespace: "test"}, Spec: v1beta1.HostSpec{IpAddress: "10.0.0.10", Secret: core.ObjectReference{Name: "test-secret", Namespace: "test"}}})}
 			vm := model.VM{
 				VM1: model.VM1{
 					VM0: model.VM0{
@@ -2676,13 +2677,13 @@ var _ = Describe("api clone method host credentials", func() {
 	const hostID = "host-36"
 
 	hostCR := func(ip, secretName string) *v1beta1.Host {
-		return &v1beta1.Host{
+		return readyHost(&v1beta1.Host{
 			ObjectMeta: meta.ObjectMeta{Name: "esxi-host-36", Namespace: "test"},
 			Spec: v1beta1.HostSpec{
 				IpAddress: ip,
 				Secret:    core.ObjectReference{Name: secretName, Namespace: "test"},
 			},
-		}
+		})
 	}
 
 	It("resolves the address and credentials of the pinned host", func() {
@@ -2840,4 +2841,12 @@ func createBuilder(objs ...runtime.Object) *Builder {
 			Client:    client,
 		},
 	}
+}
+
+// readyHost marks the Host Ready and its generation as observed, mirroring
+// a fully reconciled Host CR.
+func readyHost(host *v1beta1.Host) *v1beta1.Host {
+	host.Status.SetCondition(libcnd.Condition{Type: libcnd.Ready, Status: libcnd.True, Category: libcnd.Required})
+	host.Status.ObservedGeneration = host.Generation
+	return host
 }
