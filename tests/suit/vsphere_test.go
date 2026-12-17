@@ -6,10 +6,12 @@ import (
 
 	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
 	forkliftv1 "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
+	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/ref"
 	"github.com/kubev2v/forklift/tests/suit/framework"
 	"github.com/kubev2v/forklift/tests/suit/utils"
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
+	core "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -103,17 +105,20 @@ var _ = Describe("vSphere provider", func() {
 		It("Provider should be set with sdkEndpoint=vcenter by default", func() {
 			Expect(provider.Spec.Settings[forkliftv1.SDK]).To(Equal(forkliftv1.VCenter))
 		})
-		It("Host cannot be defined with empty credentials", func() {
+		It("Host secret without credentials is rejected at admission for a vCenter provider", func() {
 			labels := map[string]string{
 				"createdForResourceType": "hosts",
 				"createdForResource":     "host-21",
 			}
-			_, err := utils.CreateSecretFromDefinition(f.K8sClient, utils.NewSecretDefinition(labels, nil,
+			secret := utils.NewSecretDefinition(labels, nil,
 				map[string][]byte{
-					"ip":       []byte("52:6C:4E:88:1D:78:AE:12:1C:F3:BB:6C:5B:F4:E2:82:86:A7:08:AF"),
 					"provider": []byte(vsphereProviderName),
-				}, namespace, "esxi-host-secret"))
+				}, namespace, "esxi-host-secret",
+			)
+			_, err := f.K8sClient.CoreV1().Secrets(secret.Namespace).Create(context.TODO(), secret, metav1.CreateOptions{})
 			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("user"))
+			Expect(err.Error()).To(ContainSubstring("password"))
 		})
 	})
 
@@ -146,7 +151,7 @@ var _ = Describe("vSphere provider", func() {
 		It("Provider should be set with sdkEndpoint=esxi", func() {
 			Expect(provider.Spec.Settings[forkliftv1.SDK]).To(Equal(forkliftv1.ESXI))
 		})
-		It("Credentials are copied from the Provider to the Host", func() {
+		It("Credentials are reconciled from the Provider to the Host secret", func() {
 			labels := map[string]string{
 				"createdForResourceType": "hosts",
 				"createdForResource":     "host-21",
@@ -159,8 +164,30 @@ var _ = Describe("vSphere provider", func() {
 			)
 			secret, err := f.K8sClient.CoreV1().Secrets(secret.Namespace).Create(context.TODO(), secret, metav1.CreateOptions{})
 			Expect(err).ToNot(HaveOccurred())
+			By("Create the Host CR; the host controller resolves the secret against the provider")
+			host := &forkliftv1.Host{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "host-21",
+					Namespace: namespace,
+				},
+				Spec: forkliftv1.HostSpec{
+					Ref:      ref.Ref{ID: "host-21"},
+					Provider: core.ObjectReference{Name: vsphereProviderName, Namespace: namespace},
+					// 127.0.0.1 is the management address the vcsim inventory reports for host-21.
+					IpAddress: "127.0.0.1",
+					Secret:    core.ObjectReference{Name: secret.Name, Namespace: namespace},
+				},
+			}
+			err = f.CrClient.Create(context.TODO(), host)
+			Expect(err).ToNot(HaveOccurred())
+			By("Waiting for the host controller connection test outcome")
+			_, err = utils.WaitForHostAnyConditionWithTimeout(f.CrClient, namespace, host.Name, []string{"ConnectionTestSucceeded", "ConnectionTestFailed"}, 2*time.Minute)
+			Expect(err).ToNot(HaveOccurred())
+			By("The host secret is left unchanged; credentials are resolved from the provider at use time")
+			secret, err = f.K8sClient.CoreV1().Secrets(namespace).Get(context.TODO(), secret.Name, metav1.GetOptions{})
+			Expect(err).ToNot(HaveOccurred())
 			_, found := secret.Data["user"]
-			Expect(found).To(BeTrue())
+			Expect(found).To(BeFalse())
 		})
 	})
 })

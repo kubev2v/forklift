@@ -2,7 +2,6 @@ package mutators
 
 import (
 	"bytes"
-	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -13,7 +12,6 @@ import (
 	"net/url"
 	"strconv"
 
-	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
 	"github.com/kubev2v/forklift/pkg/forklift-api/webhooks/util"
 	liberr "github.com/kubev2v/forklift/pkg/lib/error"
 	"github.com/kubev2v/forklift/pkg/lib/logging"
@@ -35,9 +33,6 @@ type SecretMutator struct {
 var resourceTypeToMutateFunc = map[string]func(*SecretMutator) *admissionv1.AdmissionResponse{
 	"providers": func(mutator *SecretMutator) *admissionv1.AdmissionResponse {
 		return mutator.mutateProviderSecret()
-	},
-	"hosts": func(mutator *SecretMutator) *admissionv1.AdmissionResponse {
-		return mutator.mutateHostSecret()
 	},
 }
 
@@ -154,73 +149,6 @@ func (mutator *SecretMutator) patchSecret() *admissionv1.AdmissionResponse {
 		Patch:     patchBytes,
 		PatchType: &jsonPatchType,
 	}
-}
-
-func (mutator *SecretMutator) mutateHostSecret() *admissionv1.AdmissionResponse {
-	if _, ok := mutator.secret.GetLabels()["createdForResource"]; ok { // checking this just because there's no point in mutating an invalid secret
-		var secretChanged bool
-		if user, ok := mutator.secret.Data["user"]; !ok || string(user) == "" {
-			// Fetch the provider secret if the user is not set
-			provider := &api.Provider{}
-			providerName := string(mutator.secret.Data["provider"])
-			providerNamespace := mutator.secret.Namespace
-			if err := mutator.Client.Get(context.TODO(), client.ObjectKey{Namespace: providerNamespace, Name: providerName}, provider); err != nil {
-				log.Error(err, "failed to find provider for Host secret without credentials")
-				return util.ToAdmissionResponseError(err)
-			}
-			if provider.Spec.Settings[api.SDK] == api.ESXI {
-				providerSecret := &core.Secret{}
-				key, err := provider.SecretKey()
-				if err != nil {
-					log.Error(err, "failed to get provider secret for Host secret without credentials")
-					return util.ToAdmissionResponseError(err)
-				}
-				if err := mutator.Client.Get(context.TODO(), key, providerSecret); err != nil {
-					log.Error(err, "failed to get provider secret for Host secret without credentials")
-					return util.ToAdmissionResponseError(err)
-				}
-				mutator.secret.Data["user"] = providerSecret.Data["user"]
-				mutator.secret.Data["password"] = providerSecret.Data["password"]
-				secretChanged = true
-				log.Info("copied credentials from ESXi provider to its Host")
-			}
-		}
-
-		if _, hasInsecureSkipVerify := mutator.secret.Data["insecureSkipVerify"]; !hasInsecureSkipVerify {
-			// Fetch the provider to get the insecureSkipVerify setting
-			provider := &api.Provider{}
-			providerName := string(mutator.secret.Data["provider"])
-			providerNamespace := mutator.secret.Namespace
-			if err := mutator.Client.Get(context.TODO(), client.ObjectKey{Namespace: providerNamespace, Name: providerName}, provider); err != nil {
-				log.Error(err, "failed to find provider for insecureSkipVerify setting")
-				return util.ToAdmissionResponseError(err)
-			}
-
-			// Fetch the provider secret
-			providerSecret := &core.Secret{}
-			key, err := provider.SecretKey()
-			if err != nil {
-				log.Error(err, "failed to get provider secret for insecureSkipVerify setting")
-				return util.ToAdmissionResponseError(err)
-			}
-			if err := mutator.Client.Get(context.TODO(), key, providerSecret); err != nil {
-				log.Error(err, "failed to get provider secret for insecureSkipVerify setting")
-				return util.ToAdmissionResponseError(err)
-			}
-
-			// Copy the skip verify setting from the provider secret if it exists
-			if insecureSkipVerify, ok := providerSecret.Data["insecureSkipVerify"]; ok {
-				mutator.secret.Data["insecureSkipVerify"] = insecureSkipVerify
-				secretChanged = true
-				log.Info("copied insecureSkipVerify setting from provider secret to host secret")
-			}
-		}
-
-		if secretChanged {
-			return mutator.patchSecret()
-		}
-	}
-	return util.ToAdmissionResponseAllow()
 }
 
 func contains(secretCert, cert []byte) bool {
