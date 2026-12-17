@@ -27,7 +27,7 @@ ARG GO_NFC_IMAGE="registry.redhat.io/mtv-candidate/mtv-go-nfc-rhel10@sha256:f5dc
 
 ARG HYPERV_PROVIDER_SERVER_IMAGE="registry.redhat.io/mtv-candidate/mtv-hyperv-provider-server-rhel9@sha256:c115515aa67554167de7868737a082466a2a3a32ab8f1fb198d4ee5ead1e5789"
 
-ARG MUST_GATHER_IMAGE="registry.redhat.io/mtv-candidate/mtv-must-gather-rhel9@sha256:7c6fc58e2f2a9ff123941bbbe70dc4257e1e5172345f275fcf2904699f67c4fe"
+ARG MUST_GATHER_IMAGE="registry.redhat.io/mtv-candidate/mtv-must-gather-rhel9@sha256:467dbdfee92cbb0762864ef40cdf6549bfaf5908588f7a88ca71cee099e221f5"
 
 ARG NUTANIX_NFS_POPULATOR_IMAGE="registry.redhat.io/mtv-candidate/mtv-nutanix-nfs-populator-rhel9@sha256:98de358c220aa476be9f735a0359ef5de83e7f9e6c2ae4640b6f3717998a42a2"
 
