@@ -25,7 +25,7 @@ ARG DEEP_INSPECTION_IMAGE_RHEL9="registry.redhat.io/mtv-candidate/mtv-deep-inspe
 
 ARG GO_NFC_IMAGE="registry.redhat.io/mtv-candidate/mtv-go-nfc-rhel10@sha256:f5dcc1aefd329c85eb0a559180a38b48e4bf6e81277375bf3746ff6e6785843e"
 
-ARG HYPERV_PROVIDER_SERVER_IMAGE="registry.redhat.io/mtv-candidate/mtv-hyperv-provider-server-rhel9@sha256:c115515aa67554167de7868737a082466a2a3a32ab8f1fb198d4ee5ead1e5789"
+ARG HYPERV_PROVIDER_SERVER_IMAGE="registry.redhat.io/mtv-candidate/mtv-hyperv-provider-server-rhel9@sha256:dc6a8c58c525d734dab78c9472d3028c41ae595d46d368653f0eab750507528b"
 
 ARG MUST_GATHER_IMAGE="registry.redhat.io/mtv-candidate/mtv-must-gather-rhel9@sha256:467dbdfee92cbb0762864ef40cdf6549bfaf5908588f7a88ca71cee099e221f5"
 
