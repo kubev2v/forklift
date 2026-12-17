@@ -11,7 +11,7 @@ ARG DEFAULT_CHANNEL
 ARG REGISTRY
 ARG OCP_VERSIONS
 
-ARG API_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-api-rhel9@sha256:2ffa6e3b690df334a9044f11e0b247794e556a4de0e16623bb32b0a3a46c9f0e"
+ARG API_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-api-rhel9@sha256:94da7b476a37e3d4c6ec6375a27b3848fb0172c54d8c8cdf8b1a594424a9aa8e"
 
 ARG CONTROLLER_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-controller-rhel9@sha256:a68f1a67763d5f25a8345acb3894d4c3851116f43d868151274badef5e18bd45"
 
