@@ -23,7 +23,7 @@ ARG DEEP_INSPECTION_IMAGE="registry.redhat.io/migration-toolkit-virtualization/m
 
 ARG DEEP_INSPECTION_IMAGE_RHEL9="registry.redhat.io/migration-toolkit-virtualization/mtv-deep-inspection-rhel9@sha256:200a3878a6059cdc023252aa76c0da0896dae8443925d6a75ef414f108139227"
 
-ARG GO_NFC_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-go-nfc-rhel10@sha256:355ed6587ae8a3136786bbf0c875adb72552f8cb77d9c65543d47700ddd5061a"
+ARG GO_NFC_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-go-nfc-rhel10@sha256:b08a8d579e2c90edcc90cb7585b48c5d3ff457c790446e7618f7ff54ff84c327"
 
 ARG HYPERV_PROVIDER_SERVER_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-hyperv-provider-server-rhel9@sha256:40764a57e706a731fd401897d78f07e905f717f5f02f478d4a8684e84eca10ec"
 
