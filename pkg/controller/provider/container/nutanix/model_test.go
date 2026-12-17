@@ -645,3 +645,77 @@ func TestApplyDisk_NoStorageContainerRef(t *testing.T) {
 			disk.StorageContainerUUID, disk.StorageContainerName)
 	}
 }
+
+// vmEntityWithStatusEndpoints decodes a VM entity whose single NIC reports
+// the given status ip_endpoint_list JSON, as returned by the v3 list call.
+func vmEntityWithStatusEndpoints(t *testing.T, endpoints string) vmEntity {
+	t.Helper()
+	data := `{
+		"metadata": {"uuid": "vm-1"},
+		"spec": {"resources": {"nic_list": [{
+			"mac_address": "50:6b:8d:af:73:dc",
+			"ip_endpoint_list": [{"type": "ASSIGNED", "ip": "192.168.20.111"}]
+		}]}},
+		"status": {"resources": {"nic_list": [{
+			"mac_address": "50:6b:8d:af:73:dc",
+			"ip_endpoint_list": ` + endpoints + `
+		}]}}
+	}`
+	var entity vmEntity
+	if err := json.Unmarshal([]byte(data), &entity); err != nil {
+		t.Fatalf("Failed to unmarshal VM entity: %v", err)
+	}
+	return entity
+}
+
+func TestApplyNICs_DeduplicatesAssignedAndLearnedAddress(t *testing.T) {
+	entity := vmEntityWithStatusEndpoints(t, `[
+		{"type": "ASSIGNED", "ip": "192.168.20.111"},
+		{"type": "LEARNED", "ip": "192.168.20.111"}
+	]`)
+	m := &model.VM{}
+	entity.ApplyTo(m)
+
+	nic := m.NICs[0]
+	if len(nic.IPAddresses) != 1 || nic.IPAddresses[0] != "192.168.20.111" {
+		t.Errorf("Expected IPAddresses [192.168.20.111], got %v", nic.IPAddresses)
+	}
+	if len(nic.StaticIPConfigs) != 0 {
+		t.Errorf("Expected no StaticIPConfigs, got %v", nic.StaticIPConfigs)
+	}
+}
+
+func TestApplyNICs_DeduplicatesStaticConfig(t *testing.T) {
+	entity := vmEntityWithStatusEndpoints(t, `[
+		{"type": "ASSIGNED", "ip": "192.168.20.111", "ip_type": "STATIC",
+		 "prefix_length": 24, "gateway_address_list": ["192.168.20.254"]},
+		{"type": "LEARNED", "ip": "192.168.20.111", "ip_type": "STATIC",
+		 "prefix_length": 24, "gateway_address_list": ["192.168.20.254"]}
+	]`)
+	m := &model.VM{}
+	entity.ApplyTo(m)
+
+	nic := m.NICs[0]
+	if len(nic.IPAddresses) != 1 {
+		t.Errorf("Expected one IP address, got %v", nic.IPAddresses)
+	}
+	want := model.StaticIPConfig{IP: "192.168.20.111", Prefix: 24, Gateway: "192.168.20.254"}
+	if len(nic.StaticIPConfigs) != 1 || nic.StaticIPConfigs[0] != want {
+		t.Errorf("Expected StaticIPConfigs [%+v], got %+v", want, nic.StaticIPConfigs)
+	}
+}
+
+func TestApplyNICs_KeepsDistinctAddressesInOrder(t *testing.T) {
+	entity := vmEntityWithStatusEndpoints(t, `[
+		{"type": "LEARNED", "ip": "192.168.20.112"},
+		{"type": "ASSIGNED", "ip": "192.168.20.111"},
+		{"type": "LEARNED", "ip": "192.168.20.112"}
+	]`)
+	m := &model.VM{}
+	entity.ApplyTo(m)
+
+	got := m.NICs[0].IPAddresses
+	if len(got) != 2 || got[0] != "192.168.20.112" || got[1] != "192.168.20.111" {
+		t.Errorf("Expected IPAddresses [192.168.20.112 192.168.20.111], got %v", got)
+	}
+}
