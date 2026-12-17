@@ -40,6 +40,9 @@ jobs:
           - name: openstack-populator
             file: build/openstack-populator/Containerfile
             repo: openstack-populator
+          - name: nutanix-nfs-populator
+            file: build/nutanix-nfs-populator/Containerfile
+            repo: nutanix-nfs-populator
           - name: forklift-ova-provider-server
             file: build/ova-provider-server/Containerfile
             repo: forklift-ova-provider-server

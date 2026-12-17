@@ -566,6 +566,7 @@ build-all-images: build-api-image \
                   build-populator-controller-image \
                   build-ovirt-populator-image \
                   build-openstack-populator-image\
+                  build-nutanix-nfs-populator-image\
                   build-vsphere-copy-offload-populator-image\
                   build-copy-appliance-template-builder-image \
                   build-ova-provider-server-image \
@@ -586,6 +587,7 @@ push-all-images:  push-api-image \
                   push-populator-controller-image \
                   push-ovirt-populator-image \
                   push-openstack-populator-image\
+                  push-nutanix-nfs-populator-image\
                   push-vsphere-copy-offload-populator-image\
                   push-copy-appliance-template-builder-image \
                   push-ova-provider-server-image \
@@ -657,6 +659,13 @@ push-openstack-populator-image-manifest:
 		$(OPENSTACK_POPULATOR_IMAGE)-arm64
 	$(CONTAINER_CMD) manifest push $(OPENSTACK_POPULATOR_IMAGE)
 
+push-nutanix-nfs-populator-image-manifest:
+	$(CONTAINER_CMD) manifest rm $(NUTANIX_NFS_POPULATOR_IMAGE) || true
+	$(CONTAINER_CMD) manifest create $(NUTANIX_NFS_POPULATOR_IMAGE) \
+		$(NUTANIX_NFS_POPULATOR_IMAGE)-amd64 \
+		$(NUTANIX_NFS_POPULATOR_IMAGE)-arm64
+	$(CONTAINER_CMD) manifest push $(NUTANIX_NFS_POPULATOR_IMAGE)
+
 push-vsphere-copy-offload-populator-image-manifest:
 	$(CONTAINER_CMD) manifest rm $(VSPHERE_COPY_OFFLOAD_POPULATOR_IMAGE) || true
 	$(CONTAINER_CMD) manifest create $(VSPHERE_COPY_OFFLOAD_POPULATOR_IMAGE) \
@@ -716,6 +725,7 @@ push-all-images-manifest: push-controller-image-manifest \
                           push-populator-controller-image-manifest \
                           push-ovirt-populator-image-manifest \
                           push-openstack-populator-image-manifest \
+                          push-nutanix-nfs-populator-image-manifest \
                           push-vsphere-copy-offload-populator-image-manifest \
                           push-ova-provider-server-image-manifest \
                           push-hyperv-provider-server-image-manifest \
