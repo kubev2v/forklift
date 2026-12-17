@@ -71,7 +71,7 @@ func getHostDC(esx *object.HostSystem) (*object.Datacenter, error) {
 	var hostMo mo.HostSystem
 	err := pc.RetrieveOne(context.Background(), hostRef, []string{"parent"}, &hostMo)
 	if err != nil {
-		klog.Fatalf("failed to retrieve host parent: %v", err)
+		return nil, fmt.Errorf("failed to retrieve host parent: %w", err)
 	}
 
 	parentRef := hostMo.Parent
@@ -92,7 +92,7 @@ func getHostDC(esx *object.HostSystem) (*object.Datacenter, error) {
 		var genericParentMo mo.ManagedEntity
 		err = pc.RetrieveOne(context.Background(), *currentParentRef, []string{"parent"}, &genericParentMo)
 		if err != nil {
-			klog.Fatalf("failed to retrieve intermediate parent: %v", err)
+			return nil, fmt.Errorf("failed to retrieve intermediate parent: %w", err)
 		}
 
 		if genericParentMo.Parent == nil {
