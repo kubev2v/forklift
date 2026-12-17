@@ -89,15 +89,13 @@ func (mutator *PlanMutator) setTransferNetworkIfNotSet() (bool, error) {
 			if targetProvider.IsHost() {
 				tcl = mutator.Client
 			} else {
-				ref := targetProvider.Spec.Secret
 				secret := &core.Secret{}
-				err = mutator.Client.Get(
-					context.TODO(),
-					client.ObjectKey{
-						Namespace: ref.Namespace,
-						Name:      ref.Name,
-					},
-					secret)
+				key, keyErr := targetProvider.SecretKey()
+				if keyErr != nil {
+					log.Error(keyErr, "Failed to get secret for target provider")
+					return false, keyErr
+				}
+				err = mutator.Client.Get(context.TODO(), key, secret)
 				if err != nil {
 					log.Error(err, "Failed to get secret for target provider")
 					return false, err
