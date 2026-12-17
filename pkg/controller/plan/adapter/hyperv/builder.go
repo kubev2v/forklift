@@ -252,6 +252,15 @@ func (r *Builder) mapNetworks(vm *model.VM, object *cnv.VirtualMachineSpec) erro
 		return err
 	}
 
+	srcMACs := make([]string, len(vm.NICs))
+	for i, nic := range vm.NICs {
+		srcMACs[i] = nic.MAC
+	}
+	macRemap, err := planbase.MacRemapForPlan(r.Plan, r.Destination.Inventory, planbase.FirstNonEmpty(vm.UUID, vm.ID), vm.ID, srcMACs)
+	if err != nil {
+		return err
+	}
+
 	for i, nic := range vm.NICs {
 		pair, allocated := planbase.AllocateNetwork(pool, pairsBySource[nicKeys[i]])
 		var mapped *api.NetworkPair
@@ -271,7 +280,9 @@ func (r *Builder) mapNetworks(vm *model.VM, object *cnv.VirtualMachineSpec) erro
 		kInterface := cnv.Interface{
 			Name: networkName,
 		}
-		if !hasUDN || settings.Settings.UdnSupportsMac {
+		if r.Plan.Spec.RegenerateNicMacAddress {
+			kInterface.MacAddress = planbase.RemappedMAC(nic.MAC, macRemap)
+		} else if !hasUDN || settings.Settings.UdnSupportsMac {
 			kInterface.MacAddress = nic.MAC
 		}
 
@@ -679,6 +690,12 @@ func (r *Builder) PodEnvironment(vmRef ref.Ref, sourceSecret *core.Secret) (env 
 				Value: "true",
 			})
 		}
+	}
+	if remap, remapErr := planbase.MacRemapForPlan(r.Plan, r.Destination.Inventory, planbase.FirstNonEmpty(vm.UUID, vm.ID), vm.ID, macs); remapErr != nil {
+		err = remapErr
+		return
+	} else {
+		env = planbase.AppendMacRemapEnv(env, remap)
 	}
 
 	if vm.Firmware == UEFI {

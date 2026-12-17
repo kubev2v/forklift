@@ -447,6 +447,12 @@ spec:
                           type: string
                       type: object
                       x-kubernetes-map-type: atomic
+                    macRemap:
+                      description: |-
+                        MacRemap is the persisted old=new MAC map when regenerateNicMacAddress
+                        is set. Written on first allocation and reused so CreateVM pinning and
+                        virt-v2v V2V_macRemap stay aligned across reconciles.
+                      type: string
                     migrateSharedDisks:
                       description: |-
                         MigrateSharedDisks controls whether shared disks are included in the migration for this VM.

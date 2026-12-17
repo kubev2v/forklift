@@ -496,6 +496,23 @@ var _ = Describe("Conversion", func() {
 			},
 		)
 
+		It("rewrites --mac keys when MacRemap is set",
+			func() {
+				appConfig := config.AppConfig{
+					RootDisk:  "/dev/sda",
+					StaticIPs: "00:50:56:b4:24:87:ip:10.0.0.1,10.0.0.254,24_00:50:56:b4:57:5d:ip:10.0.1.1,10.0.1.254,24",
+					MacRemap:  "00:50:56:b4:24:87=7e:8b:27:d1:ea:36,00:50:56:b4:57:5d=c2:86:87:ad:12:b0",
+				}
+				conversion.AppConfig = &appConfig
+				mockCommandBuilder.EXPECT().AddArg("--root", "/dev/sda").Return(mockCommandBuilder)
+				mockCommandBuilder.EXPECT().AddArg("--mac", "7e:8b:27:d1:ea:36:ip:10.0.0.1,10.0.0.254,24").Return(mockCommandBuilder)
+				mockCommandBuilder.EXPECT().AddArg("--mac", "c2:86:87:ad:12:b0:ip:10.0.1.1,10.0.1.254,24").Return(mockCommandBuilder)
+
+				err := conversion.addCommonArgs(mockCommandBuilder)
+				Expect(err).ToNot(HaveOccurred())
+			},
+		)
+
 		It("adds common args with root disk as default",
 			func() {
 				appConfig := config.AppConfig{}

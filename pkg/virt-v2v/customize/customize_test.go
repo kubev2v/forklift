@@ -265,6 +265,16 @@ var _ = Describe("Customize", func() {
 			Expect(err).NotTo(HaveOccurred())
 		})
 
+		It("uploads macRemap when set", func() {
+			appConfig.StaticIPs = ""
+			appConfig.MacRemap = "00:11:22:33:44:55=02:aa:bb:cc:dd:ee"
+			expectedPath := filepath.Join(appConfig.Workdir, "macRemap")
+			mockFileSystem.EXPECT().WriteFile(expectedPath, []byte("00:11:22:33:44:55=02:aa:bb:cc:dd:ee\n"), fs.FileMode(0644)).Return(nil)
+			mockCommandBuilder.EXPECT().AddArg("--upload", fmt.Sprintf("%s:/tmp/macRemap", expectedPath)).Times(1)
+			err := customize.handleStaticIPConfiguration(mockCommandBuilder)
+			Expect(err).NotTo(HaveOccurred())
+		})
+
 		It("WriteFileFails - It fails", func() {
 			appConfig.StaticIPs = "00:11:22:33:44:55:ip:192.168.1.100"
 			expectedContent := "00:11:22:33:44:55:ip:192.168.1.100\n"
@@ -273,6 +283,35 @@ var _ = Describe("Customize", func() {
 			mockCommandBuilder.EXPECT().AddArg("--upload", fmt.Sprintf("%s:/tmp/macToIP", expectedPath)).Times(0)
 			err := customize.handleStaticIPConfiguration(mockCommandBuilder)
 			Expect(err).To(HaveOccurred())
+		})
+	})
+
+	Describe("parseMacRemap / applyMacRemapToConfigs", func() {
+		It("remaps dash-form Windows MACs", func() {
+			remap := parseMacRemap("00:11:22:33:44:55=02:aa:bb:cc:dd:ee")
+			configs := applyMacRemapToConfigs([]IPConfig{{MAC: "00-11-22-33-44-55"}}, remap)
+			Expect(configs[0].MAC).To(Equal("02-aa-bb-cc-dd-ee"))
+		})
+	})
+
+	Describe("handlePodNetworkIPv6MACsFile", func() {
+		It("uploads remapped MACs when MacRemap is set", func() {
+			appConfig.PodNetworkIPv6MACs = "00:11:22:33:44:55"
+			appConfig.MacRemap = "00:11:22:33:44:55=02:aa:bb:cc:dd:ee"
+			expectedPath := filepath.Join(appConfig.Workdir, "podNetworkIPv6MACs")
+			mockFileSystem.EXPECT().WriteFile(expectedPath, []byte("02:aa:bb:cc:dd:ee\n"), fs.FileMode(0644)).Return(nil)
+			mockCommandBuilder.EXPECT().AddArg("--upload", fmt.Sprintf("%s:/tmp/podNetworkIPv6MACs", expectedPath))
+			err := customize.handlePodNetworkIPv6MACsFile(mockCommandBuilder)
+			Expect(err).NotTo(HaveOccurred())
+		})
+
+		It("uploads source MACs when MacRemap is empty", func() {
+			appConfig.PodNetworkIPv6MACs = "00:11:22:33:44:55"
+			expectedPath := filepath.Join(appConfig.Workdir, "podNetworkIPv6MACs")
+			mockFileSystem.EXPECT().WriteFile(expectedPath, []byte("00:11:22:33:44:55\n"), fs.FileMode(0644)).Return(nil)
+			mockCommandBuilder.EXPECT().AddArg("--upload", fmt.Sprintf("%s:/tmp/podNetworkIPv6MACs", expectedPath))
+			err := customize.handlePodNetworkIPv6MACsFile(mockCommandBuilder)
+			Expect(err).NotTo(HaveOccurred())
 		})
 	})
 

@@ -19,7 +19,7 @@ import (
 var builderLog = logging.WithName("ovirt-builder-test")
 
 var _ = Describe("oVirt builder PodEnvironment", func() {
-	It("should always return empty env (oVirt has no conversion pod)", func() {
+	It("should return empty env when regenerateNicMacAddress is off", func() {
 		builder := &ovirtadapter.Builder{
 			Context: &plancontext.Context{
 				Plan: &v1beta1.Plan{
@@ -71,7 +71,8 @@ var _ = Describe("oVirt builder BuildNICPinningUserData", func() {
 		Expect(ud).To(ContainSubstring("Name=ens3"))
 		Expect(ud).To(ContainSubstring("MACAddress=00:1a:2b:3c:4d:02"))
 		Expect(ud).To(ContainSubstring("Name=ens7"))
-		// HWADDR pinning
+		// HWADDR pinning replaces any existing HWADDR then appends destination MAC.
+		Expect(ud).To(ContainSubstring("sed -i '/^HWADDR=/Id'"))
 		Expect(ud).To(ContainSubstring("HWADDR=00:1a:2b:3c:4d:01"))
 		Expect(ud).To(ContainSubstring("HWADDR=00:1a:2b:3c:4d:02"))
 	})
