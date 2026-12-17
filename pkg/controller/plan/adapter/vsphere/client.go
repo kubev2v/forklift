@@ -9,11 +9,11 @@ import (
 	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
 	planapi "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/plan"
 	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/ref"
-	"github.com/kubev2v/forklift/pkg/controller/base"
 	plancontext "github.com/kubev2v/forklift/pkg/controller/plan/context"
 	"github.com/kubev2v/forklift/pkg/controller/plan/util"
 	model "github.com/kubev2v/forklift/pkg/controller/provider/web/vsphere"
 	liberr "github.com/kubev2v/forklift/pkg/lib/error"
+	libutil "github.com/kubev2v/forklift/pkg/lib/util"
 	libvsphere "github.com/kubev2v/forklift/pkg/lib/vsphere"
 	"github.com/kubev2v/forklift/pkg/storage/resolver"
 	"github.com/vmware/govmomi"
@@ -526,6 +526,14 @@ func (r *Client) getHostClient(hostDef *v1beta1.Host, host *model.Host) (client 
 		err = liberr.Wrap(err)
 		return
 	}
+	// Same fallback as the host controller and builder: the host secret's
+	// own values, with missing keys filled from the source provider secret
+	// for ESXi endpoint providers (vCenter credentials cannot authenticate
+	// to ESXi). The stored secret is left unchanged.
+	connectionSecret := secret
+	if r.Source.Provider.Spec.Settings[v1beta1.SDK] == v1beta1.ESXI {
+		connectionSecret = libutil.SecretWithFallback(secret, r.Source.Secret, "user", "password", "insecureSkipVerify")
+	}
 	// Ready can be stale (a cached status), so the binding is
 	// re-verified against the current state before the credentials are used.
 	if bErr := model.CheckHostBinding(hostDef, r.Source.Provider, secret, host); bErr != nil {
@@ -534,13 +542,13 @@ func (r *Client) getHostClient(hostDef *v1beta1.Host, host *model.Host) (client 
 	}
 
 	rawURL := "https://" + formatHostAddress(hostDef.Spec.IpAddress) + "/sdk"
-	hostClient, err := libvsphere.Connect(
+	hostClient, err := libvsphere.ConnectProvider(
 		context.TODO(),
 		rawURL,
-		string(secret.Data["user"]),
-		string(secret.Data["password"]),
+		string(connectionSecret.Data["user"]),
+		string(connectionSecret.Data["password"]),
 		host.Thumbprint,
-		base.GetInsecureSkipVerifyFlag(r.Source.Secret))
+		connectionSecret)
 	if err != nil {
 		err = liberr.Wrap(err)
 		return

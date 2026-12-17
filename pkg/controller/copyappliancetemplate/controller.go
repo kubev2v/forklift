@@ -2,6 +2,7 @@ package copyappliancetemplate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
@@ -175,7 +176,16 @@ func (r Reconciler) finalize(ctx context.Context, copyApplianceTemplate *api.Cop
 		return reconcile.Result{}, nil
 	}
 	tc := &CopyApplianceTemplateContext{Client: r.Client, Scheme: r.Scheme, CopyApplianceTemplate: copyApplianceTemplate}
-	if pctx, err := tc.providerContext(ctx); err == nil {
+	pctx, err := tc.providerContext(ctx)
+	if err != nil {
+		// A namespace-restricted provider secret reference cannot be used
+		// for cleanup either; keep the finalizer so deletion can be retried
+		// after the Provider reference is corrected.
+		var nsErr *api.SecretNamespaceError
+		if errors.As(err, &nsErr) {
+			return reconcile.Result{}, liberr.Wrap(err, "refusing to remove the finalizer; the provider secret reference is not in the provider namespace")
+		}
+	} else {
 		defer func() { _ = pctx.Client.Close(ctx) }()
 		if ref, findErr := pctx.Client.FindVM(ctx, copyApplianceTemplate.Spec.Folder.ID, copyApplianceTemplate.Spec.TemplateName, true); findErr == nil {
 			_ = libvsphere.Destroy(ctx, ref.VM)
@@ -269,10 +279,11 @@ func (r Reconciler) validate(ctx context.Context, copyApplianceTemplate *api.Cop
 		return liberr.New("spec.provider must reference a vSphere provider")
 	}
 	secret := &core.Secret{}
-	err = r.Get(ctx, types.NamespacedName{
-		Namespace: provider.Spec.Secret.Namespace,
-		Name:      provider.Spec.Secret.Name,
-	}, secret)
+	key, err := provider.SecretKey()
+	if err != nil {
+		return liberr.Wrap(err)
+	}
+	err = r.Get(ctx, key, secret)
 	if err != nil {
 		if k8serr.IsNotFound(err) {
 			return liberr.New(fmt.Sprintf("provider secret %s not found", provider.Spec.Secret.Name))

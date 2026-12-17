@@ -14,7 +14,6 @@ import (
 	"github.com/kubev2v/forklift/pkg/provider/azure/auth"
 	"github.com/kubev2v/forklift/pkg/provider/azure/controller/inventory"
 	core "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/types"
 )
 
 var log = logging.WithName("azure|client")
@@ -91,14 +90,11 @@ func (r *Client) Close() {}
 
 func (r *Client) getProviderSecret(provider *api.Provider) (*core.Secret, error) {
 	secret := &core.Secret{}
-	ref := provider.Spec.Secret
-	err := r.Get(
-		context.TODO(),
-		types.NamespacedName{
-			Namespace: ref.Namespace,
-			Name:      ref.Name,
-		},
-		secret)
+	key, err := provider.SecretKey()
+	if err != nil {
+		return nil, liberr.Wrap(err)
+	}
+	err = r.Get(context.TODO(), key, secret)
 	if err != nil {
 		return nil, liberr.Wrap(err)
 	}

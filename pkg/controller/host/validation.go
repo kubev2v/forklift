@@ -371,12 +371,14 @@ func (r *Reconciler) validateSecret(host *api.Host) (err error) {
 // the provider secret authenticates to vCenter, not to ESXi, so the host
 // secret alone is used and missing credentials fail validation. Only
 // vSphere providers back host connections. The secret itself is left
-// unchanged. Callers must have verified that secret, host and provider
-// share a namespace. A host secret that already carries its own user and
-// password is complete: it is used as-is, without reading the provider
-// secret. Otherwise the provider secret is required; a read failure is
-// returned so that reconciliation retries instead of reporting the host as
-// uncredentialed.
+// unchanged. Callers must have verified that the host secret and the
+// provider share a namespace. The provider secret is read via
+// provider.SecretKey(), which is resolved against the provider's own
+// namespace and rejects a cross-namespace reference. A host secret that
+// already carries its own user and password is complete: it is used as-is,
+// without reading the provider secret. Otherwise the provider secret is
+// required; a read failure is returned so that reconciliation retries
+// instead of reporting the host as uncredentialed.
 func (r *Reconciler) effectiveSecret(secret *core.Secret, provider *api.Provider) (*core.Secret, error) {
 	if provider == nil || provider.Type() != api.VSphere || provider.Spec.Settings[api.SDK] != api.ESXI {
 		return secret, nil
@@ -385,10 +387,13 @@ func (r *Reconciler) effectiveSecret(secret *core.Secret, provider *api.Provider
 		// Complete host credentials; use them without reading the provider secret.
 		return secret, nil
 	}
-	ref := provider.Spec.Secret
+	key, err := provider.SecretKey()
+	if err != nil {
+		return nil, liberr.Wrap(err)
+	}
 	providerSecret := &core.Secret{}
-	if err := r.Get(context.TODO(), client.ObjectKey{Namespace: ref.Namespace, Name: ref.Name}, providerSecret); err != nil {
-		return nil, liberr.Wrap(err, "failed to get the provider secret for the Host secret credentials fallback", "secret", ref.Namespace+"/"+ref.Name)
+	if err := r.Get(context.TODO(), key, providerSecret); err != nil {
+		return nil, liberr.Wrap(err, "failed to get the provider secret for the Host secret credentials fallback", "secret", key.Namespace+"/"+key.Name)
 	}
 	return libutil.SecretWithFallback(secret, providerSecret, "user", "password", "insecureSkipVerify"), nil
 }
