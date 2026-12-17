@@ -15,7 +15,9 @@ import (
 	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/ref"
 	"github.com/kubev2v/forklift/pkg/settings"
 	core "k8s.io/api/core/v1"
+	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/klog/v2"
 	cdi "kubevirt.io/containerized-data-importer-api/pkg/apis/core/v1beta1"
 	k8sclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -107,29 +109,135 @@ func CalculateSpaceWithCDIOverhead(client k8sclient.Client, storageClassName str
 	return inflated, nil
 }
 
-// GetVolumeAndAccessMode returns the AccessModes and VolumeMode from the CDI
-// StorageProfile for storageClassName (first ClaimPropertySet). VolumeMode
-// defaults to Filesystem when the profile omits it. Used by volume populators
-// that create PVCs directly (CDI would otherwise apply this for DataVolumes).
+// GetVolumeAndAccessMode returns the AccessMode and VolumeMode for
+// storageClassName, derived from the CDI StorageProfile with no overrides.
+// See ResolveVolumeAndAccessMode for the override-aware variant.
 func GetVolumeAndAccessMode(client k8sclient.Client, storageClassName string) ([]core.PersistentVolumeAccessMode, *core.PersistentVolumeMode, error) {
+	return ResolveVolumeAndAccessMode(client, storageClassName, "", "")
+}
+
+// ResolveVolumeAndAccessMode returns the access mode and volume mode pair
+// for storageClassName, derived from the CDI StorageProfile and the optional
+// StorageMap overrides (pass "" when not overridden). The two values are
+// resolved as one pair so the PVC never requests a combination the
+// StorageProfile does not advertise: when only one value is overridden, a
+// claim property set matching the override is preferred before the other
+// value is derived from it. ReadWriteMany is preferred whenever it is
+// available and not overridden so that migrated VMs support live migration;
+// ReadWriteMany can be slower on some backends, in which case the overrides
+// should be used. When the StorageProfile is missing or defines no access
+// modes, it falls back to ReadWriteOnce/Filesystem. Used by volume
+// populators that create PVCs directly (CDI would otherwise apply this for
+// DataVolumes).
+func ResolveVolumeAndAccessMode(client k8sclient.Client, storageClassName string,
+	accessModeOverride core.PersistentVolumeAccessMode,
+	volumeModeOverride core.PersistentVolumeMode) ([]core.PersistentVolumeAccessMode, *core.PersistentVolumeMode, error) {
 	filesystemMode := core.PersistentVolumeFilesystem
+	fallback := []core.PersistentVolumeAccessMode{core.ReadWriteOnce}
+	withOverrides := func(accessModes []core.PersistentVolumeAccessMode, volumeMode *core.PersistentVolumeMode) ([]core.PersistentVolumeAccessMode, *core.PersistentVolumeMode) {
+		if accessModeOverride != "" {
+			accessModes = []core.PersistentVolumeAccessMode{accessModeOverride}
+		}
+		if volumeModeOverride != "" {
+			volumeMode = &volumeModeOverride
+		}
+		return accessModes, volumeMode
+	}
+
 	storageProfile := &cdi.StorageProfile{}
 	err := client.Get(context.TODO(), k8sclient.ObjectKey{Name: storageClassName}, storageProfile)
 	if err != nil {
-		return nil, nil, err
-	}
-
-	if len(storageProfile.Status.ClaimPropertySets) > 0 &&
-		len(storageProfile.Status.ClaimPropertySets[0].AccessModes) > 0 {
-		accessModes := storageProfile.Status.ClaimPropertySets[0].AccessModes
-		volumeMode := storageProfile.Status.ClaimPropertySets[0].VolumeMode
-		if volumeMode == nil {
-			volumeMode = &filesystemMode
+		if !k8serr.IsNotFound(err) {
+			return nil, nil, err
 		}
-		return accessModes, volumeMode, nil
+		klog.Warningf("StorageProfile for StorageClass %q not found; defaulting access mode to ReadWriteOnce", storageClassName)
+		modes, mode := withOverrides(fallback, &filesystemMode)
+		return modes, mode, nil
 	}
 
-	return nil, nil, fmt.Errorf("no accessMode defined on StorageProfile for StorageClass %q", storageClassName)
+	// Claim property sets that define access modes.
+	var candidates []cdi.ClaimPropertySet
+	for _, set := range storageProfile.Status.ClaimPropertySets {
+		if len(set.AccessModes) > 0 {
+			candidates = append(candidates, set)
+		}
+	}
+	if len(candidates) == 0 {
+		klog.Warningf("StorageProfile for StorageClass %q defines no access modes; defaulting access mode to ReadWriteOnce", storageClassName)
+		modes, mode := withOverrides(fallback, &filesystemMode)
+		return modes, mode, nil
+	}
+
+	// Prefer sets matching the overrides so the resolved pair is one the
+	// StorageProfile advertises.
+	if volumeModeOverride != "" {
+		if matched := filterSetsByVolumeMode(candidates, volumeModeOverride); len(matched) > 0 {
+			candidates = matched
+		}
+	}
+	if accessModeOverride != "" {
+		if matched := filterSetsByAccessMode(candidates, accessModeOverride); len(matched) > 0 {
+			candidates = matched
+		}
+	}
+
+	// Prefer the first set that offers ReadWriteMany; otherwise use the
+	// first set.
+	selected := candidates[0]
+	for _, set := range candidates {
+		if containsAccessMode(set.AccessModes, core.ReadWriteMany) {
+			selected = set
+			break
+		}
+	}
+
+	accessMode := selected.AccessModes[0]
+	if containsAccessMode(selected.AccessModes, core.ReadWriteMany) {
+		accessMode = core.ReadWriteMany
+	}
+	if accessModeOverride != "" {
+		accessMode = accessModeOverride
+	}
+	volumeMode := selected.VolumeMode
+	if volumeMode == nil {
+		// volumeMode is an optional API parameter. Filesystem is the default
+		// mode used when the volumeMode parameter is omitted.
+		volumeMode = &filesystemMode
+	}
+	if volumeModeOverride != "" {
+		volumeMode = &volumeModeOverride
+	}
+	klog.V(2).Infof("StorageProfile for StorageClass %q: access mode %s, volume mode %s", storageClassName, accessMode, *volumeMode)
+	return []core.PersistentVolumeAccessMode{accessMode}, volumeMode, nil
+}
+
+func containsAccessMode(modes []core.PersistentVolumeAccessMode, mode core.PersistentVolumeAccessMode) bool {
+	for _, m := range modes {
+		if m == mode {
+			return true
+		}
+	}
+	return false
+}
+
+func filterSetsByVolumeMode(sets []cdi.ClaimPropertySet, volumeMode core.PersistentVolumeMode) []cdi.ClaimPropertySet {
+	var matched []cdi.ClaimPropertySet
+	for _, set := range sets {
+		if set.VolumeMode != nil && *set.VolumeMode == volumeMode {
+			matched = append(matched, set)
+		}
+	}
+	return matched
+}
+
+func filterSetsByAccessMode(sets []cdi.ClaimPropertySet, accessMode core.PersistentVolumeAccessMode) []cdi.ClaimPropertySet {
+	var matched []cdi.ClaimPropertySet
+	for _, set := range sets {
+		if containsAccessMode(set.AccessModes, accessMode) {
+			matched = append(matched, set)
+		}
+	}
+	return matched
 }
 
 func GetBootDiskNumber(deviceString string) int {

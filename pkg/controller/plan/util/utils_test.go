@@ -7,10 +7,12 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	core "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/utils/ptr"
 	cdi "kubevirt.io/containerized-data-importer-api/pkg/apis/core/v1beta1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -257,5 +259,176 @@ func TestCalculateSpaceWithCDIOverhead_GlobalInvalidReturnsError(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "global") {
 		t.Fatalf("expected global overhead in error: %v", err)
+	}
+}
+
+func storageProfile(name string, sets ...cdi.ClaimPropertySet) *cdi.StorageProfile {
+	return &cdi.StorageProfile{
+		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Status:     cdi.StorageProfileStatus{ClaimPropertySets: sets},
+	}
+}
+
+func TestGetVolumeAndAccessMode_PrefersRWX(t *testing.T) {
+	t.Parallel()
+	profile := storageProfile("gold", cdi.ClaimPropertySet{
+		AccessModes: []core.PersistentVolumeAccessMode{core.ReadWriteOnce, core.ReadWriteMany},
+		VolumeMode:  ptr.To(core.PersistentVolumeFilesystem),
+	})
+	modes, mode, err := GetVolumeAndAccessMode(fakeCDIClient(t, profile), "gold")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(modes) != 1 || modes[0] != core.ReadWriteMany {
+		t.Fatalf("expected [ReadWriteMany], got %v", modes)
+	}
+	if mode == nil || *mode != core.PersistentVolumeFilesystem {
+		t.Fatalf("expected Filesystem volume mode, got %v", mode)
+	}
+}
+
+func TestGetVolumeAndAccessMode_RWOOnly(t *testing.T) {
+	t.Parallel()
+	profile := storageProfile("gold", cdi.ClaimPropertySet{
+		AccessModes: []core.PersistentVolumeAccessMode{core.ReadWriteOnce},
+	})
+	modes, _, err := GetVolumeAndAccessMode(fakeCDIClient(t, profile), "gold")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(modes) != 1 || modes[0] != core.ReadWriteOnce {
+		t.Fatalf("expected [ReadWriteOnce], got %v", modes)
+	}
+}
+
+func TestGetVolumeAndAccessMode_PicksRWXSetAmongMultiple(t *testing.T) {
+	t.Parallel()
+	profile := storageProfile("gold",
+		cdi.ClaimPropertySet{
+			AccessModes: []core.PersistentVolumeAccessMode{core.ReadWriteOnce},
+			VolumeMode:  ptr.To(core.PersistentVolumeFilesystem),
+		},
+		cdi.ClaimPropertySet{
+			AccessModes: []core.PersistentVolumeAccessMode{core.ReadWriteMany},
+			VolumeMode:  ptr.To(core.PersistentVolumeBlock),
+		},
+	)
+	modes, mode, err := GetVolumeAndAccessMode(fakeCDIClient(t, profile), "gold")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(modes) != 1 || modes[0] != core.ReadWriteMany {
+		t.Fatalf("expected [ReadWriteMany], got %v", modes)
+	}
+	if mode == nil || *mode != core.PersistentVolumeBlock {
+		t.Fatalf("expected Block volume mode from the RWX set, got %v", mode)
+	}
+}
+
+func TestGetVolumeAndAccessMode_MissingProfileFallsBack(t *testing.T) {
+	t.Parallel()
+	modes, mode, err := GetVolumeAndAccessMode(fakeCDIClient(t), "missing")
+	if err != nil {
+		t.Fatalf("expected fallback without error, got %v", err)
+	}
+	if len(modes) != 1 || modes[0] != core.ReadWriteOnce {
+		t.Fatalf("expected [ReadWriteOnce], got %v", modes)
+	}
+	if mode == nil || *mode != core.PersistentVolumeFilesystem {
+		t.Fatalf("expected Filesystem volume mode, got %v", mode)
+	}
+}
+
+func TestGetVolumeAndAccessMode_NoAccessModesFallsBack(t *testing.T) {
+	t.Parallel()
+	profile := storageProfile("gold", cdi.ClaimPropertySet{})
+	modes, mode, err := GetVolumeAndAccessMode(fakeCDIClient(t, profile), "gold")
+	if err != nil {
+		t.Fatalf("expected fallback without error, got %v", err)
+	}
+	if len(modes) != 1 || modes[0] != core.ReadWriteOnce {
+		t.Fatalf("expected [ReadWriteOnce], got %v", modes)
+	}
+	if mode == nil || *mode != core.PersistentVolumeFilesystem {
+		t.Fatalf("expected Filesystem volume mode, got %v", mode)
+	}
+}
+
+// Profile offering {RWO, Filesystem} and {RWX, Block} — used to check that
+// overrides keep the resolved pair one the StorageProfile advertises.
+func mixedProfile() *cdi.StorageProfile {
+	return storageProfile("gold",
+		cdi.ClaimPropertySet{
+			AccessModes: []core.PersistentVolumeAccessMode{core.ReadWriteOnce},
+			VolumeMode:  ptr.To(core.PersistentVolumeFilesystem),
+		},
+		cdi.ClaimPropertySet{
+			AccessModes: []core.PersistentVolumeAccessMode{core.ReadWriteMany},
+			VolumeMode:  ptr.To(core.PersistentVolumeBlock),
+		},
+	)
+}
+
+func TestResolveVolumeAndAccessMode_VolumeModeOverrideKeepsAdvertisedPair(t *testing.T) {
+	t.Parallel()
+	modes, mode, err := ResolveVolumeAndAccessMode(
+		fakeCDIClient(t, mixedProfile()), "gold", "", core.PersistentVolumeFilesystem)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	// Filesystem is only advertised with ReadWriteOnce, so the access mode
+	// must follow the volume mode override instead of staying ReadWriteMany.
+	if len(modes) != 1 || modes[0] != core.ReadWriteOnce {
+		t.Fatalf("expected [ReadWriteOnce], got %v", modes)
+	}
+	if mode == nil || *mode != core.PersistentVolumeFilesystem {
+		t.Fatalf("expected Filesystem volume mode, got %v", mode)
+	}
+}
+
+func TestResolveVolumeAndAccessMode_AccessModeOverrideKeepsAdvertisedPair(t *testing.T) {
+	t.Parallel()
+	modes, mode, err := ResolveVolumeAndAccessMode(
+		fakeCDIClient(t, mixedProfile()), "gold", core.ReadWriteOnce, "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	// ReadWriteOnce is only advertised with Filesystem, so the volume mode
+	// must come from the matching set instead of the ReadWriteMany set.
+	if len(modes) != 1 || modes[0] != core.ReadWriteOnce {
+		t.Fatalf("expected [ReadWriteOnce], got %v", modes)
+	}
+	if mode == nil || *mode != core.PersistentVolumeFilesystem {
+		t.Fatalf("expected Filesystem volume mode, got %v", mode)
+	}
+}
+
+func TestResolveVolumeAndAccessMode_BothOverridesApplied(t *testing.T) {
+	t.Parallel()
+	modes, mode, err := ResolveVolumeAndAccessMode(
+		fakeCDIClient(t, mixedProfile()), "gold", core.ReadWriteMany, core.PersistentVolumeFilesystem)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(modes) != 1 || modes[0] != core.ReadWriteMany {
+		t.Fatalf("expected [ReadWriteMany], got %v", modes)
+	}
+	if mode == nil || *mode != core.PersistentVolumeFilesystem {
+		t.Fatalf("expected Filesystem volume mode, got %v", mode)
+	}
+}
+
+func TestResolveVolumeAndAccessMode_OverridesWithMissingProfile(t *testing.T) {
+	t.Parallel()
+	modes, mode, err := ResolveVolumeAndAccessMode(
+		fakeCDIClient(t), "missing", core.ReadWriteMany, core.PersistentVolumeBlock)
+	if err != nil {
+		t.Fatalf("expected fallback without error, got %v", err)
+	}
+	if len(modes) != 1 || modes[0] != core.ReadWriteMany {
+		t.Fatalf("expected [ReadWriteMany], got %v", modes)
+	}
+	if mode == nil || *mode != core.PersistentVolumeBlock {
+		t.Fatalf("expected Block volume mode, got %v", mode)
 	}
 }

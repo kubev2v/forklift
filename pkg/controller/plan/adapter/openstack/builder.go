@@ -24,7 +24,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 	cnv "kubevirt.io/api/core/v1"
 	cdi "kubevirt.io/containerized-data-importer-api/pkg/apis/core/v1beta1"
@@ -1015,20 +1014,20 @@ func (r *Builder) ensureVolumePopulatorPVC(workload *model.Workload, image *mode
 			return
 		}
 
-		var storageClassName string
+		var destination api.DestinationStorage
 
 		// VM is image based, look for a glance key in the mapping
 		if workload.ImageID != "" {
 			// At this point the StorageMap has been validated, and the VM has to be fully mapped
 			for _, storageMap := range mapList {
 				if storageMap.Source.Name == api.GlanceSource {
-					storageClassName = storageMap.Destination.StorageClass
+					destination = storageMap.Destination
 				}
 			}
 		} else {
 			// VM has a volume, look for the volume type in the mapping
 			if volumeType := r.getVolumeType(workload, originalVolumeDiskId); volumeType != "" {
-				storageClassName, err = r.getStorageClassName(workload, volumeType)
+				destination, err = r.getStorageDestination(workload, volumeType)
 				if err != nil {
 					err = liberr.Wrap(err)
 					return
@@ -1036,7 +1035,7 @@ func (r *Builder) ensureVolumePopulatorPVC(workload *model.Workload, image *mode
 			}
 		}
 
-		if pvc, err = r.persistentVolumeClaimWithSourceRef(*image, storageClassName, populatorName, annotations, vmRef, diskIndex); err != nil {
+		if pvc, err = r.persistentVolumeClaimWithSourceRef(*image, destination, populatorName, annotations, vmRef, diskIndex); err != nil {
 			err = liberr.Wrap(err)
 			return
 		}
@@ -1124,7 +1123,7 @@ func (r *Builder) getVolumeType(workload *model.Workload, volumeID string) (volu
 	return
 }
 
-func (r *Builder) getStorageClassName(workload *model.Workload, volumeTypeName string) (storageClassName string, err error) {
+func (r *Builder) getStorageDestination(workload *model.Workload, volumeTypeName string) (destination api.DestinationStorage, err error) {
 	var volumeTypeID string
 	for _, volumeType := range workload.VolumeTypes {
 		if volumeTypeName == volumeType.Name {
@@ -1138,40 +1137,15 @@ func (r *Builder) getStorageClassName(workload *model.Workload, volumeTypeName s
 	}
 	for _, storageMap := range r.Map.Storage.Spec.Map {
 		if storageMap.Source.ID == volumeTypeID || storageMap.Source.Name == volumeTypeName {
-			storageClassName = storageMap.Destination.StorageClass
+			destination = storageMap.Destination
 		}
 	}
-	if storageClassName == "" {
+	if destination.StorageClass == "" {
 		err = liberr.New("no storage class map found for volume type", "volumeTypeID", volumeTypeID)
 		r.Log.Trace(err)
 		return
 	}
 	return
-}
-
-// Using CDI logic to set the Volume mode and Access mode of the PVC - https://github.com/kubevirt/containerized-data-importer/blob/v1.56.0/pkg/controller/datavolume/util.go#L154
-func (r *Builder) getVolumeAndAccessMode(storageClassName string) ([]core.PersistentVolumeAccessMode, *core.PersistentVolumeMode, error) {
-	filesystemMode := core.PersistentVolumeFilesystem
-	storageProfile := &cdi.StorageProfile{}
-	err := r.Get(context.TODO(), types.NamespacedName{Name: storageClassName}, storageProfile)
-	if err != nil {
-		return nil, nil, liberr.Wrap(err, "storageClassName", storageClassName)
-	}
-
-	if len(storageProfile.Status.ClaimPropertySets) > 0 &&
-		len(storageProfile.Status.ClaimPropertySets[0].AccessModes) > 0 {
-		accessModes := storageProfile.Status.ClaimPropertySets[0].AccessModes
-		volumeMode := storageProfile.Status.ClaimPropertySets[0].VolumeMode
-		if volumeMode == nil {
-			// volumeMode is an optional API parameter. Filesystem is the default mode used when volumeMode parameter is omitted.
-			volumeMode = &filesystemMode
-		}
-		return accessModes, volumeMode, nil
-	}
-
-	// no accessMode configured on storageProfile
-	return nil, nil, liberr.New("no accessMode defined on StorageProfile for StorageClass", "storageClassName", storageClassName)
-
 }
 
 // Get the OpenstackVolumePopulator CustomResource based on the image ID.
@@ -1230,13 +1204,14 @@ func (r *Builder) getVolumePopulatorPVC(imageID string) (populatorPvc *core.Pers
 }
 
 func (r *Builder) persistentVolumeClaimWithSourceRef(image model.Image,
-	storageClassName string,
+	destination api.DestinationStorage,
 	populatorName string,
 	annotations map[string]string,
 	vmRef ref.Ref,
 	diskIndex int) (pvc *core.PersistentVolumeClaim, err error) {
 
 	apiGroup := "forklift.konveyor.io"
+	storageClassName := destination.StorageClass
 	virtualSize := image.VirtualSize
 	// virtual_size may not always be available
 	if virtualSize == 0 {
@@ -1244,7 +1219,8 @@ func (r *Builder) persistentVolumeClaimWithSourceRef(image model.Image,
 	}
 
 	var accessModes []core.PersistentVolumeAccessMode
-	accessModes, volumeMode, err := r.getVolumeAndAccessMode(storageClassName)
+	accessModes, volumeMode, err := utils.ResolveVolumeAndAccessMode(
+		r.Destination.Client, storageClassName, destination.AccessMode, destination.VolumeMode)
 	if err != nil {
 		err = liberr.Wrap(err)
 		return

@@ -889,10 +889,14 @@ func (r *Builder) DataVolumes(vmRef ref.Ref, secret *core.Secret, _ *core.Config
 				StorageClassName: &storageClass,
 			},
 		}
-		// set the access mode and volume mode if they were specified in the storage map.
-		// otherwise, let the storage profile decide the default values.
+		// Set the access mode and volume mode if they were specified in the storage map.
+		// Otherwise derive them from the StorageProfile, preferring ReadWriteMany
+		// and matching any volumeMode override so the pair stays advertised.
 		if mapped.Destination.AccessMode != "" {
 			dvSpec.Storage.AccessModes = []core.PersistentVolumeAccessMode{mapped.Destination.AccessMode}
+		} else if modes, mode, profileErr := utils.ResolveVolumeAndAccessMode(r.Destination.Client, storageClass, "", mapped.Destination.VolumeMode); profileErr == nil {
+			dvSpec.Storage.AccessModes = modes
+			dvSpec.Storage.VolumeMode = mode
 		}
 		if mapped.Destination.VolumeMode != "" {
 			dvSpec.Storage.VolumeMode = &mapped.Destination.VolumeMode

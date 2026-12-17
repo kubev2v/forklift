@@ -1375,7 +1375,8 @@ func (r *Builder) PopulatorVolumes(vmRef ref.Ref, annotations map[string]string,
 		pvcAnnotations[planbase.AnnDiskSource] = disk.UUID
 
 		storageClass := destination.StorageClass
-		accessModes, volumeMode, err := utils.GetVolumeAndAccessMode(r.Destination.Client, storageClass)
+		accessModes, volumeMode, err := utils.ResolveVolumeAndAccessMode(
+			r.Destination.Client, storageClass, destination.AccessMode, destination.VolumeMode)
 		if err != nil {
 			return nil, liberr.Wrap(err, "storageClass", storageClass)
 		}
