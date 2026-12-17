@@ -32,6 +32,9 @@
       "groupName": "all go major dependencies"
     }
   ],
+  "gomod": {
+    "ignorePaths": [".konflux/**"]
+  },
   "autoApprove": true,
   "tekton": {
     "fileMatch": [
