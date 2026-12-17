@@ -2832,7 +2832,9 @@ func (r *Migration) updatePopulatorCopyProgress(vm *plan.VMStatus, step *plan.St
 			}
 			// Skip fail when we just refreshed — the Failed pod may still be
 			// terminating while the populator controller starts a replacement.
-			if !refreshed && r.isPopulatorPodFailed(pvcId, vm.ID) {
+			// Also skip during cookieRefreshCooldown, or the next reconcile will
+			// treat cooldown (refresh returns false) as a hard failure.
+			if !refreshed && r.isPopulatorPodFailed(pvcId, vm.ID) && !r.cookieRefreshPending(pvc) {
 				return fmt.Errorf("populator pod failed for PVC %s. Please check the pod logs", pvcId)
 			}
 		}
@@ -2870,10 +2872,32 @@ func (r *Migration) populatorPodForPVC(givenPvcId string, vmID string) *core.Pod
 	return nil
 }
 
-// Checks if the populator pod failed when the progress didn't change
+// Checks if the populator pod failed when the progress didn't change.
+// Terminating Failed pods are ignored — credential refresh deletes the pod
+// and a replacement may not exist yet.
 func (r *Migration) isPopulatorPodFailed(givenPvcId string, vmID string) bool {
 	pod := r.populatorPodForPVC(givenPvcId, vmID)
-	return pod != nil && pod.Status.Phase == core.PodFailed
+	return pod != nil &&
+		pod.Status.Phase == core.PodFailed &&
+		pod.DeletionTimestamp == nil
+}
+
+// cookieRefreshPending is true within cookieRefreshCooldown after a successful
+// credential refresh stamped on obj (DataVolume or PVC).
+func (r *Migration) cookieRefreshPending(obj client.Object) bool {
+	objMeta, err := apimeta.Accessor(obj)
+	if err != nil {
+		return false
+	}
+	anns := objMeta.GetAnnotations()
+	if anns == nil {
+		return false
+	}
+	last, err := time.Parse(time.RFC3339, anns[annCookieRefreshedAt])
+	if err != nil {
+		return false
+	}
+	return time.Since(last) < cookieRefreshCooldown
 }
 
 func (r *Migration) setPopulatorPodsWithLabels(vm *plan.VMStatus, migrationID string) {
@@ -2958,16 +2982,8 @@ func (r *Migration) maybeRefreshDownloadCredentials(
 	if !isImportAuthFailure(pod) {
 		return false
 	}
-	objMeta, err := apimeta.Accessor(obj)
-	if err != nil {
+	if r.cookieRefreshPending(obj) {
 		return false
-	}
-	if anns := objMeta.GetAnnotations(); anns != nil {
-		if last, err := time.Parse(time.RFC3339, anns[annCookieRefreshedAt]); err == nil {
-			if time.Since(last) < cookieRefreshCooldown {
-				return false
-			}
-		}
 	}
 
 	refreshed, err := refresh()

@@ -21,55 +21,55 @@ func TestEntityDownloadToV3FileURL(t *testing.T) {
 	}
 }
 
-func TestEntityDownloadFallback(t *testing.T) {
+func TestEntityDownloadFallback_Preserves401(t *testing.T) {
+	raw := "https://pe.example:9440/entity_download/abc-uuid"
+	t.Setenv("Cookie", "session=abc")
+	_, _, ok := entityDownloadFallback(&statusError{Code: http.StatusUnauthorized, Body: "expired"}, raw)
+	if ok {
+		t.Fatal("status=401 must not fall back")
+	}
+}
+
+func TestEntityDownloadFallback_CookiePath(t *testing.T) {
 	raw := "https://pe.example:9440/entity_download/abc-uuid"
 	wantFile := "https://pe.example:9440/api/nutanix/v3/images/abc-uuid/file"
+	t.Setenv("Cookie", "session=abc")
+	fileURL, forceBasic, ok := entityDownloadFallback(&statusError{Code: http.StatusServiceUnavailable}, raw)
+	if !ok {
+		t.Fatal("expected fallback")
+	}
+	if fileURL != wantFile {
+		t.Fatalf("fileURL=%q want %q", fileURL, wantFile)
+	}
+	if forceBasic {
+		t.Fatal("Cookie path must not force Basic Auth against PE")
+	}
+}
 
-	t.Run("preserves 401 for cookie refresh", func(t *testing.T) {
-		t.Setenv("Cookie", "session=abc")
-		_, _, ok := entityDownloadFallback(&statusError{Code: http.StatusUnauthorized, Body: "expired"}, raw)
-		if ok {
-			t.Fatal("status=401 must not fall back")
-		}
-	})
+func TestEntityDownloadFallback_BasicAuth(t *testing.T) {
+	raw := "https://pe.example:9440/entity_download/abc-uuid"
+	wantFile := "https://pe.example:9440/api/nutanix/v3/images/abc-uuid/file"
+	t.Setenv("Cookie", "")
+	fileURL, forceBasic, ok := entityDownloadFallback(&statusError{Code: http.StatusServiceUnavailable}, raw)
+	if !ok {
+		t.Fatal("expected fallback")
+	}
+	if fileURL != wantFile {
+		t.Fatalf("fileURL=%q want %q", fileURL, wantFile)
+	}
+	if !forceBasic {
+		t.Fatal("expected Basic Auth when no Cookie is present")
+	}
+}
 
-	t.Run("cookie path retries /file with Cookie", func(t *testing.T) {
-		t.Setenv("Cookie", "session=abc")
-		fileURL, forceBasic, ok := entityDownloadFallback(&statusError{Code: http.StatusServiceUnavailable}, raw)
-		if !ok {
-			t.Fatal("expected fallback")
-		}
-		if fileURL != wantFile {
-			t.Fatalf("fileURL=%q want %q", fileURL, wantFile)
-		}
-		if forceBasic {
-			t.Fatal("Cookie path must not force Basic Auth against PE")
-		}
-	})
-
-	t.Run("no cookie uses Basic Auth", func(t *testing.T) {
-		t.Setenv("Cookie", "")
-		fileURL, forceBasic, ok := entityDownloadFallback(&statusError{Code: http.StatusServiceUnavailable}, raw)
-		if !ok {
-			t.Fatal("expected fallback")
-		}
-		if fileURL != wantFile {
-			t.Fatalf("fileURL=%q want %q", fileURL, wantFile)
-		}
-		if !forceBasic {
-			t.Fatal("expected Basic Auth when no Cookie is present")
-		}
-	})
-
-	t.Run("non entity_download URL skips fallback", func(t *testing.T) {
-		_, _, ok := entityDownloadFallback(
-			&statusError{Code: http.StatusServiceUnavailable},
-			"https://pe.example:9440/api/nutanix/v3/images/abc/file",
-		)
-		if ok {
-			t.Fatal("v3 /file must not fall back")
-		}
-	})
+func TestEntityDownloadFallback_NonEntityDownload(t *testing.T) {
+	_, _, ok := entityDownloadFallback(
+		&statusError{Code: http.StatusServiceUnavailable},
+		"https://pe.example:9440/api/nutanix/v3/images/abc/file",
+	)
+	if ok {
+		t.Fatal("v3 /file must not fall back")
+	}
 }
 
 func TestIsRetryable(t *testing.T) {

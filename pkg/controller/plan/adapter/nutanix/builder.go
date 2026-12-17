@@ -75,6 +75,7 @@ const (
 	populatorServiceAccount  = "populator"
 	populatorLeaseRoleName   = "nutanix-http-populator-lease"
 	errCatalogImageNotFound  = "catalog image not found"
+	errNoStorageMapping      = "no storage mapping for disk storage container"
 )
 
 // adapterPriority maps Nutanix adapter types to sort priority (lower = first).
@@ -643,7 +644,7 @@ func (r *Builder) DataVolumes(vmRef ref.Ref, secret *core.Secret, configMap *cor
 		destination, mapped := storageMap[disk.StorageContainerUUID]
 		if !mapped {
 			return nil, liberr.New(
-				"no storage mapping for disk storage container",
+				errNoStorageMapping,
 				"vm", vmRef.String(),
 				"disk", disk.UUID,
 				"storageContainer", disk.StorageContainerUUID)
@@ -1463,7 +1464,7 @@ func (r *Builder) nfsPopulatorVolumes(vmRef ref.Ref, annotations map[string]stri
 		destination, mapped := storageMap[disk.StorageContainerUUID]
 		if !mapped {
 			return nil, liberr.New(
-				"no storage mapping for disk storage container",
+				errNoStorageMapping,
 				"vm", vmRef.String(),
 				"disk", disk.UUID,
 				"storageContainer", disk.StorageContainerUUID)
@@ -1679,7 +1680,7 @@ func (r *Builder) httpPopulatorVolumes(vmRef ref.Ref, annotations map[string]str
 		destination, mapped := storageMap[disk.StorageContainerUUID]
 		if !mapped {
 			return nil, liberr.New(
-				"no storage mapping for disk storage container",
+				errNoStorageMapping,
 				"vm", vmRef.String(),
 				"disk", disk.UUID,
 				"storageContainer", disk.StorageContainerUUID)
@@ -2125,13 +2126,7 @@ func (r *Builder) PopulatorTransferredBytes(pvc *core.PersistentVolumeClaim) (in
 			}
 			return 0, liberr.Wrap(err)
 		}
-		pct := 0.0
-		if httpPop.Status.Progress != "" {
-			if parsed, perr := strconv.ParseFloat(httpPop.Status.Progress, 64); perr == nil {
-				pct = parsed
-			}
-		}
-		return int64(pct / 100.0 * float64(httpPop.Spec.DiskSizeBytes)), nil
+		return transferredBytesFromProgress(httpPop.Status.Progress, httpPop.Spec.DiskSizeBytes), nil
 	case api.NutanixNfsVolumePopulatorKind:
 		nfsPop := &api.NutanixNfsVolumePopulator{}
 		err := r.Destination.Get(context.TODO(), client.ObjectKey{Namespace: pvc.Namespace, Name: pvc.Name}, nfsPop)
@@ -2141,16 +2136,20 @@ func (r *Builder) PopulatorTransferredBytes(pvc *core.PersistentVolumeClaim) (in
 			}
 			return 0, liberr.Wrap(err)
 		}
-		pct := 0.0
-		if nfsPop.Status.Progress != "" {
-			if parsed, perr := strconv.ParseFloat(nfsPop.Status.Progress, 64); perr == nil {
-				pct = parsed
-			}
-		}
-		return int64(pct / 100.0 * float64(nfsPop.Spec.DiskSizeBytes)), nil
+		return transferredBytesFromProgress(nfsPop.Status.Progress, nfsPop.Spec.DiskSizeBytes), nil
 	default:
 		return 0, nil
 	}
+}
+
+func transferredBytesFromProgress(progress string, diskSizeBytes int64) int64 {
+	pct := 0.0
+	if progress != "" {
+		if parsed, err := strconv.ParseFloat(progress, 64); err == nil {
+			pct = parsed
+		}
+	}
+	return int64(pct / 100.0 * float64(diskSizeBytes))
 }
 
 func (r *Builder) PopulatorOffloadInfo(_ *core.PersistentVolumeClaim) (map[string]string, error) {
