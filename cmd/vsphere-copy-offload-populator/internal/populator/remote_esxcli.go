@@ -283,18 +283,8 @@ func (p *RemoteEsxcliPopulator) Populate(ctx context.Context, vmId string, migra
 	targetLUN := fmt.Sprintf("/vmfs/devices/disks/%s", lun.NAA)
 	mapLog.Info("volume mapped to initiator group", "initiator_group", xcopyInitiatorGroup, "device", targetLUN)
 
-	leaseHostID := strings.ReplaceAll(strings.ToLower(host.String()), ":", "-")
-	rescanLog.Info("rescanning host for device", "device", lun.NAA)
-	err = hostLocker.WithLock(ctx, leaseHostID,
-		func(lockCtx context.Context) error {
-			return rescan(lockCtx, p.VSphereClient, host, lun.NAA)
-		},
-	)
-	if err != nil {
-		return fmt.Errorf("failed to find the device %s after scanning: %w", targetLUN, err)
-	}
-	rescanLog.Info("device visible on ESXi", "device", targetLUN)
-
+	// Mapping can leave devices on ESXi even when discovery fails. Register the
+	// full cleanup before rescanning so every exit after mapping restores them.
 	defer func() {
 		cleanupLog.Info("cleanup started: unmap and remove device")
 		fullCleanUpAttempted = true
@@ -336,6 +326,18 @@ func (p *RemoteEsxcliPopulator) Populate(ctx context.Context, vmId string, migra
 		deleteDeadDevices(cleanupCtx, p.VSphereClient, host, dsActiveAdapters)
 		cleanupLog.Info("cleanup finished")
 	}()
+
+	leaseHostID := strings.ReplaceAll(strings.ToLower(host.String()), ":", "-")
+	rescanLog.Info("rescanning host for device", "device", lun.NAA)
+	err = hostLocker.WithLock(ctx, leaseHostID,
+		func(lockCtx context.Context) error {
+			return rescan(lockCtx, p.VSphereClient, host, lun.NAA)
+		},
+	)
+	if err != nil {
+		return fmt.Errorf("failed to find the device %s after scanning: %w", targetLUN, err)
+	}
+	rescanLog.Info("device visible on ESXi", "device", targetLUN)
 
 	// Execute the clone using the unified task handling approach
 	var executor TaskExecutor
