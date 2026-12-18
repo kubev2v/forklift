@@ -1,12 +1,20 @@
 package nutanix
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
+	model "github.com/kubev2v/forklift/pkg/controller/provider/model/nutanix"
+	libmodel "github.com/kubev2v/forklift/pkg/lib/inventory/model"
+	"github.com/kubev2v/forklift/pkg/lib/logging"
+	core "k8s.io/api/core/v1"
 )
 
 // authServer answers every request with an empty entity list, except that it
@@ -126,6 +134,63 @@ func TestStopForAuthFailure_KeepsFirstError(t *testing.T) {
 
 	if collector.AuthFailure() != first {
 		t.Fatalf("expected the first error to be kept, got %v", collector.AuthFailure())
+	}
+}
+
+// TestRun_AutoDetectAuthFailureStopsCollector verifies the full auto-detection
+// path: unlike most collector tests, prismType is not pinned, so connect()
+// probes Prism Central after the connectivity probe succeeds. A 401 from that
+// probe must stop collection instead of being wrapped as an ordinary failure.
+func TestRun_AutoDetectAuthFailureStopsCollector(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/nutanix/v3/clusters/list":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"entities":[]}`))
+		case "/api/nutanix/v3/prism_central":
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"state": "ERROR", "code": 401}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	dir := t.TempDir()
+	db := libmodel.New(filepath.Join(dir, "test.db"), model.All()...)
+	if err := db.Open(true); err != nil {
+		t.Fatalf("Failed to open test DB: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = db.Close(true)
+	})
+
+	provider := &api.Provider{}
+	secret := &core.Secret{
+		Data: map[string][]byte{
+			"user":     []byte("admin"),
+			"password": []byte("password"),
+		},
+	}
+	collector := New(db, provider, secret)
+	collector.client.url = server.URL
+	collector.client.log = logging.WithName("test")
+	collector.client.clientTimeout = 30 * time.Second
+	collector.ctx, collector.cancel = context.WithCancel(context.Background())
+	t.Cleanup(collector.cancel)
+	collector.phase = Refresh
+	collector.parity.Store(true)
+
+	_ = collector.run()
+
+	if collector.AuthFailure() == nil {
+		t.Fatal("expected the auto-detection 401 to stop collection")
+	}
+	if !collector.canceled() {
+		t.Fatal("expected the collector to be stopped after the auto-detection 401")
+	}
+	if collector.HasParity() {
+		t.Fatal("expected parity to be cleared after the auto-detection 401")
 	}
 }
 

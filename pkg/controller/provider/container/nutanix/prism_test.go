@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sync"
 	"testing"
 
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
@@ -178,6 +179,74 @@ func TestConnect_CachesPrismConfig(t *testing.T) {
 	if requestCount != countAfterFirst {
 		t.Fatalf("expected connect to cache prism resolution after the first call; "+
 			"request count grew from %d to %d", countAfterFirst, requestCount)
+	}
+}
+
+// TestConnect_AutoDetectAuthFailureCentral verifies that a 401 from the
+// Prism Central probe is returned as a typed authentication error without
+// making the Element probe (a second failed login) first.
+func TestConnect_AutoDetectAuthFailureCentral(t *testing.T) {
+	var mu sync.Mutex
+	paths := map[string]int{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths[r.URL.Path]++
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/api/nutanix/v3/clusters/list":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"entities":[]}`))
+		case "/api/nutanix/v3/prism_central":
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"state": "ERROR", "code": 401}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	client := createTestClientWithSettings(server.URL, map[string]string{})
+	status, err := client.connect()
+	if status != http.StatusOK {
+		t.Fatalf("expected connect to keep the successful probe status, got %d", status)
+	}
+	if !isAuthFailure(err) {
+		t.Fatalf("expected a typed authentication error, got %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if paths["/api/nutanix/v3/prism_central"] != 1 {
+		t.Fatalf("expected exactly one Prism Central probe, got %d", paths["/api/nutanix/v3/prism_central"])
+	}
+	if paths["/api/nutanix/v2.0/storage_containers"] != 0 {
+		t.Fatal("expected the Element probe to be skipped after rejected credentials")
+	}
+}
+
+// TestConnect_AutoDetectAuthFailureElement verifies that a 401 from the
+// Prism Element probe is returned as a typed authentication error after the
+// Central probe failed with a non-auth error.
+func TestConnect_AutoDetectAuthFailureElement(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/nutanix/v3/clusters/list":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"entities":[]}`))
+		case "/api/nutanix/v3/prism_central":
+			w.WriteHeader(http.StatusNotFound)
+		case "/api/nutanix/v2.0/storage_containers":
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"state": "ERROR", "code": 401}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	client := createTestClientWithSettings(server.URL, map[string]string{})
+	if _, err := client.connect(); !isAuthFailure(err) {
+		t.Fatalf("expected a typed authentication error, got %v", err)
 	}
 }
 
