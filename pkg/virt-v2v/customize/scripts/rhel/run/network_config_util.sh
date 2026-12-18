@@ -913,6 +913,17 @@ check_dupe_hws() {
         return 0
     fi
 
+    # If the same NAME appears in more than one rule, the MACs differ, e.g.
+    # when two NICs have IPs that match the same DHCP lease. Drop those rules
+    # rather than give two NICs the same name, and keep the others.
+    dupe_names=$(echo "$deduped" | sed -nE 's/.*NAME="([^"]+)".*/\1/p' | sort | uniq -d)
+    if [ -n "$dupe_names" ]; then
+        log "Warning: Conflicting rules for same name with different MACs: $(echo $dupe_names)"
+        for name in $dupe_names; do
+            deduped=$(echo "$deduped" | grep -vF "NAME=\"$name\"")
+        done
+    fi
+
     echo "$deduped"
 }
 

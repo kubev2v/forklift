@@ -481,6 +481,22 @@ var _ = Describe("Conversion", func() {
 			},
 		)
 
+		It("does not pass LinuxMacToIP entries as --mac",
+			func() {
+				appConfig := config.AppConfig{
+					RootDisk:     "/dev/sda",
+					StaticIPs:    "00:11:22:33:44:55:ip:192.168.1.100",
+					LinuxMacToIP: "00:11:22:33:44:56:ip:192.168.1.101",
+				}
+				conversion.AppConfig = &appConfig
+				mockCommandBuilder.EXPECT().AddArg("--root", "/dev/sda").Return(mockCommandBuilder)
+				mockCommandBuilder.EXPECT().AddArg("--mac", "00:11:22:33:44:55:ip:192.168.1.100").Return(mockCommandBuilder)
+
+				err := conversion.addCommonArgs(mockCommandBuilder)
+				Expect(err).ToNot(HaveOccurred())
+			},
+		)
+
 		It("adds common args with root disk and single static IP",
 			func() {
 				appConfig := config.AppConfig{

@@ -274,6 +274,27 @@ var _ = Describe("Customize", func() {
 			err := customize.handleStaticIPConfiguration(mockCommandBuilder)
 			Expect(err).To(HaveOccurred())
 		})
+
+		It("writes LinuxMacToIP entries when there are no static IPs", func() {
+			appConfig.LinuxMacToIP = "50:6b:8d:89:94:55:ip:10.46.253.113"
+			expectedContent := "50:6b:8d:89:94:55:ip:10.46.253.113\n"
+			expectedPath := filepath.Join(appConfig.Workdir, "macToIP")
+			mockFileSystem.EXPECT().WriteFile(expectedPath, []byte(expectedContent), fs.FileMode(0755)).Return(nil)
+			mockCommandBuilder.EXPECT().AddArg("--upload", fmt.Sprintf("%s:/tmp/macToIP", expectedPath)).Times(1)
+			err := customize.handleStaticIPConfiguration(mockCommandBuilder)
+			Expect(err).NotTo(HaveOccurred())
+		})
+
+		It("appends LinuxMacToIP entries after static IPs and skips duplicates", func() {
+			appConfig.StaticIPs = "50:6b:8d:9a:66:ab:ip:192.168.10.19,192.168.10.254,24"
+			appConfig.LinuxMacToIP = "50:6b:8d:89:94:55:ip:10.46.253.113__50:6b:8d:89:94:55:ip:10.46.253.113_50:6b:8d:9a:66:ab:ip:192.168.10.19,192.168.10.254,24"
+			expectedContent := "50:6b:8d:9a:66:ab:ip:192.168.10.19,192.168.10.254,24\n50:6b:8d:89:94:55:ip:10.46.253.113\n"
+			expectedPath := filepath.Join(appConfig.Workdir, "macToIP")
+			mockFileSystem.EXPECT().WriteFile(expectedPath, []byte(expectedContent), fs.FileMode(0755)).Return(nil)
+			mockCommandBuilder.EXPECT().AddArg("--upload", fmt.Sprintf("%s:/tmp/macToIP", expectedPath)).Times(1)
+			err := customize.handleStaticIPConfiguration(mockCommandBuilder)
+			Expect(err).NotTo(HaveOccurred())
+		})
 	})
 
 	Describe("addRhelFirstbootScripts", func() {
