@@ -30,7 +30,7 @@ spec:
   - name: build-source-image
     value: "true"
   - name: prefetch-input
-    value: '[{"type": "rpm", "path": ".konflux/virt-v2v-rhel9/appliance"}, {"type": "rpm", "path": ".konflux/virt-v2v-rhel9/runtime"}, {"type": "rpm", "path": ".konflux/virt-v2v-rhel9/winlegacyiso"}, {"type": "rpm", "path": ".konflux/virt-v2v-rhel9/builder"}]'
+    value: '[{"type": "rpm", "path": ".konflux/virt-v2v-rhel9/runtime"}, {"type": "rpm", "path": ".konflux/virt-v2v-rhel9/winlegacyiso"}, {"type": "rpm", "path": ".konflux/virt-v2v-rhel9/builder"}, {"type": "rpm", "path": ".konflux/virt-v2v-rhel9/rhel9kernel"}]'
   - name: build-args-file
     value: build/release.conf
   - name: build-args
