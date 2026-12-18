@@ -814,7 +814,8 @@ func TestMaybeRefreshImportCredentials(t *testing.T) {
 		VM: plan.VM{Ref: ref.Ref{ID: "vm-1", Name: "test-vm"}},
 	}
 
-	m.maybeRefreshImportCredentials(vm, dv, importer)
+	refresh := func() (bool, error) { return refresher.RefreshImportCredentials(dv) }
+	g.Expect(m.maybeRefreshDownloadCredentials(vm, dv, importer, refresh)).To(gomega.BeTrue())
 
 	g.Expect(refresher.calls).To(gomega.Equal(1))
 	updated := &cdi.DataVolume{}
@@ -828,8 +829,114 @@ func TestMaybeRefreshImportCredentials(t *testing.T) {
 	importer2 := importer.DeepCopy()
 	importer2.ResourceVersion = ""
 	g.Expect(client.Create(context.TODO(), importer2)).To(gomega.Succeed())
-	m.maybeRefreshImportCredentials(vm, updated, importer2)
+	g.Expect(m.maybeRefreshDownloadCredentials(vm, updated, importer2, refresh)).To(gomega.BeFalse())
 	g.Expect(refresher.calls).To(gomega.Equal(0))
+
+	// Cooldown must still suppress hard-fail: refresh returns false, but
+	// cookieRefreshPending stays true for the next reconcile.
+	g.Expect(m.cookieRefreshPending(updated)).To(gomega.BeTrue())
+}
+
+func TestCookieRefreshPending(t *testing.T) {
+	g := gomega.NewGomegaWithT(t)
+	m := &Migration{}
+
+	g.Expect(m.cookieRefreshPending(&core.PersistentVolumeClaim{})).To(gomega.BeFalse())
+	g.Expect(m.cookieRefreshPending(&core.PersistentVolumeClaim{
+		ObjectMeta: meta.ObjectMeta{Annotations: map[string]string{annCookieRefreshedAt: "not-a-time"}},
+	})).To(gomega.BeFalse())
+
+	fresh := &core.PersistentVolumeClaim{
+		ObjectMeta: meta.ObjectMeta{
+			Annotations: map[string]string{
+				annCookieRefreshedAt: time.Now().UTC().Format(time.RFC3339),
+			},
+		},
+	}
+	g.Expect(m.cookieRefreshPending(fresh)).To(gomega.BeTrue())
+
+	stale := &core.PersistentVolumeClaim{
+		ObjectMeta: meta.ObjectMeta{
+			Annotations: map[string]string{
+				annCookieRefreshedAt: time.Now().UTC().Add(-2 * cookieRefreshCooldown).Format(time.RFC3339),
+			},
+		},
+	}
+	g.Expect(m.cookieRefreshPending(stale)).To(gomega.BeFalse())
+}
+
+func TestIsPopulatorPodFailed_IgnoresTerminating(t *testing.T) {
+	g := gomega.NewGomegaWithT(t)
+
+	migrationUID := types.UID("mig-uid-1")
+	vmID := "vm-1"
+	pvcUID := "pvc-uid-1"
+	now := meta.Now()
+
+	failedTerminating := &core.Pod{
+		ObjectMeta: meta.ObjectMeta{
+			Name:              PopulatorPodPrefix + pvcUID,
+			Namespace:         testTargetNamespace,
+			DeletionTimestamp: &now,
+			Finalizers:        []string{"test"},
+			Labels: map[string]string{
+				kMigration: string(migrationUID),
+				kVM:        vmID,
+			},
+		},
+		Status: core.PodStatus{Phase: core.PodFailed},
+	}
+	failedAlive := &core.Pod{
+		ObjectMeta: meta.ObjectMeta{
+			Name:      PopulatorPodPrefix + pvcUID,
+			Namespace: testTargetNamespace,
+			Labels: map[string]string{
+				kMigration: string(migrationUID),
+				kVM:        vmID,
+			},
+		},
+		Status: core.PodStatus{Phase: core.PodFailed},
+	}
+
+	scheme := runtime.NewScheme()
+	g.Expect(core.AddToScheme(scheme)).To(gomega.Succeed())
+	g.Expect(api.SchemeBuilder.AddToScheme(scheme)).To(gomega.Succeed())
+
+	clientAlive := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(failedAlive).Build()
+	ctxAlive := &plancontext.Context{
+		Plan: &api.Plan{
+			Spec: api.PlanSpec{TargetNamespace: testTargetNamespace},
+			Status: api.PlanStatus{
+				Migration: plan.MigrationStatus{
+					History: []plan.Snapshot{{
+						Migration: plan.SnapshotRef{UID: migrationUID},
+					}},
+				},
+			},
+		},
+		Destination: plancontext.Destination{Client: clientAlive},
+		Log:         logging.WithName("test"),
+	}
+	mAlive := &Migration{Context: ctxAlive, kubevirt: KubeVirt{Context: ctxAlive}}
+	g.Expect(mAlive.isPopulatorPodFailed(pvcUID, vmID)).To(gomega.BeTrue())
+
+	clientTerm := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(failedTerminating).Build()
+	ctxTerm := &plancontext.Context{
+		Plan: &api.Plan{
+			Spec: api.PlanSpec{TargetNamespace: testTargetNamespace},
+			Status: api.PlanStatus{
+				Migration: plan.MigrationStatus{
+					History: []plan.Snapshot{{
+						Migration: plan.SnapshotRef{UID: migrationUID},
+					}},
+				},
+			},
+		},
+		Destination: plancontext.Destination{Client: clientTerm},
+		Log:         logging.WithName("test"),
+	}
+	mTerm := &Migration{Context: ctxTerm, kubevirt: KubeVirt{Context: ctxTerm}}
+	g.Expect(mTerm.isPopulatorPodFailed(pvcUID, vmID)).To(gomega.BeFalse())
 }
 
 func TestMaybeRefreshImportCredentials_NotRefreshed(t *testing.T) {
@@ -860,7 +967,9 @@ func TestMaybeRefreshImportCredentials_NotRefreshed(t *testing.T) {
 		VM: plan.VM{Ref: ref.Ref{ID: "vm-1", Name: "test-vm"}},
 	}
 
-	m.maybeRefreshImportCredentials(vm, dv, importer)
+	g.Expect(m.maybeRefreshDownloadCredentials(vm, dv, importer, func() (bool, error) {
+		return refresher.RefreshImportCredentials(dv)
+	})).To(gomega.BeFalse())
 
 	g.Expect(refresher.calls).To(gomega.Equal(1))
 	updated := &cdi.DataVolume{}
@@ -913,7 +1022,9 @@ func TestMaybeRefreshImportCredentials_NonAuthFailure(t *testing.T) {
 		VM: plan.VM{Ref: ref.Ref{ID: "vm-1", Name: "test-vm"}},
 	}
 
-	m.maybeRefreshImportCredentials(vm, dv, importer)
+	g.Expect(m.maybeRefreshDownloadCredentials(vm, dv, importer, func() (bool, error) {
+		return refresher.RefreshImportCredentials(dv)
+	})).To(gomega.BeFalse())
 
 	g.Expect(refresher.calls).To(gomega.Equal(0))
 	err := client.Get(context.TODO(), types.NamespacedName{Namespace: importer.Namespace, Name: importer.Name}, &core.Pod{})
