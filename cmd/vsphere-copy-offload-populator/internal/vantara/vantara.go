@@ -2,6 +2,7 @@ package vantara
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -185,17 +186,52 @@ func (v *VantaraCloner) ResolvePVToLUN(pv populator.PersistentVolume) (populator
 	return lun, nil
 }
 
-func (v *VantaraCloner) GetNaaID(lun populator.LUN) populator.LUN {
-	ldevResp, err := v.client.GetLdev(lun.LDeviceID)
-	if err != nil {
-		v.log.Info("failed to get LDEV NAA ID", "ldev_id", lun.LDeviceID, "err", err)
-		return lun
+func (v *VantaraCloner) GetNaaID(lun populator.LUN) (populator.LUN, error) {
+	const attempts = 5
+	delay := time.Second
+	var lastErr error
+	for attempt := 1; attempt <= attempts; attempt++ {
+		ldevResp, err := v.client.GetLdev(lun.LDeviceID)
+		if err != nil {
+			return populator.LUN{}, fmt.Errorf("failed to get NAA ID for LDEV %s: %w", lun.LDeviceID, err)
+		}
+		if ldevResp == nil {
+			lastErr = errors.New("empty LDEV response")
+		} else {
+			lastErr = validateNaaID(ldevResp.NaaId)
+			if lastErr == nil {
+				lun.ProviderID = ldevResp.NaaId[:6]
+				lun.SerialNumber = ldevResp.NaaId[6:]
+				lun.NAA = fmt.Sprintf("naa.%s", ldevResp.NaaId)
+				v.log.V(2).Info("NAA ID retrieved", "ldev_id", lun.LDeviceID, "naa", lun.NAA)
+				return lun, nil
+			}
+		}
+		// The array may not expose the NAA ID immediately after adding LU paths.
+		if attempt < attempts {
+			v.log.Info("LDEV NAA ID not ready, retrying", "ldev_id", lun.LDeviceID, "attempt", attempt, "delay", delay, "err", lastErr)
+			time.Sleep(delay)
+			delay *= 2
+		}
 	}
-	lun.ProviderID = ldevResp.NaaId[:6]
-	lun.SerialNumber = ldevResp.NaaId[6:]
-	lun.NAA = fmt.Sprintf("naa.%s", ldevResp.NaaId)
-	v.log.V(2).Info("NAA ID retrieved", "ldev_id", lun.LDeviceID, "naa", lun.NAA)
-	return lun
+	return populator.LUN{}, fmt.Errorf("failed to get valid NAA ID for LDEV %s after %d attempts: %w; check the LDEV's LU paths and Hitachi API state", lun.LDeviceID, attempts, lastErr)
+}
+
+func validateNaaID(naa string) error {
+	if naa == "" {
+		return errors.New("empty naaId")
+	}
+	// Hitachi returns a raw 32-digit hexadecimal NAA, without the "naa." prefix.
+	if len(naa) != LengthNAAID {
+		return fmt.Errorf("invalid naaId %q: expected %d hexadecimal digits, got %d characters", naa, LengthNAAID, len(naa))
+	}
+	if _, err := hex.DecodeString(naa); err != nil {
+		return fmt.Errorf("invalid naaId %q: expected hexadecimal digits: %w", naa, err)
+	}
+	if !strings.EqualFold(naa[:len(VantaraProviderID)], VantaraProviderID) {
+		return fmt.Errorf("invalid naaId %q: expected Vantara prefix %s", naa, VantaraProviderID)
+	}
+	return nil
 }
 
 func (v *VantaraCloner) EnsureClonnerIgroup(xcopyInitiatorGroup string, hbaUIDs []string) (populator.MappingContext, error) {
@@ -249,7 +285,10 @@ func (v *VantaraCloner) Map(xcopyInitiatorGroup string, lun populator.LUN, conte
 	}
 
 	// Get NAA ID after mapping
-	lun = v.GetNaaID(lun)
+	lun, err := v.GetNaaID(lun)
+	if err != nil {
+		return populator.LUN{}, err
+	}
 	v.log.Info("volume mapped successfully", "ldev_id", lun.LDeviceID, "naa", lun.NAA)
 	return lun, nil
 }
