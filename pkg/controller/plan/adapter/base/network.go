@@ -10,6 +10,7 @@ import (
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
 	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/ref"
 	"github.com/kubev2v/forklift/pkg/settings"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	k8sclient "sigs.k8s.io/controller-runtime/pkg/client"
@@ -306,6 +307,10 @@ func PodNetworkHasIPv6(
 	if err := client.Get(
 		ctx, k8sclient.ObjectKey{Name: "cluster"}, network,
 	); err != nil {
+		// Non-OpenShift clusters do not have the config.openshift.io/v1 Network CRD.
+		if meta.IsNoMatchError(err) {
+			return false, nil
+		}
 		return false, fmt.Errorf("get destination Network/cluster: %w", err)
 	}
 
