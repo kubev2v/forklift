@@ -17,6 +17,7 @@ const PlanMutatorPath = "/plan-mutate"
 const ProviderValidatePath = "/provider-validate"
 const ProviderMutatorPath = "/provider-mutate"
 const MigrationValidatePath = "/migration-validate"
+const ConversionValidatePath = "/conversion-validate"
 
 // AddToManagerFuncs is a list of functions to add all Controllers to the Manager
 var AddToManagerFuncs []func(manager.Manager) error
@@ -44,6 +45,9 @@ func RegisterValidatingWebhooks(mux *http.ServeMux, client client.Client) {
 	})
 	mux.HandleFunc(MigrationValidatePath, func(w http.ResponseWriter, r *http.Request) {
 		ServeMigrationCreate(w, r, client)
+	})
+	mux.HandleFunc(ConversionValidatePath, func(w http.ResponseWriter, r *http.Request) {
+		ServeConversionCreate(w, r, client)
 	})
 }
 
