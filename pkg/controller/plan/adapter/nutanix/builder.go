@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1085,7 +1086,12 @@ func nicPreservesStaticIP(nic model.NIC, ctx *plancontext.Context) bool {
 // let the network scripts match the NIC to its DHCP lease or its static
 // configuration in the guest and keep its interface name. This doesn't need
 // Nutanix Guest Tools, unlike V2V_staticIPs.
+//
+// Addresses that Nutanix reports on more than one NIC of the VM are left out.
+// The guest scripts look up DHCP leases by IP alone, so such an address could
+// give two NICs the same interface name.
 func mapLinuxMacToIP(vm *model.VM, ctx *plancontext.Context) string {
+	shared := sharedIPv4s(vm)
 	var entries []string
 	seen := map[string]bool{}
 	for _, nic := range vm.NICs {
@@ -1103,6 +1109,9 @@ func mapLinuxMacToIP(vm *model.VM, ctx *plancontext.Context) string {
 			if ip == nil || ip.To4() == nil || ip.IsLinkLocalUnicast() {
 				continue
 			}
+			if shared[ip.To4().String()] {
+				continue
+			}
 			entry := fmt.Sprintf("%s:ip:%s", nic.MACAddress, ip.To4())
 			if seen[entry] {
 				continue
@@ -1112,6 +1121,35 @@ func mapLinuxMacToIP(vm *model.VM, ctx *plancontext.Context) string {
 		}
 	}
 	return strings.Join(entries, "_")
+}
+
+// sharedIPv4s returns the IPv4 addresses that Nutanix reports on more than
+// one NIC of the VM. All NICs are counted, including those not selected for
+// V2V_linuxMacToIP, because the guest can still have a lease for the address
+// on any of them.
+func sharedIPv4s(vm *model.VM) map[string]bool {
+	owners := map[string]string{}
+	shared := map[string]bool{}
+	for _, nic := range vm.NICs {
+		mac := strings.ToLower(nic.MACAddress)
+		addresses := slices.Clone(nic.IPAddresses)
+		for _, cfg := range nic.StaticIPConfigs {
+			addresses = append(addresses, cfg.IP)
+		}
+		for _, address := range addresses {
+			ip := net.ParseIP(address).To4()
+			if ip == nil {
+				continue
+			}
+			key := ip.String()
+			if owner, found := owners[key]; found && owner != mac {
+				shared[key] = true
+			} else {
+				owners[key] = mac
+			}
+		}
+	}
+	return shared
 }
 
 // mapMacStaticIps builds the V2V_staticIPs value for virt-v2v's --mac flag.

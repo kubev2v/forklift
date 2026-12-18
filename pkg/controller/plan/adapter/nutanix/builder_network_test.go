@@ -114,6 +114,41 @@ func TestMapLinuxMacToIP(t *testing.T) {
 			preserve: true,
 			want:     "50:6b:8d:89:94:55:ip:10.46.253.113_50:6b:8d:89:94:55:ip:10.46.253.114",
 		},
+		{
+			name: "address reported on two selected NICs is skipped, unique addresses are kept",
+			nics: []provmodel.NIC{
+				{MACAddress: "50:6b:8d:89:94:55", SubnetUUID: dhcpSubnet, IPAddresses: []string{"192.168.1.10", "10.46.253.113"}},
+				{MACAddress: "50:6b:8d:9a:66:ab", SubnetUUID: staticSubnet, IPAddresses: []string{"192.168.1.10"}},
+			},
+			preserve: true,
+			want:     "50:6b:8d:89:94:55:ip:10.46.253.113",
+		},
+		{
+			name: "address shared with a NIC that isn't selected is skipped",
+			nics: []provmodel.NIC{
+				{MACAddress: "50:6b:8d:89:94:55", SubnetUUID: dhcpSubnet, IPAddresses: []string{"192.168.1.10"}},
+				{MACAddress: "50:6b:8d:9a:66:ab", SubnetUUID: staticSubnet, IPAddresses: []string{"192.168.1.10"}},
+			},
+			preserve: true,
+			pairs: []api.NetworkPair{
+				networkPair(dhcpSubnet, "pod", ""),
+				networkPair(staticSubnet, "multus", api.NetworkIPModeNone),
+			},
+			want: "",
+		},
+		{
+			name: "address shared with another NIC's static IP configuration is skipped",
+			nics: []provmodel.NIC{
+				{MACAddress: "50:6b:8d:89:94:55", SubnetUUID: dhcpSubnet, IPAddresses: []string{"192.168.10.19"}},
+				{
+					MACAddress:      "50:6b:8d:9a:66:ab",
+					SubnetUUID:      staticSubnet,
+					StaticIPConfigs: []provmodel.StaticIPConfig{{IP: "192.168.10.19", Prefix: 24}},
+				},
+			},
+			preserve: true,
+			want:     "",
+		},
 	}
 
 	for _, tt := range tests {
