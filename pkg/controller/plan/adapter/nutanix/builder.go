@@ -1051,33 +1051,28 @@ func (r *Builder) PodEnvironment(vmRef ref.Ref, _ *core.Secret) (env []core.EnvV
 	return
 }
 
-// nicIPMode returns the effective IP mode for a NIC. The NetworkMap pair's
-// networkIPMode overrides the plan-level preserveStaticIPs flag; when no
-// matching pair exists, the flag wins.
-func nicIPMode(nic model.NIC, ctx *plancontext.Context) api.NetworkIPMode {
+// nicIPModes returns the effective IP mode of each NIC, keyed by MAC address.
+// Destinations are allocated in NIC order as in mapNetworks, so NICs on the
+// same subnet that map to different destinations each get the mode of their
+// own destination. A destination's networkIPMode overrides the plan-level
+// preserveStaticIPs flag. NICs without a destination have no entry.
+func nicIPModes(vm *model.VM, ctx *plancontext.Context) map[string]api.NetworkIPMode {
+	nics := make([]planbase.NICRef, 0, len(vm.NICs))
+	var pairsBySource map[string][]api.NetworkPair
 	if ctx.Map.Network != nil {
-		for _, pair := range ctx.Map.Network.Spec.Map {
-			if pair.Source.ID == nic.SubnetUUID {
-				if pair.Destination.Type == planbase.Ignored {
-					return api.NetworkIPModeNone
-				}
-				if pair.NetworkIPMode != "" {
-					return pair.NetworkIPMode
-				}
-				break
-			}
+		pairsBySource = map[string][]api.NetworkPair{}
+	}
+	for _, nic := range vm.NICs {
+		nics = append(nics, planbase.NICRef{MAC: nic.MACAddress, NetworkID: nic.SubnetUUID})
+		if pairsBySource != nil {
+			pairsBySource[nic.SubnetUUID] = planbase.FindAllMappingsForNICRef(ref.Ref{ID: nic.SubnetUUID}, ctx.Map.Network)
 		}
 	}
-	if ctx.Plan.Spec.PreserveStaticIPs {
-		return api.NetworkIPModePreserve
+	modes := map[string]api.NetworkIPMode{}
+	for mac, mode := range planbase.ResolveNICModes(nics, pairsBySource, ctx.Plan.Spec.PreserveStaticIPs) {
+		modes[mac] = api.NetworkIPMode(mode)
 	}
-	return api.NetworkIPModeNone
-}
-
-// nicPreservesStaticIP returns true when the NIC's static IP should be passed
-// to virt-v2v.
-func nicPreservesStaticIP(nic model.NIC, ctx *plancontext.Context) bool {
-	return nicIPMode(nic, ctx) == api.NetworkIPModePreserve
+	return modes
 }
 
 // mapLinuxMacToIP builds the V2V_linuxMacToIP value: a <MAC>:ip:<IP> entry,
@@ -1091,11 +1086,12 @@ func nicPreservesStaticIP(nic model.NIC, ctx *plancontext.Context) bool {
 // The guest scripts look up DHCP leases by IP alone, so such an address could
 // give two NICs the same interface name.
 func mapLinuxMacToIP(vm *model.VM, ctx *plancontext.Context) string {
+	modes := nicIPModes(vm, ctx)
 	shared := sharedIPv4s(vm)
 	var entries []string
 	seen := map[string]bool{}
 	for _, nic := range vm.NICs {
-		switch nicIPMode(nic, ctx) {
+		switch modes[nic.MACAddress] {
 		case api.NetworkIPModePreserve:
 			if len(nic.StaticIPConfigs) > 0 {
 				continue
@@ -1161,12 +1157,13 @@ func sharedIPv4s(vm *model.VM) map[string]bool {
 // Multiple entries are joined with "_". Returns an error if a NIC's subnet
 // cannot be found in inventory.
 func (r *Builder) mapMacStaticIps(vm *model.VM) (string, error) {
+	modes := nicIPModes(vm, r.Context)
 	var entries []string
 	for _, nic := range vm.NICs {
 		if len(nic.StaticIPConfigs) == 0 {
 			continue
 		}
-		if !nicPreservesStaticIP(nic, r.Context) {
+		if modes[nic.MACAddress] != api.NetworkIPModePreserve {
 			continue
 		}
 

@@ -25,6 +25,14 @@ func networkPair(subnet, destinationType string, mode api.NetworkIPMode) api.Net
 	}
 }
 
+func multusPair(subnet, nad string, mode api.NetworkIPMode) api.NetworkPair {
+	return api.NetworkPair{
+		Source:        api.NetworkSourceRef{Ref: ref.Ref{ID: subnet}},
+		Destination:   api.DestinationNetwork{Type: planbase.Multus, Namespace: "ns", Name: nad},
+		NetworkIPMode: mode,
+	}
+}
+
 func networkTestContext(vm *model.VM, preserveStaticIPs bool, pairs ...api.NetworkPair) *plancontext.Context {
 	ctx := &plancontext.Context{
 		Plan:   &api.Plan{Spec: api.PlanSpec{PreserveStaticIPs: preserveStaticIPs}},
@@ -161,6 +169,75 @@ func TestMapLinuxMacToIP(t *testing.T) {
 			}
 		})
 	}
+}
+
+// sameSubnetNICs returns two NICs on the same subnet. Both report an address
+// and, when withStatic is set, a static IP configuration.
+func sameSubnetNICs(withStatic bool) []provmodel.NIC {
+	nics := []provmodel.NIC{
+		{MACAddress: "50:6b:8d:00:00:01", SubnetUUID: staticSubnet, IPAddresses: []string{"192.168.10.21"}},
+		{MACAddress: "50:6b:8d:00:00:02", SubnetUUID: staticSubnet, IPAddresses: []string{"192.168.10.22"}},
+	}
+	if withStatic {
+		nics[0].StaticIPConfigs = []provmodel.StaticIPConfig{{IP: "192.168.10.21", Prefix: 24, Gateway: "192.168.10.254"}}
+		nics[1].StaticIPConfigs = []provmodel.StaticIPConfig{{IP: "192.168.10.22", Prefix: 24, Gateway: "192.168.10.254"}}
+	}
+	return nics
+}
+
+func TestIPModeFollowsAllocatedDestination(t *testing.T) {
+	t.Run("V2V_linuxMacToIP", func(t *testing.T) {
+		vm := &model.VM{}
+		vm.NICs = sameSubnetNICs(false)
+		ctx := networkTestContext(vm, false,
+			multusPair(staticSubnet, "nad-a", api.NetworkIPModeNone),
+			multusPair(staticSubnet, "nad-b", api.NetworkIPModeDHCP),
+		)
+		if got, want := mapLinuxMacToIP(vm, ctx), "50:6b:8d:00:00:02:ip:192.168.10.22"; got != want {
+			t.Errorf("mapLinuxMacToIP() = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("V2V_staticIPs", func(t *testing.T) {
+		vm := &model.VM{}
+		vm.NICs = sameSubnetNICs(true)
+		builder := &Builder{Context: networkTestContext(vm, false,
+			multusPair(staticSubnet, "nad-a", api.NetworkIPModePreserve),
+			multusPair(staticSubnet, "nad-b", api.NetworkIPModeNone),
+		)}
+		got, err := builder.mapMacStaticIps(vm)
+		if err != nil {
+			t.Fatalf("mapMacStaticIps() error = %v", err)
+		}
+		if want := "50:6b:8d:00:00:01:ip:192.168.10.21,192.168.10.254,24"; got != want {
+			t.Errorf("mapMacStaticIps() = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("StaticIPs validation", func(t *testing.T) {
+		vm := &model.VM{}
+		vm.ID = "vm-1"
+		vm.NICs = sameSubnetNICs(false)
+		vm.NICs[1].StaticIPConfigs = []provmodel.StaticIPConfig{{IP: "192.168.10.22", Prefix: 24}}
+
+		// Only the second NIC has static data, and its destination opts out.
+		v := &Validator{Context: networkTestContext(vm, true,
+			multusPair(staticSubnet, "nad-a", ""),
+			multusPair(staticSubnet, "nad-b", api.NetworkIPModeNone),
+		)}
+		if ok, err := v.StaticIPs(ref.Ref{ID: vm.ID}); err != nil || ok {
+			t.Errorf("StaticIPs() = %v, %v; want false, nil", ok, err)
+		}
+
+		// The second NIC's destination preserves, so its static data counts.
+		v = &Validator{Context: networkTestContext(vm, true,
+			multusPair(staticSubnet, "nad-a", api.NetworkIPModeNone),
+			multusPair(staticSubnet, "nad-b", ""),
+		)}
+		if ok, err := v.StaticIPs(ref.Ref{ID: vm.ID}); err != nil || !ok {
+			t.Errorf("StaticIPs() = %v, %v; want true, nil", ok, err)
+		}
+	})
 }
 
 func TestPodEnvironmentSplitsStaticAndLinuxMacToIP(t *testing.T) {
