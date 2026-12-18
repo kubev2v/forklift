@@ -248,3 +248,12 @@ func (r *Collector) Test() (status int, err error) {
 	status = 200
 	return
 }
+
+// AuthFailure returns nil. This collector does not stop on auth failure.
+func (r *Collector) AuthFailure() error {
+	return nil
+}
+
+// HandleAuthFailure is a no-op for this collector.
+func (r *Collector) HandleAuthFailure(error) {
+}
