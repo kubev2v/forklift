@@ -1,6 +1,7 @@
 package nutanix
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -125,5 +126,28 @@ func TestStopForAuthFailure_KeepsFirstError(t *testing.T) {
 
 	if collector.AuthFailure() != first {
 		t.Fatalf("expected the first error to be kept, got %v", collector.AuthFailure())
+	}
+}
+
+// TestRefresh_ExternalAuthStopKeepsParityFalse verifies that an authentication
+// stop, issued by the reconciler while a refresh is in flight, cannot publish
+// parity afterwards. collect() returns nil in that case (the run loop is
+// cancelled), which used to overwrite the parity clear.
+func TestRefresh_ExternalAuthStopKeepsParityFalse(t *testing.T) {
+	server := newAuthServer(t)
+	collector, _ := newTestCollector(t, server.URL)
+	collector.phase = Refresh
+	collector.parity.Store(true)
+
+	// Simulate the reconciler stopping the collector mid-refresh: parity is
+	// already published from a previous cycle and the context is cancelled.
+	collector.StopForAuthFailure(errors.New("HTTP status 401: unauthorized"))
+	_ = collector.run()
+
+	if collector.HasParity() {
+		t.Fatal("expected HasParity() to be false after an external auth stop")
+	}
+	if collector.parity.Load() {
+		t.Fatal("expected parity to stay cleared after an external auth stop")
 	}
 }

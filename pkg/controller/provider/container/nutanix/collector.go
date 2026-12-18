@@ -155,9 +155,11 @@ func isAuthFailure(err error) bool {
 	return ok && status == http.StatusUnauthorized
 }
 
-// Has parity.
+// Has parity. Reports false once collection has stopped for an auth failure,
+// even if an in-flight refresh was cancelled externally and raced with the
+// phase that published parity.
 func (r *Collector) HasParity() bool {
-	return r.parity.Load()
+	return r.parity.Load() && r.AuthFailure() == nil
 }
 
 // Follow link.
@@ -235,11 +237,13 @@ func (r *Collector) run() (err error) {
 		r.phase = Parity
 	case Parity:
 		r.phase = Refresh
-		r.parity.Store(true)
-		r.log.Info("Initial parity achieved.")
+		if r.AuthFailure() == nil {
+			r.parity.Store(true)
+			r.log.Info("Initial parity achieved.")
+		}
 	case Refresh:
 		err = r.collect()
-		if err == nil {
+		if err == nil && r.AuthFailure() == nil {
 			r.parity.Store(true)
 			time.Sleep(RefreshInterval)
 		} else {
