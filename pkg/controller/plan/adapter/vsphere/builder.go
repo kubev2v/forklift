@@ -96,6 +96,13 @@ const (
 	WindowsPrefix  = "win"
 )
 
+// Generic cluster preferences shipped with common-instancetypes. They are used
+// when no specific preference can be resolved for the guest (MTV-8046).
+const (
+	WindowsPreference = "windows"
+	LinuxPreference   = "linux"
+)
+
 const (
 	Shareable = "shareable"
 )
@@ -147,8 +154,8 @@ var osMap = map[string]string{
 	"windows9Guest":              "win10",
 	"windows9Server64Guest":      "win2k19",
 	"windows2019srv_64Guest":     "win2k19",
-	"windows2019srvNext_64Guest": "win2k19",
-	"windows2022srvNext_64Guest": "win2k22",
+	"windows2019srvNext_64Guest": "win2k22",
+	"windows2022srvNext_64Guest": "win2k25",
 }
 
 // Global list of legacy guest OS identifiers and names (OSes without native SHA-2 support)
@@ -1452,37 +1459,119 @@ func (r *Builder) Secrets(vmRef ref.Ref) (list []core.Secret, err error) {
 	return nil, nil
 }
 
+// PreferenceName returns the preference mapped to the guest OS detected by
+// the virt-v2v inspection. When the conversion did not run (skipGuestConversion)
+// or the inspection produced no OS, the inventory guest ID is used instead:
+// both are vSphere guest IDs and share the OS map ConfigMap key space, so the
+// VM still gets a preference (MTV-8046).
 func (r *Builder) PreferenceName(vmRef ref.Ref, configMap *core.ConfigMap) (name string, err error) {
-	var os string
-	for _, vmConf := range r.Migration.Status.VMs {
-		if vmConf.ID == vmRef.ID {
-			os = vmConf.OperatingSystem
-			break
+	os := r.detectedOperatingSystem(vmRef)
+	if os == "" {
+		// The conversion did not run (skipGuestConversion); the inventory guest
+		// ID shares the OS map ConfigMap key space.
+		var vm *model.VM
+		if vm, err = r.sourceVM(vmRef); err != nil {
+			return
+		}
+		if vm != nil {
+			os = vm.GuestID
 		}
 	}
-	name, ok := configMap.Data[os]
-	if !ok {
-		err = liberr.Wrap(err, "vm", vmRef.String())
+	if os != "" {
+		name = configMap.Data[os]
 	}
 	return
 }
 
-func (r *Builder) TemplateLabels(vmRef ref.Ref) (labels map[string]string, err error) {
-	var os string
+// detectedOperatingSystem returns the guest OS ID detected by the virt-v2v
+// inspection of the converted disk, or an empty string when it is not known.
+func (r *Builder) detectedOperatingSystem(vmRef ref.Ref) string {
+	if r.Migration == nil {
+		return ""
+	}
 	for _, vmConf := range r.Migration.Status.VMs {
-		if vmConf.ID == vmRef.ID {
-			os = vmConf.OperatingSystem
-			break
+		if vmConf != nil && vmConf.ID == vmRef.ID {
+			return vmConf.OperatingSystem
 		}
 	}
+	return ""
+}
 
-	if os != "" {
+// sourceVM returns the VM from the source inventory.
+func (r *Builder) sourceVM(vmRef ref.Ref) (*model.VM, error) {
+	if r.Source.Inventory == nil {
+		return nil, nil //nolint:nilnil // nil VM means the inventory is not configured
+	}
+	vm := &model.VM{}
+	if err := r.Source.Inventory.Find(vm, vmRef); err != nil {
+		return nil, liberr.Wrap(err, "vm", vmRef.String())
+	}
+	return vm, nil
+}
+
+// FallbackPreferenceName implements base.PreferenceFallback. It returns the
+// generic cluster preference for the guest OS family so a migrated VM still
+// references a VirtualMachinePreference when the specific preference was not
+// detected or is absent from the destination cluster (MTV-8046). The family is
+// derived from the inspected OS when available: the inventory guest identity
+// can disagree with what is actually on the converted disk.
+func (r *Builder) FallbackPreferenceName(vmRef ref.Ref) (string, error) {
+	os := r.detectedOperatingSystem(vmRef)
+	if os == "" {
+		vm, err := r.sourceVM(vmRef)
+		if err != nil || vm == nil {
+			return "", err
+		}
+		if os = vm.GuestID; os == "" {
+			os = vm.GuestName
+		}
+	}
+	switch guestOSFamily(os) {
+	case familyWindows:
+		return WindowsPreference, nil
+	case familyLinux:
+		return LinuxPreference, nil
+	}
+	return "", nil
+}
+
+// Guest OS families.
+const (
+	familyWindows = "windows"
+	familyLinux   = "linux"
+)
+
+// guestOSFamily identifies the OS family from a vSphere guest ID or guest name.
+// Only positive matches are classified; anything else is an unknown family.
+func guestOSFamily(os string) string {
+	os = strings.ToLower(strings.TrimSpace(os))
+	if os == "" {
+		return ""
+	}
+	if strings.HasPrefix(os, WindowsPrefix) || strings.Contains(os, "windows") {
+		return familyWindows
+	}
+	for _, marker := range []string{
+		"linux", "rhel", "centos", "fedora", "ubuntu", "debian", "sles", "opensuse", "oracle", "rocky", "alma",
+	} {
+		if strings.Contains(os, marker) {
+			return familyLinux
+		}
+	}
+	return ""
+}
+
+func (r *Builder) TemplateLabels(vmRef ref.Ref) (labels map[string]string, err error) {
+	os := r.detectedOperatingSystem(vmRef)
+
+	switch {
+	case osMap[os] != "":
 		os = osMap[os]
-	} else if strings.Contains(os, "linux") || strings.Contains(os, "rhel") {
+	case strings.Contains(strings.ToLower(os), "linux") || strings.Contains(strings.ToLower(os), "rhel"):
 		os = DefaultLinux
-	} else if strings.Contains(os, WindowsPrefix) {
+	case strings.Contains(os, WindowsPrefix):
 		os = DefaultWindows
-	} else {
+	default:
 		os = Unknown
 	}
 
