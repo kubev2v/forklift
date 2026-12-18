@@ -1,0 +1,198 @@
+package admitters
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
+	apisplan "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/plan"
+	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/provider"
+	admissionv1 "k8s.io/api/admission/v1beta1"
+	authenticationv1 "k8s.io/api/authentication/v1"
+	authz "k8s.io/api/authorization/v1"
+	core "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+)
+
+func namedProvider(name, namespace string, providerType api.ProviderType) *api.Provider {
+	return &api.Provider{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
+		Spec:       api.ProviderSpec{Type: &providerType},
+	}
+}
+
+// subjectAccessReviewClient builds a fake client that answers
+// SubjectAccessReview creation with an allow decision derived from deny:
+// every review whose resource attributes match is denied, all others are
+// allowed. Every other client call is delegated to the fake client.
+func subjectAccessReviewClient(t *testing.T, scheme *runtime.Scheme, objects []client.Object, deny func(*authz.ResourceAttributes) bool) client.Client {
+	t.Helper()
+	return fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(objects...).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+				review, ok := obj.(*authz.SubjectAccessReview)
+				if !ok {
+					return c.Create(ctx, obj, opts...)
+				}
+				review.Status.Allowed = true
+				review.Status.Reason = "allowed by test"
+				if attrs := review.Spec.ResourceAttributes; attrs != nil && deny(attrs) {
+					review.Status.Allowed = false
+					review.Status.Reason = "denied by test"
+				}
+				return nil
+			},
+		}).
+		Build()
+}
+
+func admissionReview(t *testing.T, object interface{}) *admissionv1.AdmissionReview {
+	t.Helper()
+	raw, err := json.Marshal(object)
+	if err != nil {
+		t.Fatalf("marshal object: %v", err)
+	}
+	return &admissionv1.AdmissionReview{
+		Request: &admissionv1.AdmissionRequest{
+			Operation: admissionv1.Create,
+			UserInfo:  authenticationv1.UserInfo{Username: "alice"},
+			Object:    runtime.RawExtension{Raw: raw},
+		},
+	}
+}
+
+// assertAdmission asserts the admission decision and the substrings
+// expected in a rejection message.
+func assertAdmission(t *testing.T, response *admissionv1.AdmissionResponse, allowed bool, wantMessage []string) {
+	t.Helper()
+	message := ""
+	if response.Result != nil {
+		message = response.Result.Message
+	}
+	if response.Allowed != allowed {
+		t.Fatalf("admission allowed = %v, want %v (message: %s)", response.Allowed, allowed, message)
+	}
+	if len(wantMessage) > 0 && !allowed {
+		if response.Result == nil {
+			t.Fatal("rejected admission response has no result")
+		}
+		for _, want := range wantMessage {
+			if !strings.Contains(response.Result.Message, want) {
+				t.Errorf("rejection message %q does not contain %q", response.Result.Message, want)
+			}
+		}
+	}
+}
+
+func luksVM(name, namespace string) apisplan.VM {
+	return apisplan.VM{LUKS: core.ObjectReference{Name: name, Namespace: namespace}}
+}
+
+// warmHostPlan builds a warm-migration plan from a vSphere source to the
+// host cluster; storage validation is skipped for warm plans so the test
+// focuses on the secret authorization checks.
+func warmHostPlan(vms ...apisplan.VM) api.Plan {
+	return api.Plan{
+		ObjectMeta: metav1.ObjectMeta{Name: "plan", Namespace: "ns1"},
+		Spec: api.PlanSpec{
+			TargetNamespace: "target-ns",
+			Warm:            true,
+			Provider: provider.Pair{
+				Source:      core.ObjectReference{Kind: "Provider", Namespace: "ns1", Name: "source"},
+				Destination: core.ObjectReference{Kind: "Provider", Namespace: "ns1", Name: "dest-host"},
+			},
+			VMs: vms,
+		},
+	}
+}
+
+func planClientObjects() []client.Object {
+	return []client.Object{
+		namedProvider("source", "ns1", api.VSphere),
+		namedProvider("dest-host", "ns1", api.OpenShift), // no URL: host cluster
+	}
+}
+
+// TestAdmitPlanSecretAccess asserts that a plan is only admitted when the
+// requesting user is authorized to read the secrets the plan references
+// across namespaces and the secrets of the target namespace the plan
+// copies them to.
+func TestAdmitPlanSecretAccess(t *testing.T) {
+	cases := []struct {
+		name        string
+		plan        api.Plan
+		objects     []client.Object
+		deny        func(*authz.ResourceAttributes) bool
+		allowed     bool
+		wantMessage []string
+	}{
+		{
+			name:    "rejects a LUKS secret from a namespace the user cannot read",
+			plan:    warmHostPlan(luksVM("keys", "secret-ns")),
+			objects: planClientObjects(),
+			deny: func(a *authz.ResourceAttributes) bool {
+				return a.Resource == "secrets" && a.Namespace == "secret-ns"
+			},
+			allowed:     false,
+			wantMessage: []string{"secrets", "secret-ns"},
+		},
+		{
+			name:    "accepts a LUKS secret the user can read",
+			plan:    warmHostPlan(luksVM("keys", "secret-ns")),
+			objects: planClientObjects(),
+			deny: func(a *authz.ResourceAttributes) bool {
+				return false
+			},
+			allowed: true,
+		},
+		{
+			name:    "resolves a LUKS secret without a namespace to the plan namespace",
+			plan:    warmHostPlan(luksVM("keys", "")),
+			objects: planClientObjects(),
+			deny: func(a *authz.ResourceAttributes) bool {
+				return a.Resource == "secrets" && a.Namespace == "ns1" && a.Name == "keys"
+			},
+			allowed:     false,
+			wantMessage: []string{"secrets", "ns1"},
+		},
+		{
+			name:    "rejects a user who cannot read secrets in the target namespace",
+			plan:    warmHostPlan(),
+			objects: planClientObjects(),
+			deny: func(a *authz.ResourceAttributes) bool {
+				return a.Resource == "secrets" && a.Namespace == "target-ns"
+			},
+			allowed:     false,
+			wantMessage: []string{"secrets", "target-ns"},
+		},
+		{
+			name: "skips the target namespace check for a remote destination",
+			plan: func() api.Plan {
+				plan := warmHostPlan()
+				plan.Spec.Provider.Destination.Name = "dest-remote"
+				return plan
+			}(),
+			objects: append(planClientObjects(), namedProvider("dest-remote", "ns1", api.VSphere)),
+			deny: func(a *authz.ResourceAttributes) bool {
+				return a.Resource == "secrets" && a.Namespace == "target-ns"
+			},
+			allowed: true,
+		},
+	}
+
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			cl := subjectAccessReviewClient(t, testScheme(t), tt.objects, tt.deny)
+			response := (&PlanAdmitter{Client: cl}).Admit(admissionReview(t, tt.plan))
+			assertAdmission(t, response, tt.allowed, tt.wantMessage)
+		})
+	}
+}

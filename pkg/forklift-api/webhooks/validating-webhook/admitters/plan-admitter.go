@@ -4,6 +4,7 @@ import (
 	"context"
 
 	v1 "k8s.io/api/storage/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	cnv "kubevirt.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -16,6 +17,10 @@ import (
 	"github.com/kubev2v/forklift/pkg/forklift-api/webhooks/util"
 	liberr "github.com/kubev2v/forklift/pkg/lib/error"
 )
+
+// secretsGroupResource is the GroupResource for core Kubernetes Secrets,
+// used in SubjectAccessReview authorization checks.
+var secretsGroupResource = schema.GroupResource{Resource: "secrets"}
 
 type PlanAdmitter struct {
 	Client              client.Client
@@ -112,6 +117,60 @@ func (admitter *PlanAdmitter) validateLUKS() error {
 	return nil
 }
 
+// validateSecretAccess enforces that the requesting user is authorized to
+// read every secret the plan references.
+//
+// The migration controller reads the LUKS decryption secrets referenced by
+// the plan's VMs wherever they live, using its own cluster-wide privileges,
+// and copies them — together with a connection secret derived from the
+// provider credentials — into the plan's target namespace. Migration pods,
+// which may run a plan-specified image, mount these copies. Requiring read
+// access to every referenced secret and to the secrets of the target
+// namespace ensures the controller never copies or mounts a secret the
+// requesting user could not have read anyway, which would allow a user to
+// exfiltrate secrets from namespaces they have no access to.
+func (admitter *PlanAdmitter) validateSecretAccess(request *admissionv1.AdmissionRequest) error {
+	// Secret copies land in the target namespace of this cluster only when
+	// the destination is the host cluster; a remote destination is governed
+	// by its own RBAC which a local SubjectAccessReview cannot evaluate.
+	if admitter.destinationProvider.IsHost() {
+		err := util.PermitUser(
+			request,
+			admitter.Client,
+			secretsGroupResource,
+			"",
+			admitter.plan.Spec.TargetNamespace,
+			util.Get)
+		if err != nil {
+			return err
+		}
+	}
+
+	for _, vm := range admitter.plan.Spec.VMs {
+		if vm.LUKS.Name == "" {
+			continue
+		}
+		// The controller resolves a LUKS reference without a namespace to
+		// the plan's namespace; mirror that resolution here.
+		namespace := vm.LUKS.Namespace
+		if namespace == "" {
+			namespace = admitter.plan.Namespace
+		}
+		err := util.PermitUser(
+			request,
+			admitter.Client,
+			secretsGroupResource,
+			vm.LUKS.Name,
+			namespace,
+			util.Get)
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
 func (admitter *PlanAdmitter) Admit(ar *admissionv1.AdmissionReview) *admissionv1.AdmissionResponse {
 	log.Info("Plan admitter was called")
 	raw := ar.Request.Object.Raw
@@ -189,6 +248,20 @@ func (admitter *PlanAdmitter) Admit(ar *admissionv1.AdmissionReview) *admissionv
 				return util.ToAdmissionResponseError(err)
 			}
 		}
+	}
+
+	err = admitter.validateStorageMapAccess(ar)
+	if err != nil {
+		return util.ToAdmissionResponseError(err)
+	}
+
+	// Check whether the user has permission to read the secrets referenced
+	// by the plan and the secrets of the target namespace the plan copies
+	// them to.
+	err = admitter.validateSecretAccess(ar.Request)
+	if err != nil {
+		log.Error(err, "Unable to access secrets")
+		return util.ToAdmissionResponseError(err)
 	}
 
 	err = admitter.validateStorage()

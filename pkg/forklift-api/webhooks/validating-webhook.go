@@ -23,3 +23,11 @@ func ServeProviderCreate(resp http.ResponseWriter, req *http.Request, client cli
 func ServeMigrationCreate(resp http.ResponseWriter, req *http.Request, client client.Client) {
 	validating_webhooks.Serve(resp, req, &admitters.MigrationAdmitter{Client: client})
 }
+
+func ServeStorageMapCreate(resp http.ResponseWriter, req *http.Request, client client.Client) {
+	validating_webhooks.Serve(resp, req, &admitters.StorageMapAdmitter{Client: client})
+}
+
+func ServeConversionCreate(resp http.ResponseWriter, req *http.Request, client client.Client) {
+	validating_webhooks.Serve(resp, req, &admitters.ConversionAdmitter{Client: client})
+}
