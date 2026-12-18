@@ -925,6 +925,19 @@ func (c *controller) syncPvc(ctx context.Context, key, pvcNamespace, pvcName str
 		}
 	}
 
+	// Delete the populator pod: it holds the prime PVC's pvc-protection
+	// finalizer, so without this the prime PVC stays in Terminating forever
+	// (ClaimMisbound -> Lost) and leaks one pod + one PVC per migration.
+	// Deleting it here — in the same pass that deletes the prime — ensures
+	// the finalizer releases and teardown completes even though nothing
+	// watches the prime PVC to trigger a later reconcile.
+	if pod != nil && pod.DeletionTimestamp == nil {
+		err = c.kubeClient.CoreV1().Pods(populatorNamespace).Delete(ctx, podName, metav1.DeleteOptions{})
+		if err != nil && !errors.IsNotFound(err) {
+			return err
+		}
+	}
+
 	// Clean up our internal callback maps
 	c.cleanupNotifications(key)
 
