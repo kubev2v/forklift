@@ -781,3 +781,298 @@ var _ = ginkgo.Describe("criticalOrErrorCondition", func() {
 			"recent condition should be excluded")
 	})
 })
+
+var _ = ginkgo.Describe("pendingMigrations", func() {
+	newForkliftScheme := func() *runtime.Scheme {
+		scheme := runtime.NewScheme()
+		_ = core.AddToScheme(scheme)
+		_ = cdi.AddToScheme(scheme)
+		_ = api.SchemeBuilder.AddToScheme(scheme)
+		return scheme
+	}
+
+	newReconcilerWithMigrations := func(objects ...client.Object) *Reconciler {
+		scheme := newForkliftScheme()
+		c := fakeClient.NewClientBuilder().
+			WithScheme(scheme).
+			WithObjects(objects...).
+			Build()
+		return &Reconciler{
+			Reconciler: base.Reconciler{
+				Client: c,
+				Log:    controllerLog,
+			},
+			APIReader: c,
+		}
+	}
+
+	// A Migration CR whose status is non-terminal (only Running/PlanNotReady),
+	// as happens while a blocker condition suppresses reflectPlan().
+	newPendingLookingMigration := func(name string, uid types.UID) *api.Migration {
+		migration := &api.Migration{
+			ObjectMeta: meta.ObjectMeta{
+				Name:      name,
+				Namespace: "test-ns",
+				UID:       uid,
+			},
+			Spec: api.MigrationSpec{
+				Plan: core.ObjectReference{
+					Namespace: "test-ns",
+					Name:      "test-plan",
+				},
+			},
+		}
+		migration.Status.SetCondition(libcnd.Condition{
+			Type:     "Running",
+			Status:   True,
+			Category: api.CategoryAdvisory,
+			Message:  "The migration is RUNNING.",
+		})
+		return migration
+	}
+
+	newPlanWithMigrationSnapshot := func(uid types.UID, snapshotConditions ...libcnd.Condition) *api.Plan {
+		plan := &api.Plan{
+			ObjectMeta: meta.ObjectMeta{
+				Name:      "test-plan",
+				Namespace: "test-ns",
+			},
+		}
+		migration := &api.Migration{
+			ObjectMeta: meta.ObjectMeta{
+				Name:      "mig",
+				Namespace: "test-ns",
+				UID:       uid,
+			},
+		}
+		snapshot := planapi.Snapshot{}
+		snapshot.Migration.With(migration)
+		for _, c := range snapshotConditions {
+			snapshot.SetCondition(c)
+		}
+		plan.Status.Migration.NewSnapshot(snapshot)
+		return plan
+	}
+
+	ginkgo.It("should not re-select a migration whose snapshot Failed via blocker enforcement", func() {
+		// Reproduces MTV-7968: the blocker enforcement failed the snapshot,
+		// but the provider outage also blocked reflectPlan() from mirroring
+		// Failed onto the Migration CR (PlanNotReady blocker). The migration
+		// must not be treated as pending and re-run from scratch.
+		uid := types.UID("11111-aaaa")
+		plan := newPlanWithMigrationSnapshot(uid, libcnd.Condition{
+			Type:     Failed,
+			Status:   True,
+			Category: api.CategoryAdvisory,
+			Message:  "The migration has FAILED due to a validation blocker: The source provider does not have the Ready condition.",
+			Durable:  true,
+		})
+		migration := newPendingLookingMigration("mig", uid)
+
+		r := newReconcilerWithMigrations(migration)
+		pending, err := r.pendingMigrations(plan)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(pending).To(gomega.BeEmpty(),
+			"a migration whose snapshot has Failed must not be re-selected as pending")
+	})
+
+	ginkgo.It("should not re-select a migration whose snapshot Succeeded", func() {
+		uid := types.UID("22222-bbbb")
+		plan := newPlanWithMigrationSnapshot(uid, libcnd.Condition{
+			Type:     Succeeded,
+			Status:   True,
+			Category: api.CategoryAdvisory,
+			Message:  "The plan execution has SUCCEEDED.",
+			Durable:  true,
+		})
+		migration := newPendingLookingMigration("mig", uid)
+
+		r := newReconcilerWithMigrations(migration)
+		pending, err := r.pendingMigrations(plan)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(pending).To(gomega.BeEmpty(),
+			"a migration whose snapshot has Succeeded must not be re-selected as pending")
+	})
+
+	ginkgo.It("should not re-select a migration whose snapshot is Canceled", func() {
+		uid := types.UID("33333-cccc")
+		plan := newPlanWithMigrationSnapshot(uid, libcnd.Condition{
+			Type:     Canceled,
+			Status:   True,
+			Category: api.CategoryAdvisory,
+			Reason:   Modified,
+			Message:  "The migration has been canceled.",
+			Durable:  true,
+		})
+		migration := newPendingLookingMigration("mig", uid)
+
+		r := newReconcilerWithMigrations(migration)
+		pending, err := r.pendingMigrations(plan)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(pending).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("should return a migration whose snapshot is still Executing", func() {
+		uid := types.UID("44444-dddd")
+		plan := newPlanWithMigrationSnapshot(uid, libcnd.Condition{
+			Type:     Executing,
+			Status:   True,
+			Category: api.CategoryAdvisory,
+			Message:  "The plan is EXECUTING.",
+			Durable:  true,
+		})
+		migration := newPendingLookingMigration("mig", uid)
+
+		r := newReconcilerWithMigrations(migration)
+		pending, err := r.pendingMigrations(plan)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(pending).To(gomega.HaveLen(1),
+			"an executing migration with a non-terminal CR must remain selectable")
+	})
+
+	ginkgo.It("should return a brand-new migration with no snapshot", func() {
+		plan := &api.Plan{
+			ObjectMeta: meta.ObjectMeta{
+				Name:      "test-plan",
+				Namespace: "test-ns",
+			},
+		}
+		migration := newPendingLookingMigration("mig", types.UID("55555-eeee"))
+
+		r := newReconcilerWithMigrations(migration)
+		pending, err := r.pendingMigrations(plan)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(pending).To(gomega.HaveLen(1),
+			"a migration with no snapshot must be selectable")
+	})
+
+	ginkgo.It("should ignore a migration for a different plan", func() {
+		uid := types.UID("66666-ffff")
+		plan := newPlanWithMigrationSnapshot(uid)
+		migration := newPendingLookingMigration("mig", uid)
+		migration.Spec.Plan.Name = "other-plan"
+
+		r := newReconcilerWithMigrations(migration)
+		pending, err := r.pendingMigrations(plan)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(pending).To(gomega.BeEmpty())
+	})
+})
+
+var _ = ginkgo.Describe("reflectTerminalSnapshots", func() {
+	newReconcilerWithStatus := func(objects ...client.Object) *Reconciler {
+		scheme := runtime.NewScheme()
+		_ = core.AddToScheme(scheme)
+		_ = cdi.AddToScheme(scheme)
+		_ = api.SchemeBuilder.AddToScheme(scheme)
+		c := fakeClient.NewClientBuilder().
+			WithScheme(scheme).
+			WithObjects(objects...).
+			WithStatusSubresource(&api.Migration{}).
+			Build()
+		return &Reconciler{
+			Reconciler: base.Reconciler{
+				Client: c,
+				Log:    controllerLog,
+			},
+			APIReader: c,
+		}
+	}
+
+	newMigration := func(name string, uid types.UID) *api.Migration {
+		return &api.Migration{
+			ObjectMeta: meta.ObjectMeta{
+				Name:      name,
+				Namespace: "test-ns",
+				UID:       uid,
+			},
+		}
+	}
+
+	addSnapshot := func(plan *api.Plan, migration *api.Migration, conditions ...libcnd.Condition) {
+		snapshot := planapi.Snapshot{}
+		snapshot.Migration.With(migration)
+		for _, c := range conditions {
+			snapshot.SetCondition(c)
+		}
+		plan.Status.Migration.NewSnapshot(snapshot)
+	}
+
+	failedCnd := libcnd.Condition{
+		Type:     Failed,
+		Status:   True,
+		Category: api.CategoryAdvisory,
+		Message:  "The migration has FAILED due to a validation blocker.",
+		Durable:  true,
+	}
+	executingCnd := libcnd.Condition{
+		Type:     Executing,
+		Status:   True,
+		Category: api.CategoryAdvisory,
+		Message:  "The plan is EXECUTING.",
+		Durable:  true,
+	}
+
+	newPlan := func() *api.Plan {
+		plan := &api.Plan{
+			ObjectMeta: meta.ObjectMeta{
+				Name:      "test-plan",
+				Namespace: "test-ns",
+			},
+		}
+		vm := &planapi.VMStatus{}
+		vm.ID = "vm-1"
+		plan.Status.Migration.VMs = []*planapi.VMStatus{vm}
+		return plan
+	}
+
+	ginkgo.It("reflects a terminal migration together with its VM results", func() {
+		uid := types.UID("uid-a")
+		migration := newMigration("mig-a", uid)
+		plan := newPlan()
+		addSnapshot(plan, migration, failedCnd)
+
+		r := newReconcilerWithStatus(migration)
+		r.reflectTerminalSnapshots(plan)
+
+		got := &api.Migration{}
+		gomega.Expect(r.Get(context.TODO(), client.ObjectKey{Namespace: "test-ns", Name: "mig-a"}, got)).To(gomega.Succeed())
+		gomega.Expect(got.Status.HasCondition(Failed)).To(gomega.BeTrue())
+		gomega.Expect(got.Status.MarkedCompleted()).To(gomega.BeTrue())
+		gomega.Expect(got.Status.VMs).To(gomega.HaveLen(1))
+		gomega.Expect(got.Status.VMs[0].ID).To(gomega.Equal("vm-1"))
+	})
+
+	ginkgo.It("leaves an already-terminal migration untouched", func() {
+		uid := types.UID("uid-a")
+		migration := newMigration("mig-a", uid)
+		migration.Status.SetCondition(failedCnd)
+		plan := newPlan()
+		addSnapshot(plan, migration, failedCnd)
+
+		r := newReconcilerWithStatus(migration)
+		r.reflectTerminalSnapshots(plan)
+
+		got := &api.Migration{}
+		gomega.Expect(r.Get(context.TODO(), client.ObjectKey{Namespace: "test-ns", Name: "mig-a"}, got)).To(gomega.Succeed())
+		gomega.Expect(got.Status.VMs).To(gomega.BeEmpty(),
+			"a terminal migration must not be rewritten")
+	})
+
+	ginkgo.It("does not give an older snapshot the newer migration's VMs", func() {
+		older := newMigration("mig-a", types.UID("uid-a"))
+		newer := newMigration("mig-b", types.UID("uid-b"))
+		plan := newPlan()
+		addSnapshot(plan, older, failedCnd)
+		addSnapshot(plan, newer, executingCnd)
+
+		r := newReconcilerWithStatus(older, newer)
+		r.reflectTerminalSnapshots(plan)
+
+		got := &api.Migration{}
+		gomega.Expect(r.Get(context.TODO(), client.ObjectKey{Namespace: "test-ns", Name: "mig-a"}, got)).To(gomega.Succeed())
+		gomega.Expect(got.Status.HasCondition(Failed)).To(gomega.BeTrue())
+		gomega.Expect(got.Status.VMs).To(gomega.BeEmpty(),
+			"older snapshots must not claim VM results they no longer own")
+	})
+})
