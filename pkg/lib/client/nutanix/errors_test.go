@@ -44,6 +44,29 @@ func TestUnauthorizedReturnsStatusError(t *testing.T) {
 	}
 }
 
+// TestUnauthorizedTruncatedBodyReturnsStatusError verifies that a 401 whose
+// body cannot be read still surfaces the typed authentication error, instead
+// of an ordinary read-body failure that callers would retry.
+func TestUnauthorizedTruncatedBodyReturnsStatusError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Declare a large Content-Length but close with only a partial body,
+		// so the client's read fails with an unexpected EOF.
+		w.Header().Set("Content-Length", "4096")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"state": "ERROR"`))
+	}))
+	defer server.Close()
+
+	client := newTestClient(server.URL)
+	status, err := client.Connect()
+	if status != http.StatusUnauthorized {
+		t.Fatalf("expected status %d, got %d", http.StatusUnauthorized, status)
+	}
+	if code, ok := StatusCode(err); !ok || code != http.StatusUnauthorized {
+		t.Fatalf("expected a typed 401 error for a truncated body, got %v", err)
+	}
+}
+
 // TestUnauthorizedConnectReturnsStatusError verifies that a rejected
 // connectivity probe also carries the typed error.
 func TestUnauthorizedConnectReturnsStatusError(t *testing.T) {
