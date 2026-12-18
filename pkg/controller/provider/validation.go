@@ -1578,7 +1578,7 @@ func setAuthFailureConditions(provider *api.Provider, connErr error) {
 			Status:   True,
 			Reason:   Tested,
 			Category: Critical,
-			Message:  "Authentication failed. Forklift stopped retrying the stored credentials. Update the provider's credentials Secret to resume inventory collection.",
+			Message:  "Authentication failed. Update the provider's credentials Secret to resume inventory collection.",
 		})
 	if provider.Type() == api.HyperV {
 		provider.Status.SetCondition(
