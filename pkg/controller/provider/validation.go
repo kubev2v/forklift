@@ -463,17 +463,6 @@ func (r *Reconciler) validateSecret(provider *api.Provider) (secret *core.Secret
 	return
 }
 
-// authFailureStopper is implemented by collectors that stop contacting the
-// source once it rejects their credentials, so that repeated failed logins do
-// not lock the account.
-type authFailureStopper interface {
-	// AuthFailure returns the error that stopped collection, or nil.
-	AuthFailure() error
-	// StopForAuthFailure stops collection after the source rejected the
-	// credentials.
-	StopForAuthFailure(err error)
-}
-
 // Test connection.
 func (r *Reconciler) testConnection(provider *api.Provider, secret *core.Secret) error {
 	if provider.Status.HasBlockerCondition() {
@@ -494,17 +483,14 @@ func (r *Reconciler) testConnection(provider *api.Provider, secret *core.Secret)
 		}
 	}
 
-	var stopper authFailureStopper
-	if collector, found := r.container.Get(provider); found {
-		stopper, _ = collector.(authFailureStopper)
-	}
+	collector, found := r.container.Get(provider)
 	// The running collector was built from the Secret version recorded in
 	// status. If it already stopped because the source rejected that Secret,
 	// report the failure instead of trying the same credentials again.
 	// Host providers have no Secret (secret is nil).
 	sameSecret := secret != nil && secret.ResourceVersion == provider.Status.SecretResourceVersion
-	if stopper != nil && sameSecret {
-		if authErr := stopper.AuthFailure(); authErr != nil {
+	if found && sameSecret {
+		if authErr := collector.AuthFailure(); authErr != nil {
 			setAuthFailureConditions(provider, authErr)
 			return nil
 		}
@@ -534,8 +520,8 @@ func (r *Reconciler) testConnection(provider *api.Provider, secret *core.Secret)
 		// When the status is unauthorized controller stops the reconciliation, so the user account does not get locked.
 		// Providing bad credentials when requesting the token results in 400, and not 401.
 		if status == http.StatusUnauthorized || status == http.StatusBadRequest {
-			if stopper != nil && sameSecret {
-				stopper.StopForAuthFailure(err)
+			if found && sameSecret {
+				collector.HandleAuthFailure(err)
 			}
 			setAuthFailureConditions(provider, err)
 			return nil

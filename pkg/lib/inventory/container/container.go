@@ -152,4 +152,12 @@ type Collector interface {
 	Reset()
 	// Get the system version - currently, ovirt-only
 	Version() (string, string, string, string, error)
+	// Return the error that stopped collection after the source
+	// rejected the configured credentials, or nil if collection has
+	// not stopped for that reason. Collectors without auth-stop
+	// support return nil.
+	AuthFailure() error
+	// Stop collection after the source rejected the credentials.
+	// Collectors without auth-stop support treat this as a no-op.
+	HandleAuthFailure(err error)
 }

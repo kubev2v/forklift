@@ -31,7 +31,7 @@ func (c *stoppingCollector) DB() libmodel.DB    { return nil }
 func (c *stoppingCollector) Test() (int, error) { return http.StatusOK, nil }
 func (c *stoppingCollector) Reset()             {}
 func (c *stoppingCollector) AuthFailure() error { return c.authErr }
-func (c *stoppingCollector) StopForAuthFailure(err error) {
+func (c *stoppingCollector) HandleAuthFailure(err error) {
 	c.stopped++
 	if c.authErr == nil {
 		c.authErr = err

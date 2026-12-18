@@ -120,17 +120,17 @@ func TestStorageContainers_OtherFailureIgnored(t *testing.T) {
 	}
 }
 
-// TestStopForAuthFailure_KeepsFirstError verifies that the first error that
+// TestHandleAuthFailure_KeepsFirstError verifies that the first error that
 // stopped collection is the one reported.
-func TestStopForAuthFailure_KeepsFirstError(t *testing.T) {
+func TestHandleAuthFailure_KeepsFirstError(t *testing.T) {
 	server := newAuthServer(t)
 	collector, _ := newTestCollector(t, server.URL)
 
 	server.reject.Store(true)
 	_, first := collector.client.web.Get(server.URL+"/first", nil)
 	_, second := collector.client.web.Get(server.URL+"/second", nil)
-	collector.StopForAuthFailure(first)
-	collector.StopForAuthFailure(second)
+	collector.HandleAuthFailure(first)
+	collector.HandleAuthFailure(second)
 
 	if collector.AuthFailure() != first {
 		t.Fatalf("expected the first error to be kept, got %v", collector.AuthFailure())
@@ -206,7 +206,7 @@ func TestRefresh_ExternalAuthStopKeepsParityFalse(t *testing.T) {
 
 	// Simulate the reconciler stopping the collector mid-refresh: parity is
 	// already published from a previous cycle and the context is cancelled.
-	collector.StopForAuthFailure(errors.New("HTTP status 401: unauthorized"))
+	collector.HandleAuthFailure(errors.New("HTTP status 401: unauthorized"))
 	_ = collector.run()
 
 	if collector.HasParity() {

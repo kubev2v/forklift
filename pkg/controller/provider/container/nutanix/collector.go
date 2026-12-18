@@ -132,11 +132,11 @@ func (r *Collector) AuthFailure() error {
 	return r.authErr
 }
 
-// StopForAuthFailure stops collection after Prism rejected the credentials.
+// HandleAuthFailure stops collection after Prism rejected the credentials.
 // Retrying would only make more failed login attempts, which can lock the
 // account, so the collector stays stopped. It is replaced when the provider
 // Secret or spec changes.
-func (r *Collector) StopForAuthFailure(err error) {
+func (r *Collector) HandleAuthFailure(err error) {
 	r.authMu.Lock()
 	if r.authErr == nil {
 		r.authErr = err
@@ -253,7 +253,7 @@ func (r *Collector) run() (err error) {
 		err = liberr.New("Phase unknown.")
 	}
 	if isAuthFailure(err) {
-		r.StopForAuthFailure(err)
+		r.HandleAuthFailure(err)
 		return
 	}
 	if err != nil {
