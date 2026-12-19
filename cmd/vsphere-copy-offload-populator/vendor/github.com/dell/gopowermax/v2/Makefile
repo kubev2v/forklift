@@ -1,4 +1,4 @@
-# Copyright © 2020 Dell Inc. or its subsidiaries. All Rights Reserved.
+# Copyright © 2025 Dell Inc. or its subsidiaries. All Rights Reserved.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -19,7 +19,7 @@ TEST_PATHS=unittest
 # Port for dlv debugger
 debug_port=55555
 
-# These lists contain applicable files 
+# These lists contain applicable files
 srcfiles=		authenticate.go interface.go replication.go system.go sloprovisioning.go volume_snapshot.go volume_replication.go metrics.go migration.go file.go
 integrationfiles=	inttest/pmax_integration_test.go inttest/pmax_replication_integration_test.go
 unitfiles=		unit_test.go unit_steps_test.go
@@ -37,9 +37,7 @@ SymmetrixID="000000000001"
 all: unit-test int-test check
 
 unit-test:
-	go clean -cache
-	APIVersion=$(APIVersion) \
-	go test -v -coverprofile=c.out $(unitfiles) $(srcfiles) -args "format=$(FORMAT)" "outfile=${OUTFILE}" "test-tags=$(TEST_TAGS)" "test_paths=$(TEST_PATHS)"
+	@bash -c 'eval "$$(cd ../.. && tools/get-project-ci-params.sh gopowermax)"; GITHUB_OUTPUT=/dev/null ../../.github/actions/go-code-tester/entrypoint.sh "$$CODE_COVERAGE_TARGET" "." "$$SKIP_LIST" "true" "$$SKIP_TEST" "$$RUN_TEST" "$$EXCLUDE_DIRECTORIES"'
 
 unit-test-debug-build:
 	go clean -cache
@@ -53,12 +51,12 @@ dlv-unit-test:
 unit-test-debug: unit-test-debug-build dlv-unit-test
 
 int-test:
-	bash inttest/run_int.sh 
+	bash inttest/run_int.sh
 
 int-test-no-cleanup:
 	bash inttest/run_int.sh --no-cleanup
 
-short-int-test: 
+short-int-test:
 	bash inttest/run_int.sh --short
 
 gocover:

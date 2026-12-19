@@ -1,6 +1,6 @@
 /*
  *
- * Copyright © 2020-2024 Dell Inc. or its subsidiaries. All Rights Reserved.
+ * Copyright © 2020-2026 Dell Inc. or its subsidiaries. All Rights Reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -142,6 +142,14 @@ func (err *APIError) ReplicationSessionAlreadyCreated() bool {
 // VolumeAlreadyRemovedFromVolumeGroup returns true if API error indicate that volume is not part of the volume group
 func (err *APIError) VolumeAlreadyRemovedFromVolumeGroup() bool {
 	return err.StatusCode == http.StatusUnprocessableEntity && strings.Contains(err.Message, "not part")
+}
+
+// SyncReplicationSessionNotPaused returns true if the API error indicates that the operation
+// failed because the sync replication session for the volume group is not paused.
+func (err *APIError) SyncReplicationSessionNotPaused() bool {
+	return err.StatusCode == http.StatusBadRequest &&
+		strings.Contains(err.Message, "sync replication session") &&
+		strings.Contains(err.Message, "not paused")
 }
 
 // FSCreationLimitReached returns true if API error indicate that file system creation limit has been reached
