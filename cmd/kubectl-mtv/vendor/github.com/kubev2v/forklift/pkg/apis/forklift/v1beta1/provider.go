@@ -17,12 +17,14 @@ limitations under the License.
 package v1beta1
 
 import (
+	"fmt"
 	"os"
 	"strconv"
 
 	libcnd "github.com/kubev2v/forklift/pkg/lib/condition"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 type ProviderType string
@@ -84,6 +86,13 @@ const (
 const (
 	ESXiCloneMethodVIB = "vib"
 	ESXiCloneMethodSSH = "ssh"
+)
+
+// Hyper-V management type setting key and values.
+const (
+	ManagementType   = "managementType"
+	HyperVStandalone = "standalone"
+	HyperVCluster    = "cluster"
 )
 
 const OvaProviderFinalizer = "forklift/ova-provider"
@@ -171,6 +180,38 @@ func (p *Provider) IsHost() bool {
 	return p.Type() == OpenShift && p.Spec.URL == ""
 }
 
+// SecretNamespaceError is returned when the provider secret reference is
+// outside the provider namespace.
+type SecretNamespaceError struct {
+	Name              string
+	ProviderNamespace string
+	SecretNamespace   string
+}
+
+func (e *SecretNamespaceError) Error() string {
+	return fmt.Sprintf(
+		"provider secret %q must be in the provider namespace %q (spec.secret.namespace is %q)",
+		e.Name, e.ProviderNamespace, e.SecretNamespace)
+}
+
+// SecretKey returns the namespaced key of the provider secret.
+// The secret is always looked up in the provider's own namespace; the
+// namespace field of spec.secret is ignored for reads. A reference to a
+// different namespace is rejected with SecretNamespaceError.
+func (p *Provider) SecretKey() (types.NamespacedName, error) {
+	if p.Spec.Secret.Namespace != p.Namespace {
+		return types.NamespacedName{}, &SecretNamespaceError{
+			Name:              p.Spec.Secret.Name,
+			ProviderNamespace: p.Namespace,
+			SecretNamespace:   p.Spec.Secret.Namespace,
+		}
+	}
+	return types.NamespacedName{
+		Namespace: p.Namespace,
+		Name:      p.Spec.Secret.Name,
+	}, nil
+}
+
 // This provider is a `host` provider but it is not within the main forklift
 // namespace (e.g. generally 'konveyor-forklift' or 'openshift-mtv'). All other
 // 'host' providers are namespace-scoped and should use limited credentials
@@ -199,4 +240,9 @@ func (p *Provider) UseVddkAioOptimization() bool {
 		return false
 	}
 	return parseBool
+}
+
+// Whether this Hyper-V provider is configured for Failover Cluster mode.
+func (p *Provider) IsHyperVCluster() bool {
+	return p.Type() == HyperV && p.Spec.Settings[ManagementType] == HyperVCluster
 }
