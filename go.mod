@@ -3,66 +3,66 @@ module github.com/kubev2v/forklift
 go 1.26.0
 
 require (
-	github.com/Azure/azure-sdk-for-go/sdk/azcore v1.22.0
-	github.com/Azure/azure-sdk-for-go/sdk/azidentity v1.14.0
+	github.com/Azure/azure-sdk-for-go/sdk/azcore v1.24.1
+	github.com/Azure/azure-sdk-for-go/sdk/azidentity v1.15.0
 	github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/compute/armcompute/v6 v6.4.0
 	github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/network/armnetwork/v6 v6.2.0
 	github.com/Masterminds/sprig/v3 v3.3.0
-	github.com/aws/aws-sdk-go-v2 v1.40.0
-	github.com/aws/aws-sdk-go-v2/config v1.32.1
-	github.com/aws/aws-sdk-go-v2/credentials v1.19.1
-	github.com/aws/aws-sdk-go-v2/service/ec2 v1.274.0
-	github.com/aws/aws-sdk-go-v2/service/sts v1.41.1
-	github.com/dustin/go-humanize v1.0.1
-	github.com/gin-contrib/cors v1.7.5
-	github.com/gin-gonic/gin v1.10.0
+	github.com/aws/aws-sdk-go-v2 v1.51.0
+	github.com/aws/aws-sdk-go-v2/config v1.34.1
+	github.com/aws/aws-sdk-go-v2/credentials v1.22.1
+	github.com/aws/aws-sdk-go-v2/service/ec2 v1.355.1
+	github.com/aws/aws-sdk-go-v2/service/sts v1.57.1
+	github.com/dustin/go-humanize v1.1.0
+	github.com/gin-contrib/cors v1.7.11
+	github.com/gin-gonic/gin v1.12.0
 	github.com/go-logr/logr v1.4.4
 	github.com/go-logr/zapr v1.3.0
 	github.com/google/go-cmp v0.7.0
 	github.com/google/uuid v1.6.0
 	github.com/gophercloud/gophercloud v1.14.1
-	github.com/gophercloud/utils v0.0.0-20230418172808-6eab72e966e1
+	github.com/gophercloud/utils v0.0.0-20231010081019-80377eca5d56
 	github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674
-	github.com/hashicorp/go-version v1.7.0
+	github.com/hashicorp/go-version v1.9.0
 	github.com/k8snetworkplumbingwg/network-attachment-definition-client v1.7.7
 	github.com/kubernetes-csi/external-snapshotter/client/v6 v6.3.0
 	github.com/kubev2v/vm-migration-detective v0.0.0-20261006023354-140bc9526c2c
-	github.com/masterzen/winrm v0.0.0-20250927112105-5f8e6c707321
+	github.com/masterzen/winrm v0.0.0-20261203182748-da935e8e1142
 	github.com/onsi/ginkgo v1.16.5
-	github.com/onsi/ginkgo/v2 v2.27.4
-	github.com/onsi/gomega v1.39.0
-	github.com/openshift/api v0.0.0-20261204025811-00bddc3654c2
-	github.com/openshift/client-go v0.0.0-20261206193229-b3defc25ab5b
-	github.com/openshift/library-go v0.0.0-20261001164550-3a828ca2a7e0
-	github.com/ovirt/go-ovirt v0.0.0-20230808190322-9fd1992199b2
+	github.com/onsi/ginkgo/v2 v2.38.0
+	github.com/onsi/gomega v1.45.1
+	github.com/openshift/api 4e7beddeee61
+	github.com/openshift/client-go e5b10d028de2
+	github.com/openshift/library-go v0.0.0-20261215151322-682ad786df1e
+	github.com/ovirt/go-ovirt e2dd5ef788e3
 	github.com/pkg/errors v0.9.1
 	github.com/pkg/profile v1.7.0
-	github.com/prometheus/client_golang v1.23.2
+	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
-	github.com/prometheus/common v0.67.5
-	github.com/sirupsen/logrus v1.9.3
-	github.com/vmware/govmomi v0.50.0
-	go.uber.org/mock v0.4.0
-	go.uber.org/zap v1.27.1
-	golang.org/x/crypto v0.60.0
+	github.com/prometheus/common v0.74.0
+	github.com/sirupsen/logrus v1.10.2
+	github.com/vmware/govmomi v0.56.2
+	go.uber.org/mock v0.6.0
+	go.uber.org/zap v1.28.0
+	golang.org/x/crypto v0.62.0
 	gopkg.in/yaml.v2 v2.4.0
-	k8s.io/api v0.36.2
-	k8s.io/apiextensions-apiserver v0.36.2
-	k8s.io/apimachinery v0.36.2
-	k8s.io/apiserver v0.36.2
-	k8s.io/client-go v0.36.2
-	k8s.io/component-base v0.36.2
-	k8s.io/component-helpers v0.36.2
+	k8s.io/api v0.37.4
+	k8s.io/apiextensions-apiserver v0.37.4
+	k8s.io/apimachinery v0.37.4
+	k8s.io/apiserver v0.37.4
+	k8s.io/client-go v0.37.4
+	k8s.io/component-base v0.37.4
+	k8s.io/component-helpers v0.37.4
 	k8s.io/klog/v2 v2.140.0
-	k8s.io/streaming v0.36.2
-	k8s.io/utils v0.0.0-20260707023825-cf1189d6abe3
-	kubevirt.io/api v1.6.0-beta.0.0.20250702170314-dd941825f5d3
-	kubevirt.io/containerized-data-importer-api v1.63.1-0.20251115214221-0b4e9b5c9c59
-	libvirt.org/go/libvirt v1.10009.1
-	libvirt.org/go/libvirtxml v1.11009.0
-	modernc.org/sqlite v1.39.1
-	sigs.k8s.io/controller-runtime v0.24.1
-	sigs.k8s.io/mcs-api v0.1.0
+	k8s.io/streaming v0.37.4
+	k8s.io/utils v0.0.0-20261209134722-0fdc4ec4e9cd
+	kubevirt.io/api v1.10.0
+	kubevirt.io/containerized-data-importer-api v1.67.0
+	libvirt.org/go/libvirt v1.12010.0
+	libvirt.org/go/libvirtxml v1.12010.0
+	modernc.org/sqlite v1.64.0
+	sigs.k8s.io/controller-runtime v0.25.3
+	sigs.k8s.io/mcs-api v0.5.2
 	sigs.k8s.io/yaml v1.6.0
 )
 
@@ -194,4 +194,4 @@ require (
 	sigs.k8s.io/structured-merge-diff/v6 v6.3.2 // indirect
 )
 
-replace github.com/gophercloud/gophercloud => github.com/kubev2v/gophercloud v0.0.0-20230629135522-9d701a75c760
+replace github.com/gophercloud/gophercloud => github.com/kubev2v/gophercloud b98471812a77

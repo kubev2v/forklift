@@ -117,7 +117,7 @@ type Suspend struct {
 	Bypass     bool `json:"bypass"`
 	Immediate  bool `json:"immediate"`
 	ConsExempt bool `json:"consExempt"`
-	MetroBias  bool `json:"metroBias"`
+	MetroBias  bool `json:"metroBias,omitempty"`
 }
 
 // Resume action
@@ -195,7 +195,7 @@ type CreateSGSRDF struct {
 	RemoteSymmID           string `json:"remoteSymmId"`
 	ReplicationMode        string `json:"replicationMode"`
 	RdfgNumber             int    `json:"rdfgNumber"`
-	ForceNewRdfGroup       string `json:"forceNewRdfGroup"`
+	ForceNewRdfGroup       string `json:"forceNewRdfGroup,omitempty"`
 	Establish              bool   `json:"establish"`
 	MetroBias              bool   `json:"metroBias"`
 	RemoteStorageGroupName string `json:"remoteStorageGroupName"`
@@ -331,4 +331,19 @@ type StorageGroupRDFG struct {
 	States           []string `json:"states"`
 	Modes            []string `json:"modes"`
 	LargerRdfSides   []string `json:"largerRdfSides"`
+}
+
+type CommandParams struct {
+	SkipVolumeValidation bool `json:"skip_volume_validation"`
+}
+
+type ReplicationRequest struct {
+	ReplicationPair    []ReplicationPair `json:"replication_pair"`
+	Establish          bool              `json:"establish"`
+	EstablishTerminate bool              `json:"establish_terminate"`
+}
+
+type ReplicationPair struct {
+	SourceVolumeName string `json:"source_volume_name"`
+	TargetVolumeName string `json:"target_volume_name"`
 }
