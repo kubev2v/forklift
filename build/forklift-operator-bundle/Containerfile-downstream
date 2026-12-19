@@ -43,7 +43,7 @@ ARG OVIRT_POPULATOR_IMAGE="registry.redhat.io/mtv-candidate/mtv-rhv-populator-rh
 
 ARG POPULATOR_CONTROLLER_IMAGE="registry.redhat.io/mtv-candidate/mtv-populator-controller-rhel9@sha256:cc48d915e84443a853de932a9a513d6c46326fc94a0f5f8f079009af043f1a5b"
 
-ARG UI_PLUGIN_IMAGE="registry.redhat.io/mtv-candidate/mtv-console-plugin-rhel9@sha256:1226467f88ddc669ebd44f5540fc9854b9f1e6a92c19b157c0f243363e2a07c6"
+ARG UI_PLUGIN_IMAGE="registry.redhat.io/mtv-candidate/mtv-console-plugin-rhel9@sha256:3f84db9140b5028fc39a9d6b71dea7ed9281836f6caaf8cf0e8a719966af204b"
 
 ARG VALIDATION_IMAGE="registry.redhat.io/mtv-candidate/mtv-validation-rhel9@sha256:db8646523543bc9b4d25dd8692878dab0882adea471d078670d54b7bfa7fbf4d"
 
