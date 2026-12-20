@@ -335,3 +335,13 @@ type Ensurer interface {
 	// PersistentVolumeClaims ensures that PVCs are present on the destination.
 	PersistentVolumeClaims(vm *planapi.VMStatus, pvcs []core.PersistentVolumeClaim) (err error)
 }
+
+// PreferenceFallback is optionally implemented by adapters that can name a
+// generic preference for the guest OS family (e.g. "windows", "linux") when
+// the specific preference detected for a VM is unavailable, so migrated VMs
+// still reference a VirtualMachinePreference (MTV-8046).
+type PreferenceFallback interface {
+	// FallbackPreferenceName returns the generic preference name for the
+	// guest OS family, or an empty string when the family is unknown.
+	FallbackPreferenceName(vmRef ref.Ref) (name string, err error)
+}

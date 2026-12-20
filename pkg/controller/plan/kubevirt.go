@@ -3605,12 +3605,8 @@ func (r *KubeVirt) vmPreference(vm *plan.VMStatus) (virtualMachine *cnv.VirtualM
 	if err != nil {
 		return
 	}
-	if preferenceName == "" {
-		err = liberr.New("couldn't find a corresponding preference", "vm", vm)
-		return
-	}
 
-	preferenceName, kind, err := r.getPreference(vm, preferenceName)
+	preferenceName, kind, err := r.resolvePreference(vm, preferenceName)
 	if err != nil {
 		return
 	}
@@ -3618,6 +3614,36 @@ func (r *KubeVirt) vmPreference(vm *plan.VMStatus) (virtualMachine *cnv.VirtualM
 	virtualMachine = r.emptyVm(vm)
 	virtualMachine.Spec.Preference = &cnv.PreferenceMatcher{Name: preferenceName, Kind: kind}
 	return
+}
+
+// resolvePreference resolves the preference detected for the VM, falling back
+// to the generic preference for the guest OS family (e.g. windows/linux) when
+// the detected preference is empty or not present on the destination cluster.
+// Migrated VMs should always reference a preference when the guest family is
+// known (MTV-8046).
+func (r *KubeVirt) resolvePreference(vm *plan.VMStatus, preferenceName string) (string, string, error) {
+	var detectedErr error
+	if preferenceName != "" {
+		name, kind, err := r.getPreference(vm, preferenceName)
+		if err == nil {
+			return name, kind, nil
+		}
+		detectedErr = err
+	}
+	if fallback, ok := r.Builder.(planbase.PreferenceFallback); ok {
+		fallbackName, fErr := fallback.FallbackPreferenceName(vm.Ref)
+		if fErr == nil && fallbackName != "" && fallbackName != preferenceName {
+			if name, kind, err := r.getPreference(vm, fallbackName); err == nil {
+				r.Log.Info("Using the generic preference for the guest OS family.",
+					"vm", vm.String(), "detected", preferenceName, "fallback", fallbackName)
+				return name, kind, nil
+			}
+		}
+	}
+	if preferenceName == "" {
+		return "", "", liberr.New("couldn't find a corresponding preference", "vm", vm.String())
+	}
+	return "", "", detectedErr
 }
 
 func (r *KubeVirt) setInstanceType(vm *plan.VMStatus, object *cnv.VirtualMachine) (err error) {

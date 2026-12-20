@@ -2,6 +2,7 @@ package vsphere
 
 import (
 	"context"
+	"fmt"
 
 	v1beta1 "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
 	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/plan"
@@ -10,6 +11,7 @@ import (
 	planbase "github.com/kubev2v/forklift/pkg/controller/plan/adapter/base"
 	plancontext "github.com/kubev2v/forklift/pkg/controller/plan/context"
 	"github.com/kubev2v/forklift/pkg/controller/provider/model/vsphere"
+	webbase "github.com/kubev2v/forklift/pkg/controller/provider/web/base"
 	model "github.com/kubev2v/forklift/pkg/controller/provider/web/vsphere"
 	libcnd "github.com/kubev2v/forklift/pkg/lib/condition"
 	"github.com/kubev2v/forklift/pkg/lib/logging"
@@ -2850,3 +2852,205 @@ func readyHost(host *v1beta1.Host) *v1beta1.Host {
 	host.Status.ObservedGeneration = host.Generation
 	return host
 }
+
+// preferenceInventoryStub is a web.Client that only implements Find(*model.VM),
+// used to supply the source inventory guest ID for preference resolution.
+type preferenceInventoryStub struct {
+	webbase.Client
+	vm  *model.VM
+	err error
+}
+
+// newInventoryVM builds a vSphere inventory VM with the given guest identity.
+func newInventoryVM(id, name, guestID string) *model.VM {
+	vm := &model.VM{}
+	vm.ID = id
+	vm.Name = name
+	vm.GuestID = guestID
+	return vm
+}
+
+func (s *preferenceInventoryStub) Find(resource interface{}, _ webbase.Ref) error {
+	if s.err != nil {
+		return s.err
+	}
+	vm, ok := resource.(*model.VM)
+	if !ok {
+		return fmt.Errorf("preferenceInventoryStub: unsupported resource %T", resource)
+	}
+	*vm = *s.vm
+	return nil
+}
+
+var _ = Describe("PreferenceName", func() {
+	osMap := &core.ConfigMap{Data: map[string]string{
+		"windows2019srv_64Guest":     "windows.2k19",
+		"windows2022srvNext_64Guest": "windows.2k25",
+	}}
+
+	const (
+		vmID    = "vm-1"
+		vmName  = "win-vm"
+		guestID = "windows2019srv_64Guest"
+	)
+
+	newBuilder := func(detectedOS, inventoryGuestID string) *Builder {
+		migration := &v1beta1.Migration{ObjectMeta: meta.ObjectMeta{UID: "1"}}
+		if detectedOS != "" {
+			migration.Status.VMs = []*plan.VMStatus{
+				{VM: plan.VM{Ref: ref.Ref{ID: vmID, Name: vmName}}, OperatingSystem: detectedOS},
+			}
+		}
+		return &Builder{
+			Context: &plancontext.Context{
+				Source: plancontext.Source{
+					Inventory: &preferenceInventoryStub{
+						vm: newInventoryVM(vmID, vmName, inventoryGuestID),
+					},
+				},
+				Migration: migration,
+				Log:       builderLog,
+			},
+		}
+	}
+
+	vmRef := ref.Ref{ID: vmID, Name: vmName}
+
+	It("maps the OS detected by the virt-v2v inspection", func() {
+		builder := newBuilder("windows2022srvNext_64Guest", "windows2019srv_64Guest")
+		name, err := builder.PreferenceName(vmRef, osMap)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(name).To(Equal("windows.2k25"))
+	})
+
+	It("falls back to the inventory guest ID when conversion did not run", func() {
+		builder := newBuilder("", guestID)
+		name, err := builder.PreferenceName(vmRef, osMap)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(name).To(Equal("windows.2k19"))
+	})
+
+	It("returns an empty name when neither source knows the OS", func() {
+		builder := newBuilder("", "")
+		name, err := builder.PreferenceName(vmRef, osMap)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(name).To(BeEmpty())
+	})
+
+	It("returns the detected OS even when it has no mapping", func() {
+		builder := newBuilder("windows12_64Guest", guestID)
+		name, err := builder.PreferenceName(vmRef, osMap)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(name).To(BeEmpty())
+	})
+})
+
+var _ = Describe("FallbackPreferenceName", func() {
+	vmRef := ref.Ref{ID: "vm-1", Name: "vm"}
+
+	newBuilder := func(vm *model.VM, detectedOS string) *Builder {
+		migration := &v1beta1.Migration{ObjectMeta: meta.ObjectMeta{UID: "1"}}
+		if detectedOS != "" {
+			migration.Status.VMs = []*plan.VMStatus{
+				{VM: plan.VM{Ref: ref.Ref{ID: "vm-1", Name: "vm"}}, OperatingSystem: detectedOS},
+			}
+		}
+		return &Builder{
+			Context: &plancontext.Context{
+				Source: plancontext.Source{
+					Inventory: &preferenceInventoryStub{vm: vm},
+				},
+				Migration: migration,
+				Log:       builderLog,
+			},
+		}
+	}
+
+	It("returns the windows preference for windows guests", func() {
+		builder := newBuilder(newInventoryVM("vm-1", "vm", "windows2019srv_64Guest"), "")
+		name, err := builder.FallbackPreferenceName(vmRef)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(name).To(Equal(WindowsPreference))
+	})
+
+	It("returns the linux preference for non-windows guests", func() {
+		builder := newBuilder(newInventoryVM("vm-1", "vm", "rhel9_64Guest"), "")
+		name, err := builder.FallbackPreferenceName(vmRef)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(name).To(Equal(LinuxPreference))
+	})
+
+	It("returns an empty name for an unknown guest family", func() {
+		vm := newInventoryVM("vm-1", "vm", "")
+		vm.GuestName = "Other (64-bit)"
+		name, err := newBuilder(vm, "").FallbackPreferenceName(vmRef)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(name).To(BeEmpty())
+	})
+
+	It("prefers the inspected Windows OS over a Linux inventory guest ID", func() {
+		builder := newBuilder(newInventoryVM("vm-1", "vm", "rhel9_64Guest"), "windows2019srv_64Guest")
+		name, err := builder.FallbackPreferenceName(vmRef)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(name).To(Equal(WindowsPreference))
+	})
+
+	It("prefers the inspected Linux OS over a Windows inventory guest ID", func() {
+		builder := newBuilder(newInventoryVM("vm-1", "vm", "windows2019srv_64Guest"), "genericLinuxGuest")
+		name, err := builder.FallbackPreferenceName(vmRef)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(name).To(Equal(LinuxPreference))
+	})
+})
+
+var _ = Describe("TemplateLabels", func() {
+	const (
+		vmID   = "vm-1"
+		vmName = "vm"
+	)
+
+	newBuilder := func(detectedOS string) *Builder {
+		migration := &v1beta1.Migration{ObjectMeta: meta.ObjectMeta{UID: "1"}}
+		if detectedOS != "" {
+			migration.Status.VMs = []*plan.VMStatus{
+				{VM: plan.VM{Ref: ref.Ref{ID: vmID, Name: vmName}}, OperatingSystem: detectedOS},
+			}
+		}
+		return &Builder{
+			Context: &plancontext.Context{Migration: migration, Log: builderLog},
+		}
+	}
+
+	vmRef := ref.Ref{ID: vmID, Name: vmName}
+	osLabel := func(os string) string { return fmt.Sprintf(TemplateOSLabel, os) }
+
+	It("labels Windows 2025 guests with win2k25", func() {
+		labels, err := newBuilder("windows2022srvNext_64Guest").TemplateLabels(vmRef)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(labels).To(HaveKeyWithValue(osLabel("win2k25"), "true"))
+	})
+
+	It("labels Windows 2022 guests with win2k22", func() {
+		labels, err := newBuilder("windows2019srvNext_64Guest").TemplateLabels(vmRef)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(labels).To(HaveKeyWithValue(osLabel("win2k22"), "true"))
+	})
+
+	It("maps generic linux guests to the linux label", func() {
+		labels, err := newBuilder("genericLinuxGuest").TemplateLabels(vmRef)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(labels).To(HaveKeyWithValue(osLabel("linux"), "true"))
+	})
+
+	It("falls back to the default linux label for unmapped linux guests", func() {
+		labels, err := newBuilder("someNewLinuxGuest").TemplateLabels(vmRef)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(labels).To(HaveKeyWithValue(osLabel(DefaultLinux), "true"))
+	})
+
+	It("labels unknown guests as unknown", func() {
+		labels, err := newBuilder("otherGuest64").TemplateLabels(vmRef)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(labels).To(HaveKeyWithValue(osLabel(Unknown), "true"))
+	})
+})
