@@ -376,7 +376,7 @@ var _ = Describe("vSphere builder", func() {
 			storageMap := v1beta1.StorageMap{
 				Spec: v1beta1.StorageMapSpec{
 					Provider: testOffloadProviders(),
-					Map: dsMap,
+					Map:      dsMap,
 				},
 			}
 			annotations := map[string]string{"test-annotation": "true"}
@@ -445,7 +445,7 @@ var _ = Describe("vSphere builder", func() {
 			storageMap := v1beta1.StorageMap{
 				Spec: v1beta1.StorageMapSpec{
 					Provider: testOffloadProviders(),
-					Map: dsMap,
+					Map:      dsMap,
 				},
 			}
 			annotations := map[string]string{"test-annotation": "true"}
@@ -677,7 +677,7 @@ var _ = Describe("vSphere builder", func() {
 			storageMap := v1beta1.StorageMap{
 				Spec: v1beta1.StorageMapSpec{
 					Provider: testOffloadProviders(),
-					Map: dsMap,
+					Map:      dsMap,
 				},
 			}
 			builder.Source.Inventory = &mockInventory{
@@ -752,7 +752,7 @@ var _ = Describe("vSphere builder", func() {
 			storageMap := v1beta1.StorageMap{
 				Spec: v1beta1.StorageMapSpec{
 					Provider: testOffloadProviders(),
-					Map: dsMap,
+					Map:      dsMap,
 				},
 			}
 			builder.Source.Inventory = &mockInventory{
