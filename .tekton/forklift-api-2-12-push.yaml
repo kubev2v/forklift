@@ -116,6 +116,10 @@ spec:
         type: string
         default: 'false'
         description: When "true", omit the build history (history timestamps, layer metadata, etc.) from the resulting image.
+      - default: docker
+        description: The format for the resulting image's mediaType. Valid values are oci or docker.
+        name: buildah-format
+        type: string
     results:
       - description: ""
         name: IMAGE_URL
@@ -232,6 +236,8 @@ spec:
               - $(params.build-args-file)
           - name: PREFETCH_ARTIFACT
             value: $(tasks.prefetch-dependencies.results.PREFETCH_ARTIFACT)
+          - name: BUILDAH_FORMAT
+            value: $(params.buildah-format)
         runAfter:
           - prefetch-dependencies
         taskRef:
@@ -245,6 +251,8 @@ spec:
           resolver: bundles
       - name: build-image-index
         params:
+          - name: BUILDAH_FORMAT
+            value: $(params.buildah-format)
           - name: IMAGE
             value: $(params.output-image)
           - name: ALWAYS_BUILD_INDEX

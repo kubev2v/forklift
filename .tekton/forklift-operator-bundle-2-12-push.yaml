@@ -117,6 +117,10 @@ spec:
         type: string
         default: 'false'
         description: When "true", omit the build history (history timestamps, layer metadata, etc.) from the resulting image.
+      - default: docker
+        description: The format for the resulting image's mediaType. Valid values are oci or docker.
+        name: buildah-format
+        type: string
     results:
       - description: ""
         name: IMAGE_URL
@@ -195,6 +199,8 @@ spec:
             workspace: netrc
       - name: build-container
         params:
+          - name: BUILDAH_FORMAT
+            value: $(params.buildah-format)
           - name: IMAGE
             value: $(params.output-image)
           - name: DOCKERFILE
@@ -242,6 +248,8 @@ spec:
           resolver: bundles
       - name: build-image-index
         params:
+          - name: BUILDAH_FORMAT
+            value: $(params.buildah-format)
           - name: IMAGE
             value: $(params.output-image)
           - name: ALWAYS_BUILD_INDEX
