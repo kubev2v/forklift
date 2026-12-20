@@ -11,17 +11,14 @@ import (
 // Redacted is the placeholder substituted for secret values.
 const Redacted = "[REDACTED]"
 
-// Shortest secret value that is redacted verbatim. Replacing shorter
-// strings would also mangle unrelated parts of a message; credentials
-// embedded in a URL are still covered by the userinfo redaction below.
+// Shortest secret value redacted verbatim; shorter strings would mangle
+// unrelated parts of a message.
 const minRedactedValueLen = 4
 
-// Cap for a redacted message so a pathological error cannot carry
-// unbounded data into a user-visible condition.
+// Cap for a redacted message; errors can carry unbounded data.
 const maxRedactedMessageLen = 1024
 
-// nonSensitiveKeys holds secret keys whose values carry no credentials.
-// Skipping them keeps validation messages readable.
+// nonSensitiveKeys are skipped to keep validation messages readable.
 var nonSensitiveKeys = map[string]struct{}{
 	"insecure":           {},
 	"insecureSkipVerify": {},
@@ -30,15 +27,9 @@ var nonSensitiveKeys = map[string]struct{}{
 // userinfoPattern matches the `user[:password]@` part of a URL.
 var userinfoPattern = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)([^/@\s]+)@`)
 
-// RedactSecret redacts the data values of secret from message.
-//
-// Errors reported by provider clients can embed the credentials they were
-// issued with — verbatim, in a URL, or base64-encoded in an HTTP header —
-// and such errors end up in user-visible validation conditions. Every
-// representation of a secret value is replaced with Redacted, URL userinfo
-// is dropped even when it does not match a value verbatim, and the result
-// is capped in length. A nil secret leaves the message (still capped)
-// unchanged.
+// RedactSecret redacts every representation of the secret's values in
+// message — verbatim, base64-encoded, or embedded in a URL — so client
+// errors carrying credentials do not leak into user-visible conditions.
 func RedactSecret(message string, secret *core.Secret) string {
 	if len(message) > maxRedactedMessageLen {
 		message = message[:maxRedactedMessageLen]
