@@ -204,13 +204,15 @@ rules:
   - create
   - delete
   - update
+# The controller writes namespaced RBAC for the identities a migration needs
+# in its target namespace. It must not be able to write cluster-scoped RBAC:
+# that would let a bug in a path driven by user input grant any permission in
+# the cluster to an identity the user controls.
 - apiGroups:
   - rbac.authorization.k8s.io
   resources:
   - roles
   - rolebindings
-  - clusterroles
-  - clusterrolebindings
   verbs:
   - get
   - patch
