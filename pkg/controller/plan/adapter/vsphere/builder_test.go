@@ -2,6 +2,7 @@ package vsphere
 
 import (
 	"context"
+	"encoding/base64"
 
 	v1beta1 "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
 	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/plan"
@@ -133,18 +134,64 @@ var _ = Describe("vSphere builder", func() {
 			// Assert
 			Expect(err).NotTo(HaveOccurred())
 			Expect(errGet).NotTo(HaveOccurred())
-			Expect(underTest.Data).To(HaveLen(6))
+			Expect(underTest.Data).To(HaveLen(4))
 			Expect(underTest.Data).To(HaveKeyWithValue("storagekey", []byte("storageval")))
 			Expect(underTest.Data).To(HaveKeyWithValue("providerkey", []byte("providerval")))
 			Expect(underTest.Data).To(HaveKeyWithValue("GOVMOMI_HOSTNAME", []byte("vcenter.test.example.com")))
 			// The worker takes its rescan lock where it runs, so it never
 			// needs a grant in the namespace Forklift is installed in.
 			Expect(underTest.Data).To(HaveKeyWithValue("HOST_LEASE_NAMESPACE", []byte("test")))
-			Expect(underTest.Data).To(HaveKey("SSH_PRIVATE_KEY"))
-			Expect(underTest.Data).To(HaveKey("SSH_PUBLIC_KEY"))
+			// The vib clone method does not use the provider's SSH key, so the
+			// key is not delivered to the target namespace.
+			Expect(underTest.Data).NotTo(HaveKey("SSH_PRIVATE_KEY"))
+			Expect(underTest.Data).NotTo(HaveKey("SSH_PUBLIC_KEY"))
 			Expect(underTest.OwnerReferences).To(HaveLen(1))
 			Expect(underTest.OwnerReferences[0].Name).To(Equal("test-pvc"))
 		})
+
+		DescribeTable("should only deliver the provider SSH key to the clone method that uses it",
+			func(cloneMethod string, nfsCopy bool, expectKeys bool) {
+				builder := createBuilder(
+					&core.Secret{
+						ObjectMeta: meta.ObjectMeta{Name: "storage-test-secret", Namespace: "test"},
+					},
+					&core.Secret{
+						ObjectMeta: meta.ObjectMeta{Name: "migration-test-secret", Namespace: "test"},
+					},
+					&core.Secret{
+						ObjectMeta: meta.ObjectMeta{Name: "offload-ssh-keys-test-vsphere-provider-private", Namespace: "test"},
+						Data:       map[string][]byte{"private-key": []byte("fake-private-key")},
+					},
+					&core.Secret{
+						ObjectMeta: meta.ObjectMeta{Name: "offload-ssh-keys-test-vsphere-provider-public", Namespace: "test"},
+						Data:       map[string][]byte{"public-key": []byte("fake-public-key")},
+					},
+				)
+				builder.Source.Provider.Spec.Settings = map[string]string{v1beta1.ESXiCloneMethod: cloneMethod}
+
+				pvc := &core.PersistentVolumeClaim{
+					ObjectMeta: meta.ObjectMeta{Name: "test-pvc", Namespace: "test"},
+				}
+				err := builder.mergeSecrets("migration-test-secret", "test", "storage-test-secret", "test", "merged-test-secret", pvc, "", nfsCopy)
+				Expect(err).NotTo(HaveOccurred())
+
+				underTest := core.Secret{}
+				Expect(builder.Destination.Get(context.Background(), client.ObjectKey{
+					Name:      "merged-test-secret",
+					Namespace: "test"}, &underTest)).To(Succeed())
+
+				if expectKeys {
+					Expect(underTest.Data).To(HaveKeyWithValue("SSH_PRIVATE_KEY", []byte(base64.StdEncoding.EncodeToString([]byte("fake-private-key")))))
+					Expect(underTest.Data).To(HaveKey("SSH_PUBLIC_KEY"))
+					return
+				}
+				Expect(underTest.Data).NotTo(HaveKey("SSH_PRIVATE_KEY"))
+				Expect(underTest.Data).NotTo(HaveKey("SSH_PUBLIC_KEY"))
+			},
+			Entry("ssh clone method", v1beta1.ESXiCloneMethodSSH, false, true),
+			Entry("vib clone method", v1beta1.ESXiCloneMethodVIB, false, false),
+			Entry("nfs copy ignores the clone method", v1beta1.ESXiCloneMethodSSH, true, false),
+		)
 		It("should set default access mode to ReadWriteMany for block volumes", func() {
 			// Setup
 			builder := createBuilder(
