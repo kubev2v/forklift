@@ -354,6 +354,18 @@ func (r *StorageMap) FindStorageByName(storageName string) (pair StoragePair, fo
 	return
 }
 
+// AnnAuthorizedStorageMapVersion records the storage map identity and
+// resourceVersion a Migration was authorized against for copy offload. The
+// migration mutator stamps it, the controller refuses to copy credentials
+// when the live map no longer matches.
+const AnnAuthorizedStorageMapVersion = "forklift.konveyor.io/authorized-storage-map-version"
+
+// AuthorizedStorageMapVersion is the annotation value for the map version
+// that was authorized for offload credential delivery.
+func AuthorizedStorageMapVersion(m *StorageMap) string {
+	return m.Namespace + "/" + m.Name + ":" + m.ResourceVersion
+}
+
 // IsUsingOffloadPlugin is true when any entry of the map configures storage
 // copy offload.
 func (r *StorageMap) IsUsingOffloadPlugin() bool {
