@@ -648,6 +648,55 @@ func (c *controller) syncPvc(ctx context.Context, key, pvcNamespace, pvcName str
 				}
 			}
 
+			// The vSphere xcopy worker copies onto the volume behind the
+			// prime claim, and is told which volume that is rather than
+			// reading the PersistentVolume itself. That keeps its
+			// ServiceAccount, which lives in a namespace the migrating user
+			// controls, free of the cluster-scoped permission a
+			// PersistentVolume read would need. The claim therefore has to be
+			// provisioned before the pod starts, so for this kind the order
+			// is prime claim, then worker.
+			if c.gk.Kind == api.VSphereXcopyVolumePopulatorKind {
+				if pvcPrime == nil {
+					err = c.createPrimePvc(ctx, pvc, populatorNamespace, pvcPrimeName, waitForFirstConsumer, nodeName)
+					if err != nil {
+						return err
+					}
+					// We'll get called again later when the claim is provisioned.
+					return nil
+				}
+				var volumeArgs []string
+				volumeArgs, err = c.targetVolumeArgs(ctx, key, pvcPrime)
+				if err != nil {
+					c.recorder.Eventf(pvc, corev1.EventTypeWarning, reasonPodCreationError, "Cannot start the populator: %s", err)
+					return err
+				}
+				if volumeArgs == nil {
+					// WaitForFirstConsumer classes often need a scheduled
+					// consumer before the claim binds. The worker cannot be
+					// that consumer because it needs --pv-* args from the
+					// bound volume. A short-lived binder pod fills the gap.
+					if waitForFirstConsumer {
+						if err = c.ensureXcopyBinder(ctx, key, pvc, populatorNamespace, pvcPrimeName, nodeName, rawBlock); err != nil {
+							return err
+						}
+					}
+					// We'll get called again later when the claim is bound.
+					return nil
+				}
+				// Free the RWO volume for the worker. If the binder is still
+				// terminating, wait for the next reconcile before creating it.
+				if err = c.deleteXcopyBinder(ctx, populatorNamespace, pvcPrimeName); err != nil {
+					return err
+				}
+				if _, getErr := c.podLister.Pods(populatorNamespace).Get(xcopyBinderName(pvcPrimeName)); getErr == nil {
+					return nil
+				} else if !errors.IsNotFound(getErr) {
+					return getErr
+				}
+				args = append(args, volumeArgs...)
+			}
+
 			transferNetwork, found, err := unstructured.NestedStringMap(crInstance.Object, "spec", "transferNetwork")
 			if err != nil {
 				return err
@@ -752,41 +801,8 @@ func (c *controller) syncPvc(ctx context.Context, key, pvcNamespace, pvcName str
 
 			// If PVC' doesn't exist yet, create it
 			if pvcPrime == nil {
-				pvcPrimeLabels := make(map[string]string)
-				for _, key := range []string{"migration", "plan", "vmID", labelTemplateNAA} {
-					if val, ok := pvc.Labels[key]; ok {
-						pvcPrimeLabels[key] = val
-					}
-				}
-				pvcPrime = &corev1.PersistentVolumeClaim{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      pvcPrimeName,
-						Namespace: populatorNamespace,
-						Labels:    pvcPrimeLabels,
-						OwnerReferences: []metav1.OwnerReference{
-							{
-								APIVersion: "v1",
-								Kind:       "PersistentVolumeClaim",
-								Name:       pvc.Name,
-								UID:        pvc.UID,
-							},
-						},
-					},
-					Spec: corev1.PersistentVolumeClaimSpec{
-						AccessModes:      pvc.Spec.AccessModes,
-						Resources:        pvc.Spec.Resources,
-						StorageClassName: pvc.Spec.StorageClassName,
-						VolumeMode:       pvc.Spec.VolumeMode,
-					},
-				}
-				if waitForFirstConsumer {
-					pvcPrime.Annotations = map[string]string{
-						annSelectedNode: nodeName,
-					}
-				}
-				_, err = c.kubeClient.CoreV1().PersistentVolumeClaims(populatorNamespace).Create(ctx, pvcPrime, metav1.CreateOptions{})
+				err = c.createPrimePvc(ctx, pvc, populatorNamespace, pvcPrimeName, waitForFirstConsumer, nodeName)
 				if err != nil {
-					c.recorder.Eventf(pvc, corev1.EventTypeWarning, reasonPVCCreationError, "Failed to create populator PVC: %s", err)
 					return err
 				}
 			}
@@ -1169,6 +1185,182 @@ func extractLabel(line, labelName string) string {
 		return m[1]
 	}
 	return ""
+}
+
+// createPrimePvc creates the claim the populator pod writes into, mirroring
+// the storage request of the target claim.
+func (c *controller) createPrimePvc(ctx context.Context, pvc *corev1.PersistentVolumeClaim, namespace, name string, waitForFirstConsumer bool, nodeName string) (err error) {
+	labels := make(map[string]string)
+	for _, key := range []string{"migration", "plan", "vmID", labelTemplateNAA} {
+		if val, ok := pvc.Labels[key]; ok {
+			labels[key] = val
+		}
+	}
+	pvcPrime := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      name,
+			Namespace: namespace,
+			Labels:    labels,
+			OwnerReferences: []metav1.OwnerReference{
+				{
+					APIVersion: "v1",
+					Kind:       "PersistentVolumeClaim",
+					Name:       pvc.Name,
+					UID:        pvc.UID,
+				},
+			},
+		},
+		Spec: corev1.PersistentVolumeClaimSpec{
+			AccessModes:      pvc.Spec.AccessModes,
+			Resources:        pvc.Spec.Resources,
+			StorageClassName: pvc.Spec.StorageClassName,
+			VolumeMode:       pvc.Spec.VolumeMode,
+		},
+	}
+	// The provisioner watches this annotation to provision a volume for a
+	// storage class that would otherwise wait for a consuming pod.
+	if waitForFirstConsumer {
+		pvcPrime.Annotations = map[string]string{
+			annSelectedNode: nodeName,
+		}
+	}
+
+	_, err = c.kubeClient.CoreV1().PersistentVolumeClaims(namespace).Create(ctx, pvcPrime, metav1.CreateOptions{})
+	if err != nil {
+		c.recorder.Eventf(pvc, corev1.EventTypeWarning, reasonPVCCreationError, "Failed to create populator PVC: %s", err)
+	}
+
+	return
+}
+
+// xcopyBinderImage is a no-op container used only to schedule a consumer so
+// WaitForFirstConsumer storage classes can provision the prime claim before
+// the worker starts with --pv-* args.
+const xcopyBinderImage = "registry.k8s.io/pause:3.9"
+
+func xcopyBinderName(pvcPrimeName string) string {
+	return pvcPrimeName + "-bind"
+}
+
+// ensureXcopyBinder creates a short-lived pod that mounts the unbound prime
+// claim so a WaitForFirstConsumer provisioner can bind it. The binder is
+// removed once targetVolumeArgs succeeds, before the worker is created.
+func (c *controller) ensureXcopyBinder(ctx context.Context, key string, pvc *corev1.PersistentVolumeClaim, namespace, pvcPrimeName, nodeName string, rawBlock bool) error {
+	binderName := xcopyBinderName(pvcPrimeName)
+	c.addNotification(key, "pod", namespace, binderName)
+	_, err := c.podLister.Pods(namespace).Get(binderName)
+	if err == nil {
+		return nil
+	}
+	if !errors.IsNotFound(err) {
+		return err
+	}
+
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      binderName,
+			Namespace: namespace,
+			OwnerReferences: []metav1.OwnerReference{
+				{
+					APIVersion: "v1",
+					Kind:       "PersistentVolumeClaim",
+					Name:       pvc.Name,
+					UID:        pvc.UID,
+				},
+			},
+		},
+		Spec: corev1.PodSpec{
+			RestartPolicy: corev1.RestartPolicyNever,
+			NodeName:      nodeName,
+			Volumes: []corev1.Volume{{
+				Name: populatorPodVolumeName,
+				VolumeSource: corev1.VolumeSource{
+					PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
+						ClaimName: pvcPrimeName,
+					},
+				},
+			}},
+			Containers: []corev1.Container{{
+				Name:  "bind",
+				Image: xcopyBinderImage,
+			}},
+		},
+	}
+	con := &pod.Spec.Containers[0]
+	if rawBlock {
+		con.VolumeDevices = []corev1.VolumeDevice{{
+			Name:       populatorPodVolumeName,
+			DevicePath: c.devicePath,
+		}}
+	} else {
+		con.VolumeMounts = []corev1.VolumeMount{{
+			Name:      populatorPodVolumeName,
+			MountPath: c.mountPath,
+		}}
+	}
+
+	_, err = c.kubeClient.CoreV1().Pods(namespace).Create(ctx, pod, metav1.CreateOptions{})
+	if err != nil && !errors.IsAlreadyExists(err) {
+		c.recorder.Eventf(pvc, corev1.EventTypeWarning, reasonPodCreationError, "Failed to create binder pod for WaitForFirstConsumer: %s", err)
+		return err
+	}
+	klog.V(2).Infof("Created binder pod %s/%s for unbound prime claim %s", namespace, binderName, pvcPrimeName)
+	return nil
+}
+
+func (c *controller) deleteXcopyBinder(ctx context.Context, namespace, pvcPrimeName string) error {
+	err := c.kubeClient.CoreV1().Pods(namespace).Delete(ctx, xcopyBinderName(pvcPrimeName), metav1.DeleteOptions{})
+	if err != nil && !errors.IsNotFound(err) {
+		return err
+	}
+	return nil
+}
+
+// targetVolumeArgs returns the arguments that tell the worker which volume to
+// copy onto. A nil result with a nil error means the prime claim is not bound
+// yet and the caller is notified again when it binds.
+func (c *controller) targetVolumeArgs(ctx context.Context, key string, pvcPrime *corev1.PersistentVolumeClaim) (args []string, err error) {
+	if pvcPrime.Spec.VolumeName == "" {
+		return
+	}
+
+	c.addNotification(key, "pv", "", pvcPrime.Spec.VolumeName)
+	pv, err := c.kubeClient.CoreV1().PersistentVolumes().Get(ctx, pvcPrime.Spec.VolumeName, metav1.GetOptions{})
+	if errors.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	// The worker is trusted to copy onto whatever it is handed, so confirm
+	// here that the volume really is the one backing the prime claim.
+	claimRef := pv.Spec.ClaimRef
+	if claimRef == nil || claimRef.Namespace != pvcPrime.Namespace || claimRef.Name != pvcPrime.Name || claimRef.UID != pvcPrime.UID {
+		return nil, fmt.Errorf("volume %s is not bound to the populator claim %s/%s", pv.Name, pvcPrime.Namespace, pvcPrime.Name)
+	}
+	if pv.Spec.CSI == nil || pv.Spec.CSI.VolumeHandle == "" {
+		return nil, fmt.Errorf("volume %s behind the populator claim %s/%s has no CSI volume handle", pv.Name, pvcPrime.Namespace, pvcPrime.Name)
+	}
+
+	// A nil attributes map marshals to the JSON literal null, which the
+	// worker treats as a failed empty object. Normalize to {}.
+	attrMap := pv.Spec.CSI.VolumeAttributes
+	if attrMap == nil {
+		attrMap = map[string]string{}
+	}
+	attributes, err := json.Marshal(attrMap)
+	if err != nil {
+		return nil, err
+	}
+
+	args = []string{
+		"--pv-name=" + pv.Name,
+		"--pv-volume-handle=" + pv.Spec.CSI.VolumeHandle,
+		"--pv-volume-attributes=" + string(attributes),
+	}
+
+	return
 }
 
 func updatePopulatorProgress(progress int64, cr *unstructured.Unstructured) error {

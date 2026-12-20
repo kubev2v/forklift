@@ -14186,8 +14186,6 @@ rules:
   resources:
   - roles
   - rolebindings
-  - clusterroles
-  - clusterrolebindings
   verbs:
   - get
   - patch
@@ -14641,6 +14639,28 @@ rules:
   - networkpolicies
   verbs:
   - '*'
+- apiGroups:
+  - rbac.authorization.k8s.io
+  resourceNames:
+  - populator-pv-reader
+  - populator-pv-reader-binding
+  resources:
+  - clusterroles
+  - clusterrolebindings
+  verbs:
+  - get
+  - delete
+- apiGroups:
+  - rbac.authorization.k8s.io
+  resourceNames:
+  - populator-lease-reader
+  - populator-lease-reader-binding
+  resources:
+  - roles
+  - rolebindings
+  verbs:
+  - get
+  - delete
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
