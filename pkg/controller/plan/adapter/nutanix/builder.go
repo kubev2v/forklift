@@ -351,7 +351,9 @@ func (r *Builder) VirtualMachine(vmRef ref.Ref, object *cnv.VirtualMachineSpec, 
 	r.mapFirmware(vm, object)
 	r.mapInput(object)
 	r.mapTpm(object)
-	r.mapNetworks(vm, object)
+	if err := r.mapNetworks(vm, object); err != nil {
+		return err
+	}
 	r.mapCPU(vmRef, vm, object, usesInstanceType)
 	r.mapMemory(vm, object, usesInstanceType)
 
@@ -517,12 +519,21 @@ func (r *Builder) mapInput(object *cnv.VirtualMachineSpec) {
 	}
 }
 
-func (r *Builder) mapNetworks(vm *model.VM, object *cnv.VirtualMachineSpec) {
+func (r *Builder) mapNetworks(vm *model.VM, object *cnv.VirtualMachineSpec) error {
 	var kNetworks []cnv.Network
 	var kInterfaces []cnv.Interface
 
 	numNetworks := 0
 	pool := planbase.NewNADPool()
+
+	srcMACs := make([]string, len(vm.NICs))
+	for i, nic := range vm.NICs {
+		srcMACs[i] = nic.MACAddress
+	}
+	macRemap, err := planbase.MacRemapForPlan(r.Plan, r.Destination.Inventory, planbase.FirstNonEmpty(vm.UUID, vm.ID), vm.ID, srcMACs)
+	if err != nil {
+		return err
+	}
 
 	for _, nic := range vm.NICs {
 		nicRef := ref.Ref{ID: nic.SubnetUUID}
@@ -538,9 +549,13 @@ func (r *Builder) mapNetworks(vm *model.VM, object *cnv.VirtualMachineSpec) {
 		numNetworks++
 
 		kNetwork := cnv.Network{Name: networkName}
+		mac := nic.MACAddress
+		if r.Plan.Spec.RegenerateNicMacAddress {
+			mac = planbase.RemappedMAC(nic.MACAddress, macRemap)
+		}
 		kInterface := cnv.Interface{
 			Name:       networkName,
-			MacAddress: nic.MACAddress,
+			MacAddress: mac,
 		}
 
 		switch mapped.Destination.Type {
@@ -562,6 +577,7 @@ func (r *Builder) mapNetworks(vm *model.VM, object *cnv.VirtualMachineSpec) {
 
 	object.Template.Spec.Networks = kNetworks
 	object.Template.Spec.Domain.Devices.Interfaces = kInterfaces
+	return nil
 }
 
 func (r *Builder) mapCPU(vmRef ref.Ref, vm *model.VM, object *cnv.VirtualMachineSpec, usesInstanceType bool) {
@@ -1140,6 +1156,16 @@ func (r *Builder) PodEnvironment(vmRef ref.Ref, _ *core.Secret) (env []core.EnvV
 	}
 	if staticIPs != "" {
 		env = append(env, core.EnvVar{Name: "V2V_staticIPs", Value: staticIPs})
+	}
+	srcMACs := make([]string, len(vm.NICs))
+	for i, nic := range vm.NICs {
+		srcMACs[i] = nic.MACAddress
+	}
+	if remap, remapErr := planbase.MacRemapForPlan(r.Plan, r.Destination.Inventory, planbase.FirstNonEmpty(vm.UUID, vm.ID), vm.ID, srcMACs); remapErr != nil {
+		err = remapErr
+		return
+	} else {
+		env = planbase.AppendMacRemapEnv(env, remap)
 	}
 
 	return

@@ -328,6 +328,12 @@ func (r *Builder) PodEnvironment(vmRef ref.Ref, sourceSecret *core.Secret) (env 
 		}
 		env = append(env, core.EnvVar{Name: "V2V_staticIPs", Value: macsToIps})
 	}
+	if remap, remapErr := planbase.MacRemapForPlan(r.Plan, r.Destination.Inventory, planbase.FirstNonEmpty(vm.UUID, vm.ID), vm.ID, macs); remapErr != nil {
+		err = remapErr
+		return
+	} else {
+		env = planbase.AppendMacRemapEnv(env, remap)
+	}
 
 	// Only collect Pod-network MACs for masquerade interfaces on IPv6-enabled
 	// clusters. UDN namespaces use l2bridge (not masquerade) and IPv4-only
@@ -1088,6 +1094,15 @@ func (r *Builder) mapNetworks(vm *model.VM, object *cnv.VirtualMachineSpec) (err
 		return
 	}
 
+	srcMACs := make([]string, len(vm.NICs))
+	for i, nic := range vm.NICs {
+		srcMACs[i] = nic.MAC
+	}
+	macRemap, err := planbase.MacRemapForPlan(r.Plan, r.Destination.Inventory, planbase.FirstNonEmpty(vm.UUID, vm.ID), vm.ID, srcMACs)
+	if err != nil {
+		return
+	}
+
 	for i, nic := range vm.NICs {
 		pair, allocated := planbase.AllocateNetwork(pool, pairsBySource[nicKeys[i]])
 		var mapped *api.NetworkPair
@@ -1119,7 +1134,9 @@ func (r *Builder) mapNetworks(vm *model.VM, object *cnv.VirtualMachineSpec) (err
 			Model: interfaceModel,
 		}
 
-		if !r.Plan.Spec.SkipNicMacAddress && (!hasUDN || settings.Settings.UdnSupportsMac) {
+		if r.Plan.Spec.RegenerateNicMacAddress {
+			kInterface.MacAddress = planbase.RemappedMAC(nic.MAC, macRemap)
+		} else if !r.Plan.Spec.SkipNicMacAddress && (!hasUDN || settings.Settings.UdnSupportsMac) {
 			kInterface.MacAddress = nic.MAC
 		}
 

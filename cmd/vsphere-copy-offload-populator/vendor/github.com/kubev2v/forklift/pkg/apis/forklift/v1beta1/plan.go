@@ -153,8 +153,16 @@ type PlanSpec struct {
 	// - false (default): copy the source MAC when one is available and the
 	//   destination network allows it
 	// - true: do not set macAddress. KubeVirt assigns a MAC
+	// Mutually exclusive with regenerateNicMacAddress.
 	// +optional
 	SkipNicMacAddress bool `json:"skipNicMacAddress,omitempty"`
+	// RegenerateNicMacAddress, when true, makes MTV generate a new LAA MAC per
+	// NIC before conversion, pin it on the target VM, and remap static-IP /
+	// guest NIC config from the source MAC to the new MAC.
+	// Mutually exclusive with skipNicMacAddress.
+	// Supported for providers that preserve source NIC MACs / static IPs.
+	// +optional
+	RegenerateNicMacAddress bool `json:"regenerateNicMacAddress,omitempty"`
 	// SkipNicPciAddress controls whether the source NIC PCI address is copied
 	// onto the target VM interface.
 	// Only applicable to vSphere sources. Ignored for other providers (EC2, Hyper-V, oVirt, OpenStack).
@@ -565,18 +573,28 @@ func (p *Plan) HasNetAppShiftDestination() bool {
 	return p.Status.NetAppShiftDestination
 }
 
+// DestinationHasUdnNetwork reports whether the target namespace is a primary UDN.
+// Lookup errors are treated as non-UDN (false). Prefer DestinationHasUdnNetworkErr
+// when the caller must distinguish errors from a definitive non-UDN result.
 func (r *Plan) DestinationHasUdnNetwork(client k8sclient.Client) bool {
+	has, _ := r.DestinationHasUdnNetworkErr(client)
+	return has
+}
+
+// DestinationHasUdnNetworkErr is like DestinationHasUdnNetwork but propagates
+// namespace/NAD lookup errors instead of treating them as non-UDN.
+func (r *Plan) DestinationHasUdnNetworkErr(client k8sclient.Client) (bool, error) {
 	key := k8sclient.ObjectKey{
 		Name: r.Spec.TargetNamespace,
 	}
 	namespace := &core.Namespace{}
 	err := client.Get(context.TODO(), key, namespace)
 	if err != nil {
-		return false
+		return false, err
 	}
 	_, hasUdnLabel := namespace.Labels[namespaceLabelPrimaryUDN]
 	if !hasUdnLabel {
-		return false
+		return false, nil
 	}
 
 	nadList := &k8snet.NetworkAttachmentDefinitionList{}
@@ -587,13 +605,10 @@ func (r *Plan) DestinationHasUdnNetwork(client k8sclient.Client) bool {
 
 	err = client.List(context.TODO(), nadList, listOpts...)
 	if err != nil {
-		return false
+		return false, err
 	}
 
-	if len(nadList.Items) > 0 {
-		return true
-	}
-	return false
+	return len(nadList.Items) > 0, nil
 }
 
 // +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
