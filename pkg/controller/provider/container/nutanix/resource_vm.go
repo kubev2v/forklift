@@ -7,6 +7,9 @@ import (
 	libclient "github.com/kubev2v/forklift/pkg/lib/client/nutanix"
 )
 
+// vmPowerStateOn is the v3 power_state of a running VM.
+const vmPowerStateOn = "ON"
+
 // vmEntity is a v3 VM wire entity mapped into inventory.
 type vmEntity libclient.VM
 
@@ -73,6 +76,35 @@ func (e *vmEntity) ApplyTo(m *model.VM) {
 	m.NICs = applyNICs(resources.NICList)
 	m.Disks = applyDisks(resources.DiskList)
 	mergeGuestTools(e.Spec.Resources.GuestTools, e.Status.Resources.GuestTools, m)
+}
+
+// keepLastKnownIPs copies IP addresses from the previous inventory record to
+// NICs that report none while the VM is not running. Prism stops reporting
+// addresses learned from guest traffic once a VM is powered off, but a cold
+// migration builds the conversion pod after powering the VM off and needs
+// them to match each NIC to its DHCP lease or static configuration in the
+// guest. Any state other than ON counts as not running, so addresses dropped
+// during a shutdown are kept too. Addresses reported for a running VM always
+// replace the previous ones.
+func keepLastKnownIPs(m *model.VM, previous *model.VM) {
+	if m.PowerState == vmPowerStateOn {
+		return
+	}
+	previousIPs := make(map[string][]string, len(previous.NICs))
+	for _, nic := range previous.NICs {
+		if len(nic.IPAddresses) > 0 {
+			previousIPs[nic.MACAddress] = nic.IPAddresses
+		}
+	}
+	for i := range m.NICs {
+		nic := &m.NICs[i]
+		if len(nic.IPAddresses) > 0 {
+			continue
+		}
+		if ips, found := previousIPs[nic.MACAddress]; found {
+			nic.IPAddresses = ips
+		}
+	}
 }
 
 func applySerialPorts(ports []libclient.VMSerialPort) []model.SerialPort {

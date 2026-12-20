@@ -89,8 +89,9 @@ func (r *Validator) StaticIPs(vmRef ref.Ref) (bool, error) {
 	if err := r.Source.Inventory.Find(vm, vmRef); err != nil {
 		return false, liberr.Wrap(err, "vm", vmRef.String())
 	}
+	modes := nicIPModes(vm, r.Context)
 	for _, nic := range vm.NICs {
-		if !nicPreservesStaticIP(nic, r.Context) {
+		if modes[nic.MACAddress] != api.NetworkIPModePreserve {
 			continue
 		}
 		if len(nic.StaticIPConfigs) > 0 {

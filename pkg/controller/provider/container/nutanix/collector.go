@@ -2,6 +2,7 @@ package nutanix
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	liburl "net/url"
 	libpath "path"
@@ -594,6 +595,13 @@ func (r *Collector) vms() (err error) {
 		m := &model.VM{}
 		entity.ApplyTo(m)
 		enrichVM(m, storageNames, networkNames, clusterNames, hostNames)
+		previous := &model.VM{Base: model.Base{ID: m.ID}}
+		if getErr := tx.Get(previous); getErr == nil {
+			keepLastKnownIPs(m, previous)
+		} else if !errors.Is(getErr, libmodel.NotFound) {
+			err = getErr
+			return
+		}
 		current[m.ID] = true
 		err = tx.Insert(m)
 		if err != nil {
