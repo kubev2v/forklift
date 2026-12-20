@@ -179,7 +179,7 @@ var _ = Describe("Plan offload storage map", func() {
 		})
 	}
 
-	It("admits a plan whose author can read the offload map", func() {
+	It("admits a plan whose author can read the offload map and its secrets", func() {
 		c := reviewClient(nil, storedMap(nil))
 		Expect(validate(c, planFor("shared", "openshift-mtv"))).To(Succeed())
 	})
@@ -188,6 +188,12 @@ var _ = Describe("Plan offload storage map", func() {
 		c := reviewClient([]string{"storagemaps/shared"}, storedMap(nil))
 		Expect(validate(c, planFor("shared", "openshift-mtv"))).To(
 			MatchError(ContainSubstring("storagemaps/shared")))
+	})
+
+	It("rejects a plan whose author can read the map but not an offload secret", func() {
+		c := reviewClient([]string{"secrets/array-creds"}, storedMap(nil))
+		Expect(validate(c, planFor("shared", "openshift-mtv"))).To(
+			MatchError(ContainSubstring("secrets/array-creds")))
 	})
 
 	It("rejects a plan that pairs an offload map with a different source provider", func() {

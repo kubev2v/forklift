@@ -652,8 +652,27 @@ func (c *controller) syncPvc(ctx context.Context, key, pvcNamespace, pvcName str
 					return err
 				}
 				if volumeArgs == nil {
+					// WaitForFirstConsumer classes often need a scheduled
+					// consumer before the claim binds. The worker cannot be
+					// that consumer because it needs --pv-* args from the
+					// bound volume. A short-lived binder pod fills the gap.
+					if waitForFirstConsumer {
+						if err = c.ensureXcopyBinder(ctx, key, pvc, populatorNamespace, pvcPrimeName, nodeName, rawBlock); err != nil {
+							return err
+						}
+					}
 					// We'll get called again later when the claim is bound.
 					return nil
+				}
+				// Free the RWO volume for the worker. If the binder is still
+				// terminating, wait for the next reconcile before creating it.
+				if err = c.deleteXcopyBinder(ctx, populatorNamespace, pvcPrimeName); err != nil {
+					return err
+				}
+				if _, getErr := c.podLister.Pods(populatorNamespace).Get(xcopyBinderName(pvcPrimeName)); getErr == nil {
+					return nil
+				} else if !errors.IsNotFound(getErr) {
+					return getErr
 				}
 				args = append(args, volumeArgs...)
 			}
@@ -1171,6 +1190,89 @@ func (c *controller) createPrimePvc(ctx context.Context, pvc *corev1.PersistentV
 	}
 
 	return
+}
+
+// xcopyBinderImage is a no-op container used only to schedule a consumer so
+// WaitForFirstConsumer storage classes can provision the prime claim before
+// the worker starts with --pv-* args.
+const xcopyBinderImage = "registry.k8s.io/pause:3.9"
+
+func xcopyBinderName(pvcPrimeName string) string {
+	return pvcPrimeName + "-bind"
+}
+
+// ensureXcopyBinder creates a short-lived pod that mounts the unbound prime
+// claim so a WaitForFirstConsumer provisioner can bind it. The binder is
+// removed once targetVolumeArgs succeeds, before the worker is created.
+func (c *controller) ensureXcopyBinder(ctx context.Context, key string, pvc *corev1.PersistentVolumeClaim, namespace, pvcPrimeName, nodeName string, rawBlock bool) error {
+	binderName := xcopyBinderName(pvcPrimeName)
+	c.addNotification(key, "pod", namespace, binderName)
+	_, err := c.podLister.Pods(namespace).Get(binderName)
+	if err == nil {
+		return nil
+	}
+	if !errors.IsNotFound(err) {
+		return err
+	}
+
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      binderName,
+			Namespace: namespace,
+			OwnerReferences: []metav1.OwnerReference{
+				{
+					APIVersion: "v1",
+					Kind:       "PersistentVolumeClaim",
+					Name:       pvc.Name,
+					UID:        pvc.UID,
+				},
+			},
+		},
+		Spec: corev1.PodSpec{
+			RestartPolicy: corev1.RestartPolicyNever,
+			NodeName:      nodeName,
+			Volumes: []corev1.Volume{{
+				Name: populatorPodVolumeName,
+				VolumeSource: corev1.VolumeSource{
+					PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
+						ClaimName: pvcPrimeName,
+					},
+				},
+			}},
+			Containers: []corev1.Container{{
+				Name:  "bind",
+				Image: xcopyBinderImage,
+			}},
+		},
+	}
+	con := &pod.Spec.Containers[0]
+	if rawBlock {
+		con.VolumeDevices = []corev1.VolumeDevice{{
+			Name:       populatorPodVolumeName,
+			DevicePath: c.devicePath,
+		}}
+	} else {
+		con.VolumeMounts = []corev1.VolumeMount{{
+			Name:      populatorPodVolumeName,
+			MountPath: c.mountPath,
+		}}
+	}
+
+	_, err = c.kubeClient.CoreV1().Pods(namespace).Create(ctx, pod, metav1.CreateOptions{})
+	if err != nil && !errors.IsAlreadyExists(err) {
+		c.recorder.Eventf(pvc, corev1.EventTypeWarning, reasonPodCreationError, "Failed to create binder pod for WaitForFirstConsumer: %s", err)
+		return err
+	}
+	klog.V(2).Infof("Created binder pod %s/%s for unbound prime claim %s", namespace, binderName, pvcPrimeName)
+	return nil
+}
+
+func (c *controller) deleteXcopyBinder(ctx context.Context, namespace, pvcPrimeName string) error {
+	err := c.kubeClient.CoreV1().Pods(namespace).Delete(ctx, xcopyBinderName(pvcPrimeName), metav1.DeleteOptions{})
+	if err != nil && !errors.IsNotFound(err) {
+		return err
+	}
+	return nil
 }
 
 // targetVolumeArgs returns the arguments that tell the worker which volume to

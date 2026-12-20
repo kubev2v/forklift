@@ -89,13 +89,15 @@ func (admitter *PlanAdmitter) validateStorage() error {
 //
 // Running a plan whose map offloads copies the credentials the map names into
 // the plan's target namespace, so referencing a map has to be as privileged as
-// reading it. The provider pair has to agree because the builder resolves the
-// offload secretRef in the namespace of the *plan's* source provider: a plan
-// that pairs a map admitted against one provider's namespace with a source
-// provider in another would read a Secret nobody was authorized for.
+// reading it and the offload secrets it names. The provider pair has to agree
+// because the builder resolves the offload secretRef in the namespace of the
+// *plan's* source provider: a plan that pairs a map admitted against one
+// provider's namespace with a source provider in another would read a Secret
+// nobody was authorized for.
 //
-// The access review is independent of whether the map exists yet, so a plan
-// cannot be admitted ahead of the map it will later use.
+// The storage-map access review is independent of whether the map exists yet,
+// so a plan cannot be admitted ahead of the map it will later use. Offload
+// secret reviews run only once the map is present and configures offload.
 func (admitter *PlanAdmitter) validateStorageMapAccess(ar *admissionv1.AdmissionReview) error {
 	mapRef := admitter.plan.Spec.Map.Storage
 	if !libref.RefSet(&mapRef) {
@@ -139,6 +141,12 @@ func (admitter *PlanAdmitter) validateStorageMapAccess(ar *admissionv1.Admission
 		!sameReference(pair.Destination, admitter.plan.Spec.Provider.Destination) {
 		err = liberr.New("the storage map configures copy offload for a different provider pair than the plan")
 		log.Error(err, "Storage map and plan disagree on the providers", "storageMap", mapRef.Name)
+		return err
+	}
+
+	err = authorizeOffloadCredentials(ar.Request, admitter.Client, &storageMap)
+	if err != nil {
+		log.Error(err, "Plan author cannot read the offload credentials the storage map names", "storageMap", mapRef.Name)
 		return err
 	}
 

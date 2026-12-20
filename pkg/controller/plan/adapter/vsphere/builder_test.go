@@ -6,6 +6,7 @@ import (
 
 	v1beta1 "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
 	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/plan"
+	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/provider"
 	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/ref"
 	planbase "github.com/kubev2v/forklift/pkg/controller/plan/adapter/base"
 	plancontext "github.com/kubev2v/forklift/pkg/controller/plan/context"
@@ -164,6 +165,65 @@ var _ = Describe("vSphere builder", func() {
 			Entry("nfs copy ignores the clone method", v1beta1.ESXiCloneMethodSSH, true, false),
 		)
 
+		It("should refuse PopulatorVolumes when the storage map providers disagree with the plan", func() {
+			builder := createBuilder(
+				&core.Secret{
+					ObjectMeta: meta.ObjectMeta{Name: "test-secret", Namespace: "test"},
+					Data:       map[string][]byte{"foo": []byte("bar")},
+				},
+			)
+			builder.Source.Inventory = &mockInventory{
+				ds: model.Datastore{Resource: model.Resource{ID: "ds-1"}},
+				vm: model.VM{VM1: model.VM1{
+					VM0:   model.VM0{ID: "test-vm-id", Name: "test"},
+					Disks: []vsphere.Disk{{Datastore: vsphere.Ref{ID: "ds-1"}, File: "[ds] a.vmdk", Bus: vsphere.SCSI, Capacity: 1 << 30, Key: 2000}},
+				}},
+			}
+			builder.Map.Storage = &v1beta1.StorageMap{
+				Spec: v1beta1.StorageMapSpec{
+					Provider: provider.Pair{
+						Source:      core.ObjectReference{Name: "other-vsphere", Namespace: "other"},
+						Destination: core.ObjectReference{Name: "test-openshift", Namespace: "test"},
+					},
+					Map: []v1beta1.StoragePair{{
+						Source:      ref.Ref{ID: "ds-1"},
+						Destination: v1beta1.DestinationStorage{StorageClass: "test-sc"},
+						OffloadPlugin: &v1beta1.OffloadPlugin{
+							VSphereXcopyPluginConfig: &v1beta1.VSphereXcopyPluginConfig{
+								StorageVendorProduct: "test-vendor",
+								SecretRef:            "test-secret",
+							},
+						},
+					}},
+				},
+			}
+			_, err := builder.PopulatorVolumes(ref.Ref{ID: "test-vm-id"}, nil, "test-secret")
+			Expect(err).To(MatchError(ContainSubstring("different provider pair")))
+		})
+
+		It("should add lease verbs to an existing populator role on upgrade", func() {
+			builder := createBuilder(
+				&rbacv1.Role{
+					ObjectMeta: meta.ObjectMeta{Name: "populator-pvc-reader", Namespace: "test"},
+					Rules: []rbacv1.PolicyRule{{
+						APIGroups: []string{""},
+						Resources: []string{"persistentvolumeclaims"},
+						Verbs:     []string{"get", "list", "watch"},
+					}},
+				},
+			)
+			Expect(builder.ensurePopulatorServiceAccount("test")).To(Succeed())
+
+			role := &rbacv1.Role{}
+			Expect(builder.Destination.Get(context.Background(), client.ObjectKey{
+				Name: "populator-pvc-reader", Namespace: "test"}, role)).To(Succeed())
+			Expect(role.Rules).To(ContainElement(rbacv1.PolicyRule{
+				APIGroups: []string{"coordination.k8s.io"},
+				Resources: []string{"leases"},
+				Verbs:     []string{"get", "list", "watch", "create", "update", "patch"},
+			}))
+		})
+
 		It("should strip leftover SSH keys when updating a disk secret for vib", func() {
 			builder := createBuilder(
 				&core.Secret{
@@ -247,6 +307,7 @@ var _ = Describe("vSphere builder", func() {
 			}
 			storageMap := v1beta1.StorageMap{
 				Spec: v1beta1.StorageMapSpec{
+					Provider: testOffloadProviders(),
 					Map: dsMap,
 				},
 			}
@@ -388,6 +449,7 @@ var _ = Describe("vSphere builder", func() {
 			}
 			storageMap := v1beta1.StorageMap{
 				Spec: v1beta1.StorageMapSpec{
+					Provider: testOffloadProviders(),
 					Map: dsMap,
 				},
 			}
@@ -415,6 +477,122 @@ var _ = Describe("vSphere builder", func() {
 			Expect(pvc.Spec.DataSourceRef.APIGroup).To(Equal(&v1beta1.SchemeGroupVersion.Group))
 			Expect(pvc.Spec.DataSourceRef.Name).To(Equal(pvc.Name))
 		})
+		DescribeTable("uses a Filesystem volume without ESXi credentials for the NFS offload plugin", func(method string) {
+			builder := createBuilder(
+				&core.Secret{
+					ObjectMeta: meta.ObjectMeta{Name: "test-secret", Namespace: "test"},
+					Data:       map[string][]byte{"foo": []byte("bar")},
+				},
+			)
+			builder.Plan.Spec.OffloadPopulatorPriorityClassName = "xcopy-migration"
+			builder.Source.Provider.Spec.Settings = map[string]string{v1beta1.ESXiCloneMethod: method}
+			vm := model.VM{
+				VM1: model.VM1{
+					VM0: model.VM0{
+						ID:   "test-vm-id",
+						Name: "nfs-source-vm",
+					},
+					Disks: []vsphere.Disk{
+						{
+							Datastore: vsphere.Ref{ID: "ds-nfs"},
+							File:      "[nfs-ds] vm-123/vm-123.vmdk",
+							Bus:       vsphere.SCSI,
+							Capacity:  1024 * 1024 * 1024, // 1 GiB
+							Key:       2000,
+						},
+					},
+				},
+			}
+
+			storageMap := v1beta1.StorageMap{
+				Spec: v1beta1.StorageMapSpec{
+					Provider: testOffloadProviders(),
+					Map: []v1beta1.StoragePair{
+						{
+							Source:      ref.Ref{ID: "ds-nfs"},
+							Destination: v1beta1.DestinationStorage{StorageClass: "fa-file-sc"},
+							OffloadPlugin: &v1beta1.OffloadPlugin{
+								VSphereNfsCopyPluginConfig: &v1beta1.VSphereNfsCopyPluginConfig{
+									StorageVendorProduct: "pureFlashArray",
+									SecretRef:            "test-secret",
+								},
+							},
+						},
+					},
+				},
+			}
+
+			builder.Source.Inventory = &mockInventory{
+				ds: model.Datastore{Resource: model.Resource{ID: "ds-nfs"}, Type: "NFS41"},
+				vm: vm,
+			}
+			builder.Map.Storage = &storageMap
+
+			pvcs, err := builder.PopulatorVolumes(ref.Ref{ID: vm.ID}, map[string]string{}, "test-secret")
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(pvcs).To(HaveLen(1))
+			pvc := pvcs[0]
+			Expect(pvc.Spec.DataSourceRef.Kind).To(Equal(v1beta1.VSphereXcopyVolumePopulatorKind))
+			Expect(pvc.Spec.DataSourceRef.APIGroup).To(Equal(&v1beta1.SchemeGroupVersion.Group))
+			// The array copies into an NFS export, which is a Filesystem volume.
+			Expect(pvc.Spec.VolumeMode).To(Equal(ptr.To(core.PersistentVolumeFilesystem)))
+			populator := &v1beta1.VSphereXcopyVolumePopulator{}
+			err = builder.Destination.Get(context.TODO(), client.ObjectKey{Name: pvc.Name, Namespace: pvc.Namespace}, populator)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(populator.Spec.PriorityClassName).To(BeEmpty())
+			Expect(populator.Spec.MigrationHost).To(BeEmpty())
+			diskSecret := &core.Secret{}
+			Expect(builder.Destination.Get(context.TODO(), client.ObjectKey{Name: populator.Spec.SecretName, Namespace: populator.Namespace}, diskSecret)).To(Succeed())
+			Expect(diskSecret.Data).NotTo(HaveKey("ESXI_CLONE_METHOD"))
+			Expect(diskSecret.Data).NotTo(HaveKey("ESXI_HOST_ADDRESS"))
+		},
+			Entry("with the vib setting", v1beta1.ESXiCloneMethodVIB),
+			Entry("with the ssh setting", v1beta1.ESXiCloneMethodSSH),
+			Entry("with the api setting", v1beta1.ESXiCloneMethodAPI),
+		)
+		It("should sanitize invalid VM names via ChangeVmName fallback in setPVCNameFromTemplate", func() {
+			builder := createBuilder()
+			builder.Plan.Spec.PVCNameTemplateUseGenerateName = ptr.To(false)
+			vm := &model.VM{
+				VM1: model.VM1{
+					VM0: model.VM0{
+						ID:   "test-vm-id",
+						Name: "My VM With Spaces",
+					},
+				},
+			}
+			disk := vsphere.Disk{
+				File: "[datastore1] vm-123/vm-123.vmdk",
+				Key:  2000,
+			}
+			objectMeta := &meta.ObjectMeta{}
+
+			err := builder.setPVCNameFromTemplate(objectMeta, vm, 0, disk)
+			Expect(err).NotTo(HaveOccurred())
+			// ChangeVmName("My VM With Spaces") -> "my-vm-with-spaces"; trunc 15 -> "my-vm-with-spac"
+			Expect(objectMeta.Name).To(Equal("unit-test-plan--my-vm-with-spac-disk-0"))
+			Expect(objectMeta.GenerateName).To(BeEmpty())
+		})
+		It("should replace dots in migration status target name for PVC templates", func() {
+			builder := createBuilder()
+			builder.Plan.Spec.PVCNameTemplateUseGenerateName = ptr.To(false)
+			builder.Plan.Status.Migration.VMs = []*plan.VMStatus{{
+				VM:      plan.VM{Ref: ref.Ref{ID: "test-vm-id"}},
+				NewName: "mtv.redhat.com",
+			}}
+			vm := &model.VM{
+				VM1: model.VM1{
+					VM0: model.VM0{ID: "test-vm-id", Name: "source-vm"},
+				},
+			}
+			objectMeta := &meta.ObjectMeta{}
+
+			err := builder.setPVCNameFromTemplate(objectMeta, vm, 0, vsphere.Disk{})
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(objectMeta.Name).To(Equal("unit-test-plan--mtv-redhat-com-disk-0"))
+		})
 
 		It("should honor explicit AccessMode StorageMap and ignore VolumeMode from StorageMap", func() {
 			builder := createBuilder(&core.Secret{ObjectMeta: meta.ObjectMeta{Name: "test-secret", Namespace: "test"}})
@@ -433,6 +611,7 @@ var _ = Describe("vSphere builder", func() {
 			builder.Source.Inventory = &mockInventory{ds: model.Datastore{Resource: model.Resource{ID: "ds-2"}}, vm: vm}
 			builder.Context.Map.Storage = &v1beta1.StorageMap{
 				Spec: v1beta1.StorageMapSpec{
+					Provider: testOffloadProviders(),
 					Map: []v1beta1.StoragePair{{
 						Source: ref.Ref{ID: "ds-2"},
 						Destination: v1beta1.DestinationStorage{
@@ -454,6 +633,146 @@ var _ = Describe("vSphere builder", func() {
 			Expect(pvcs).To(HaveLen(1))
 			Expect(pvcs[0].Spec.AccessModes).To(ConsistOf(core.ReadWriteOnce))
 			Expect(pvcs[0].Spec.VolumeMode).To(Equal(ptr.To(core.PersistentVolumeBlock)))
+		})
+
+		DescribeTable("selects the host and credentials without dedicatedMigrationHosts", func(method string) {
+			builder := createBuilder(
+				&core.Secret{
+					ObjectMeta: meta.ObjectMeta{Name: "test-secret", Namespace: "test"},
+					Data:       map[string][]byte{"user": []byte("root"), "password": []byte("host-password")},
+				},
+			)
+			builder.Plan.Spec.OffloadPopulatorPriorityClassName = "xcopy-migration"
+			builder.Source.Provider.Spec.Settings = map[string]string{v1beta1.ESXiCloneMethod: method}
+			builder.hosts = map[string]*v1beta1.Host{"vm-host": readyHost(&v1beta1.Host{ObjectMeta: meta.ObjectMeta{Name: "esxi-host", Namespace: "test"}, Spec: v1beta1.HostSpec{IpAddress: "10.0.0.10", Secret: core.ObjectReference{Name: "test-secret", Namespace: "test"}}})}
+			vm := model.VM{
+				VM1: model.VM1{
+					VM0: model.VM0{
+						ID:   "test-vm-id",
+						Name: "test",
+					},
+					Host: "vm-host",
+					Disks: []vsphere.Disk{
+						{
+							Datastore: vsphere.Ref{ID: "ds-1"},
+							File:      "[datastore1] vm-123/vm-123.vmdk",
+							Bus:       vsphere.SCSI,
+							Capacity:  1024 * 1024 * 1024,
+							Key:       2000,
+						},
+					},
+				},
+			}
+
+			dsMap := []v1beta1.StoragePair{
+				{
+					Source: ref.Ref{ID: "ds-1"},
+					Destination: v1beta1.DestinationStorage{
+						StorageClass: "test-sc",
+					},
+					OffloadPlugin: &v1beta1.OffloadPlugin{
+						VSphereXcopyPluginConfig: &v1beta1.VSphereXcopyPluginConfig{
+							StorageVendorProduct: "test-vendor",
+							SecretRef:            "test-secret",
+						},
+					},
+				},
+			}
+			storageMap := v1beta1.StorageMap{
+				Spec: v1beta1.StorageMapSpec{
+					Provider: testOffloadProviders(),
+					Map: dsMap,
+				},
+			}
+			builder.Source.Inventory = &mockInventory{
+				ds: model.Datastore{Resource: model.Resource{ID: "ds-1"}},
+				vm: vm,
+			}
+			builder.Map.Storage = &storageMap
+
+			pvcs, err := builder.PopulatorVolumes(ref.Ref{ID: vm.ID}, map[string]string{"test-annotation": "true"}, "test-secret")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(pvcs).To(HaveLen(1))
+
+			populator := &v1beta1.VSphereXcopyVolumePopulator{}
+			err = builder.Destination.Get(context.TODO(), client.ObjectKey{Name: pvcs[0].Name, Namespace: pvcs[0].Namespace}, populator)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(populator.Spec.PriorityClassName).To(Equal("xcopy-migration"))
+			diskSecret := &core.Secret{}
+			Expect(builder.Destination.Get(context.TODO(), client.ObjectKey{Name: populator.Spec.SecretName, Namespace: populator.Namespace}, diskSecret)).To(Succeed())
+			if method == v1beta1.ESXiCloneMethodAPI {
+				Expect(populator.Spec.MigrationHost).To(Equal("vm-host"))
+				Expect(diskSecret.Data).To(HaveKeyWithValue("ESXI_HOST_ADDRESS", []byte("10.0.0.10")))
+				Expect(diskSecret.Data).To(HaveKeyWithValue("ESXI_HOST_PASSWORD", []byte("host-password")))
+			} else {
+				Expect(populator.Spec.MigrationHost).To(BeEmpty())
+				Expect(diskSecret.Data).NotTo(HaveKey("ESXI_HOST_ADDRESS"))
+			}
+		},
+			Entry("vib follows the VM", v1beta1.ESXiCloneMethodVIB),
+			Entry("ssh follows the VM", v1beta1.ESXiCloneMethodSSH),
+			Entry("api pins the VM host", v1beta1.ESXiCloneMethodAPI),
+		)
+
+		It("should set migrationHost when dedicatedMigrationHosts is set in storage mapping", func() {
+			builder := createBuilder(
+				&core.Secret{
+					ObjectMeta: meta.ObjectMeta{Name: "test-secret", Namespace: "test"},
+				},
+			)
+			vm := model.VM{
+				VM1: model.VM1{
+					VM0: model.VM0{
+						ID:   "test-vm-id",
+						Name: "test",
+					},
+					Disks: []vsphere.Disk{
+						{
+							Datastore: vsphere.Ref{ID: "ds-1"},
+							File:      "[datastore1] vm-123/vm-123.vmdk",
+							Bus:       vsphere.SCSI,
+							Capacity:  1024 * 1024 * 1024,
+							Key:       2000,
+						},
+					},
+				},
+			}
+
+			dsMap := []v1beta1.StoragePair{
+				{
+					Source: ref.Ref{ID: "ds-1"},
+					Destination: v1beta1.DestinationStorage{
+						StorageClass: "test-sc",
+					},
+					OffloadPlugin: &v1beta1.OffloadPlugin{
+						VSphereXcopyPluginConfig: &v1beta1.VSphereXcopyPluginConfig{
+							StorageVendorProduct:    "test-vendor",
+							SecretRef:               "test-secret",
+							DedicatedMigrationHosts: []string{"host1", "host2"},
+						},
+					},
+				},
+			}
+			storageMap := v1beta1.StorageMap{
+				Spec: v1beta1.StorageMapSpec{
+					Provider: testOffloadProviders(),
+					Map: dsMap,
+				},
+			}
+			builder.Source.Inventory = &mockInventory{
+				ds: model.Datastore{Resource: model.Resource{ID: "ds-1"}},
+				vm: vm,
+			}
+			builder.Map.Storage = &storageMap
+
+			pvcs, err := builder.PopulatorVolumes(ref.Ref{ID: vm.ID}, map[string]string{"test-annotation": "true"}, "test-secret")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(pvcs).To(HaveLen(1))
+
+			populator := &v1beta1.VSphereXcopyVolumePopulator{}
+			err = builder.Destination.Get(context.TODO(), client.ObjectKey{Name: pvcs[0].Name, Namespace: pvcs[0].Namespace}, populator)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(populator.Spec.MigrationHost).To(BeElementOf("host1", "host2"))
 		})
 	})
 
@@ -1111,6 +1430,7 @@ var _ = Describe("vSphere builder", func() {
 		builder.Source.Inventory = &mockInventory{ds: model.Datastore{Resource: model.Resource{ID: "ds-2"}}, vm: vm}
 		builder.Map.Storage = &v1beta1.StorageMap{
 			Spec: v1beta1.StorageMapSpec{
+				Provider: testOffloadProviders(),
 				Map: []v1beta1.StoragePair{{
 					Source: ref.Ref{ID: "ds-2"},
 					Destination: v1beta1.DestinationStorage{
@@ -1681,6 +2001,7 @@ var _ = Describe("excludeDisks", func() {
 		storageMap := func(dsID string, plugin *v1beta1.OffloadPlugin) *v1beta1.StorageMap {
 			return &v1beta1.StorageMap{
 				Spec: v1beta1.StorageMapSpec{
+					Provider: testOffloadProviders(),
 					Map: []v1beta1.StoragePair{{
 						Source: ref.Ref{ID: dsID},
 						Destination: v1beta1.DestinationStorage{
@@ -1803,6 +2124,7 @@ var _ = Describe("excludeDisks", func() {
 			}
 			builder.Map.Storage = &v1beta1.StorageMap{
 				Spec: v1beta1.StorageMapSpec{
+					Provider: testOffloadProviders(),
 					Map: []v1beta1.StoragePair{
 						{
 							Source:      ref.Ref{ID: keptDatastore},
@@ -1868,7 +2190,237 @@ var _ = Describe("excludeDisks", func() {
 	})
 })
 
-//nolint:errcheck
+func ipv4ClusterNetwork() *unstructured.Unstructured {
+	return &unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": "config.openshift.io/v1",
+		"kind":       "Network",
+		"metadata":   map[string]interface{}{"name": "cluster"},
+		"status": map[string]interface{}{
+			"clusterNetwork": []interface{}{
+				map[string]interface{}{"cidr": "10.128.0.0/14"},
+			},
+		},
+	}}
+}
+
+func addOpenShiftNetworkToScheme(scheme *runtime.Scheme) {
+	gv := schema.GroupVersion{Group: "config.openshift.io", Version: "v1"}
+	meta.AddToGroupVersion(scheme, gv)
+	scheme.AddKnownTypeWithName(gv.WithKind("Network"), &unstructured.Unstructured{})
+	scheme.AddKnownTypeWithName(gv.WithKind("NetworkList"), &unstructured.UnstructuredList{})
+}
+
+var _ = Describe("Copy appliance DataVolumes", func() {
+	const (
+		dsID         = "ds-1"
+		diskFile     = "[datastore1] test-vm/disk-0.vmdk"
+		storageClass = "test-sc"
+		nbdURI       = "nbds://10.0.0.5:10809"
+	)
+
+	warmCopyApplianceBuilder := func(objs ...runtime.Object) *Builder {
+		settings.Settings.Features.CopyAppliance = true
+		settings.Settings.VddkImage = ""
+
+		vm := model.VM{
+			ConnectionState: string(types.VirtualMachineConnectionStateConnected),
+			UUID:            "vm-uuid",
+			VM1: model.VM1{
+				VM0: model.VM0{ID: "test-vm-id", Name: "test"},
+				Disks: []vsphere.Disk{{
+					File:      diskFile,
+					Datastore: vsphere.Ref{ID: dsID},
+					Capacity:  1 << 30,
+					Key:       2000,
+					Bus:       vsphere.SCSI,
+				}},
+			},
+		}
+		builder := createBuilder(objs...)
+		builder.Plan.Spec.Warm = true
+		builder.Plan.Provider.Source.Spec.Type = (*v1beta1.ProviderType)(ptr.To(v1beta1.VSphere))
+		builder.Source.Inventory = &mockInventory{
+			ds: model.Datastore{Resource: model.Resource{ID: dsID}},
+			vm: vm,
+		}
+		builder.Map.Storage = &v1beta1.StorageMap{
+			Spec: v1beta1.StorageMapSpec{
+				Map: []v1beta1.StoragePair{{
+					Source:      ref.Ref{ID: dsID},
+					Destination: v1beta1.DestinationStorage{StorageClass: storageClass},
+				}},
+			},
+		}
+		return builder
+	}
+
+	It("fails warm DataVolumes when the copy appliance is missing", func() {
+		builder := warmCopyApplianceBuilder()
+		_, err := builder.DataVolumes(
+			ref.Ref{ID: "test-vm-id"},
+			&core.Secret{ObjectMeta: meta.ObjectMeta{Name: "test-secret"}},
+			nil,
+			&cdi.DataVolume{},
+			nil,
+		)
+		Expect(err).To(HaveOccurred())
+	})
+
+	It("annotates warm DataVolumes with NBD when the copy appliance is ready", func() {
+		// Found by its labels. The provider is the one createBuilder makes,
+		// whose UID is empty; the migration UID is its "123".
+		labeler := appliancectrl.Labeler{}
+		appliance := &v1beta1.CopyAppliance{
+			ObjectMeta: meta.ObjectMeta{
+				Name:      "copy-appliance-abcde",
+				Namespace: "test",
+				Labels:    labeler.ApplianceLabels(&v1beta1.Provider{}, "123", "test-vm-id"),
+			},
+			Spec: v1beta1.CopyApplianceSpec{
+				AttachDisks: []v1beta1.AttachedDisk{{VMDKPath: diskFile}},
+			},
+			Status: v1beta1.CopyApplianceStatus{
+				Addresses: []v1beta1.ApplianceAddress{{IP: "10.0.0.5"}},
+				Exports: []v1beta1.ApplianceExport{{
+					VMDKPath: diskFile,
+					Port:     10809,
+				}},
+			},
+		}
+		builder := warmCopyApplianceBuilder(appliance)
+		dvs, err := builder.DataVolumes(
+			ref.Ref{ID: "test-vm-id"},
+			&core.Secret{ObjectMeta: meta.ObjectMeta{Name: "test-secret"}},
+			nil,
+			&cdi.DataVolume{},
+			nil,
+		)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(dvs).To(HaveLen(1))
+		Expect(dvs[0].Annotations).To(HaveKeyWithValue(planbase.AnnVddkNbdConnection, nbdURI))
+		Expect(dvs[0].Annotations).To(HaveKeyWithValue(planbase.AnnVddkNbdTlsSecret, "test-secret"))
+	})
+})
+
+var _ = Describe("api clone method host credentials", func() {
+	const hostID = "host-36"
+
+	hostCR := func(ip, secretName string) *v1beta1.Host {
+		return readyHost(&v1beta1.Host{
+			ObjectMeta: meta.ObjectMeta{Name: "esxi-host-36", Namespace: "test"},
+			Spec: v1beta1.HostSpec{
+				IpAddress: ip,
+				Secret:    core.ObjectReference{Name: secretName, Namespace: "test"},
+			},
+		})
+	}
+
+	It("resolves the address and credentials of the pinned host", func() {
+		builder := createBuilder(&core.Secret{
+			ObjectMeta: meta.ObjectMeta{Name: "esxi-creds", Namespace: "test"},
+			Data: map[string][]byte{
+				"user":     []byte("root"),
+				"password": []byte("s3cret"),
+			},
+		})
+		builder.hosts = map[string]*v1beta1.Host{hostID: hostCR("10.0.0.10", "esxi-creds")}
+
+		address, user, password, err := builder.resolveHostCredentials(hostID)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(address).To(Equal("10.0.0.10"))
+		Expect(string(user)).To(Equal("root"))
+		Expect(string(password)).To(Equal("s3cret"))
+	})
+
+	DescribeTable("injects the Host secret credentials and TLS configuration", func(insecure string, caKey string) {
+		builder := createBuilder(&core.Secret{
+			ObjectMeta: meta.ObjectMeta{Name: "esxi-creds", Namespace: "test"},
+			Data: map[string][]byte{
+				"user":               []byte("root"),
+				"password":           []byte("s3cret"),
+				"insecureSkipVerify": []byte(insecure),
+				caKey:                []byte("host-ca"),
+			},
+		})
+		builder.hosts = map[string]*v1beta1.Host{hostID: hostCR("10.0.0.10", "esxi-creds")}
+
+		secret := &core.Secret{Data: map[string][]byte{}}
+		Expect(builder.addHostCredentialsToSecret(secret, hostID)).To(Succeed())
+		Expect(secret.Data).To(HaveKeyWithValue("ESXI_HOST_ADDRESS", []byte("10.0.0.10")))
+		Expect(secret.Data).To(HaveKeyWithValue("ESXI_HOST_USERNAME", []byte("root")))
+		Expect(secret.Data).To(HaveKeyWithValue("ESXI_HOST_PASSWORD", []byte("s3cret")))
+		Expect(secret.Data).To(HaveKeyWithValue("ESXI_HOST_INSECURE_SKIP_VERIFY", []byte(insecure)))
+		Expect(secret.Data).To(HaveKeyWithValue("ESXI_HOST_CA_CERT", []byte("host-ca")))
+	},
+		Entry("verified TLS with standard CA field", "false", "ca.crt"),
+		Entry("verified TLS with legacy CA field", "false", "cacert"),
+		Entry("explicit insecure TLS", "true", "ca.crt"),
+	)
+
+	DescribeTable("reports why the host is unusable",
+		func(mutate func(b *Builder), id string, expected string) {
+			builder := createBuilder(&core.Secret{
+				ObjectMeta: meta.ObjectMeta{Name: "esxi-creds", Namespace: "test"},
+				Data: map[string][]byte{
+					"user":     []byte("root"),
+					"password": []byte("s3cret"),
+				},
+			})
+			builder.hosts = map[string]*v1beta1.Host{hostID: hostCR("10.0.0.10", "esxi-creds")}
+			mutate(builder)
+
+			_, _, _, err := builder.resolveHostCredentials(id)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring(expected))
+		},
+		Entry("the host could not be determined",
+			func(*Builder) {}, "", "could not be determined"),
+		Entry("no Host CR exists for the host",
+			func(*Builder) {}, "host-99", "no Ready Host CR"),
+		Entry("the Host CR has no ipAddress",
+			func(b *Builder) {
+				b.hosts = map[string]*v1beta1.Host{hostID: hostCR("", "esxi-creds")}
+			}, hostID, "empty spec.ipAddress"),
+		Entry("the secret has no username",
+			func(b *Builder) {
+				secret := &core.Secret{}
+				Expect(b.Get(context.TODO(), client.ObjectKey{Name: "esxi-creds", Namespace: "test"}, secret)).To(Succeed())
+				delete(secret.Data, "user")
+				Expect(b.Update(context.TODO(), secret)).To(Succeed())
+			}, hostID, "missing 'user' or 'password'"),
+		Entry("the secret has no password",
+			func(b *Builder) {
+				secret := &core.Secret{}
+				Expect(b.Get(context.TODO(), client.ObjectKey{Name: "esxi-creds", Namespace: "test"}, secret)).To(Succeed())
+				delete(secret.Data, "password")
+				Expect(b.Update(context.TODO(), secret)).To(Succeed())
+			}, hostID, "missing 'user' or 'password'"),
+		Entry("the referenced secret does not exist",
+			func(b *Builder) {
+				b.hosts = map[string]*v1beta1.Host{hostID: hostCR("10.0.0.10", "missing")}
+			}, hostID, "could not be read"),
+	)
+
+	It("defaults the clone method to vib when the provider does not set it", func() {
+		builder := createBuilder()
+		Expect(builder.esxiCloneMethod()).To(Equal(v1beta1.ESXiCloneMethodVIB))
+
+		builder.Source.Provider.Spec.Settings = map[string]string{
+			v1beta1.ESXiCloneMethod: v1beta1.ESXiCloneMethodAPI,
+		}
+		Expect(builder.esxiCloneMethod()).To(Equal(v1beta1.ESXiCloneMethodAPI))
+	})
+})
+
+// testOffloadProviders matches createPlan / createBuilder provider names so
+// offload PopulatorVolumes tests pass the provider-pair gate.
+func testOffloadProviders() provider.Pair {
+	return provider.Pair{
+		Source:      core.ObjectReference{Name: "test-vsphere-provider", Namespace: "test"},
+		Destination: core.ObjectReference{Name: "test-openshift", Namespace: "test"},
+	}
+}
+
 func createBuilder(objs ...runtime.Object) *Builder {
 	scheme := runtime.NewScheme()
 	_ = v1.AddToScheme(scheme)

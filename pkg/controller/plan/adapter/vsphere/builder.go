@@ -1432,6 +1432,19 @@ func (r *Builder) LunPersistentVolumeClaims(vmRef ref.Ref) (pvcs []core.Persiste
 	return
 }
 
+// offloadProvidersMatch is true when the storage map's provider pair matches
+// the plan. Empty map source provider is a mismatch.
+func (r *Builder) offloadProvidersMatch() bool {
+	pair := r.Map.Storage.Spec.Provider
+	if pair.Source.Name == "" || pair.Source.Namespace == "" {
+		return false
+	}
+	return pair.Source.Namespace == r.Plan.Spec.Provider.Source.Namespace &&
+		pair.Source.Name == r.Plan.Spec.Provider.Source.Name &&
+		pair.Destination.Namespace == r.Plan.Spec.Provider.Destination.Namespace &&
+		pair.Destination.Name == r.Plan.Spec.Provider.Destination.Name
+}
+
 // FIXME rgolan - the behaviour needs to be per disk hense this method is flawed. Needs a bigger change.
 // For now this method returns true, if there's a mapping (backend by copy-offload-mapping ConfigMap, that
 // maps StoragetClasses to Vsphere data stores
@@ -1463,6 +1476,14 @@ func (r *Builder) SupportsVolumePopulators() bool {
 // PopulatorVolumes creates PVC in case the their are needed for the disks
 // in context, and according to the offload plugin configuration in the StorageMap
 func (r *Builder) PopulatorVolumes(vmRef ref.Ref, annotations map[string]string, secretName string) (pvcs []*core.PersistentVolumeClaim, err error) {
+	// Defense in depth for maps that gained offload after plan admission, or
+	// whose provider pair later diverged from the plan. SecretRefs are read
+	// from the plan source provider's namespace.
+	if r.Map.Storage != nil && r.Map.Storage.IsUsingOffloadPlugin() && !r.offloadProvidersMatch() {
+		err = liberr.New("storage map configures copy offload for a different provider pair than the plan")
+		return
+	}
+
 	vm := &model.VM{}
 	err = r.Source.Inventory.Find(vm, vmRef)
 	if err != nil {
@@ -2574,8 +2595,20 @@ func (r *Builder) ensurePopulatorServiceAccount(namespace string) error {
 			},
 		},
 	}
-	err = r.Destination.Client.Create(context.TODO(), &role, &client.CreateOptions{})
-	if err != nil && !k8serr.IsAlreadyExists(err) {
+	err = r.Destination.Create(context.TODO(), &role, &client.CreateOptions{})
+	if k8serr.IsAlreadyExists(err) {
+		// Namespaces that already have the older PVC-only role must pick up
+		// lease verbs after upgrade. Create ignores the new rules, so update.
+		existing := &rbacv1.Role{}
+		if err = r.Destination.Get(context.TODO(), client.ObjectKey{
+			Name: role.Name, Namespace: namespace,
+		}, existing); err != nil {
+			return err
+		}
+		existing.Rules = role.Rules
+		err = r.Destination.Update(context.TODO(), existing)
+	}
+	if err != nil {
 		return err
 	}
 
@@ -2720,6 +2753,11 @@ func (r *Builder) ensureXCopyVolumePopulator(vp *api.VSphereXcopyVolumePopulator
 // CsiImportPVCs creates PVCs for disks that have CsiVolumeImport configured.
 // VMDK disks are skipped (handled by DataVolumes via VDDK or PopulatorVolumes via xcopy).
 func (r *Builder) CsiImportPVCs(vmRef ref.Ref, pvcLabels map[string]string) (pvcs []core.PersistentVolumeClaim, err error) {
+	if r.Map.Storage != nil && r.Map.Storage.IsUsingOffloadPlugin() && !r.offloadProvidersMatch() {
+		err = liberr.New("storage map configures copy offload for a different provider pair than the plan")
+		return
+	}
+
 	vm := &model.VM{}
 	if err = r.Source.Inventory.Find(vm, vmRef); err != nil {
 		err = liberr.Wrap(err, "vm", vmRef.String())
