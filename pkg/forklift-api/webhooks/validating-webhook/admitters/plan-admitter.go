@@ -21,6 +21,10 @@ import (
 // used in SubjectAccessReview authorization checks.
 var secretsGroupResource = schema.GroupResource{Resource: "secrets"}
 
+// podsGroupResource is the GroupResource for core Kubernetes Pods, used
+// in SubjectAccessReview authorization checks.
+var podsGroupResource = schema.GroupResource{Resource: "pods"}
+
 type PlanAdmitter struct {
 	Client              client.Client
 	plan                api.Plan
@@ -155,6 +159,63 @@ func (admitter *PlanAdmitter) validateLUKS() error {
 // privileges and copies into the tenant-chosen target namespace.
 func (admitter *PlanAdmitter) validateSecretAccess(request *admissionv1.AdmissionRequest) error {
 	return validatePlanSecretAccess(request, admitter.Client, &admitter.plan, &admitter.sourceProvider, &admitter.destinationProvider)
+}
+
+// podOverridesChanged reports whether the request introduces or changes
+// the plan-level pod overrides (spec.virtV2vImage, spec.serviceAccount).
+// An update that leaves both fields untouched does not alter what the
+// migration pods run, so it is admitted without re-authorization: the
+// overrides were authorized by the user who set them.
+func (admitter *PlanAdmitter) podOverridesChanged(request *admissionv1.AdmissionRequest) bool {
+	current := admitter.plan.Spec
+	if request.Operation == admissionv1.Create {
+		return current.VirtV2vImage != "" || current.ServiceAccount != ""
+	}
+	if request.Operation != admissionv1.Update {
+		return false
+	}
+	previous := api.Plan{}
+	if err := json.Unmarshal(request.OldObject.Raw, &previous); err != nil {
+		// Unreadable previous state cannot be shown unchanged; enforce.
+		return true
+	}
+	return previous.Spec.VirtV2vImage != current.VirtV2vImage ||
+		previous.Spec.ServiceAccount != current.ServiceAccount
+}
+
+// validatePodOverrides enforces the authorization the plan-level pod
+// overrides require. The plan controller runs migration pods — VDDK
+// validation, conversion, population — in the plan's target namespace,
+// and hook pods in the plan's own namespace, using the container image
+// and service account recorded on the plan. Left to operator settings
+// (VIRT_V2V_IMAGE, controller_migration_service_account) both reflect an
+// administrator's choice; recorded on a plan they hand the choice to
+// whoever can create one, and the controller runs the resulting pods
+// with its own privileges — a restricted tenant would gain capabilities
+// (an arbitrary container image, any service account's identity) they do
+// not otherwise have in those namespaces. Both fields are therefore held
+// to the requesting user's own ability to create pods where the pods
+// will run: a user who could create the pods anyway gains nothing, while
+// a restricted tenant is denied instead of escalating.
+func (admitter *PlanAdmitter) validatePodOverrides(request *admissionv1.AdmissionRequest) error {
+	spec := admitter.plan.Spec
+	if spec.VirtV2vImage != "" {
+		err := util.PermitUser(request, admitter.Client, podsGroupResource, "", spec.TargetNamespace, util.Create)
+		if err != nil {
+			return liberr.Wrap(err, "spec.virtV2vImage requires the requesting user to be able to create pods in the plan's target namespace")
+		}
+	}
+	if spec.ServiceAccount != "" {
+		// Migration pods run in the target namespace; hook pods run in
+		// the plan's namespace and resolve to the same service account.
+		for _, namespace := range []string{spec.TargetNamespace, admitter.plan.Namespace} {
+			err := util.PermitUser(request, admitter.Client, podsGroupResource, "", namespace, util.Create)
+			if err != nil {
+				return liberr.Wrap(err, "spec.serviceAccount requires the requesting user to be able to create pods in the plan's and target namespaces")
+			}
+		}
+	}
+	return nil
 }
 
 // validatePlanSecretAccess enforces the secret authorization a plan's
@@ -318,6 +379,16 @@ func (admitter *PlanAdmitter) Admit(ar *admissionv1.AdmissionReview) *admissionv
 	if err != nil {
 		log.Error(err, "Unable to access secrets")
 		return util.ToAdmissionResponseError(err)
+	}
+
+	// Check whether the user may set the pod image and service account
+	// overrides carried on the plan.
+	if admitter.podOverridesChanged(ar.Request) {
+		err = admitter.validatePodOverrides(ar.Request)
+		if err != nil {
+			log.Error(err, "Unable to override the pod image or service account")
+			return util.ToAdmissionResponseError(err)
+		}
 	}
 
 	err = admitter.validateStorage()
