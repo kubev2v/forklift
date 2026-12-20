@@ -4135,8 +4135,13 @@ func (r *KubeVirt) podVolumeMounts(vmVolumes []cnv.Volume, vddkConfigmap *core.C
 	if vm.LUKS.Name != "" {
 		labels := r.vmLabels(vm.Ref)
 		labels[kLUKS] = "true"
+		// An empty LUKS namespace resolves to the plan namespace.
+		luksNS := vm.LUKS.Namespace
+		if luksNS == "" {
+			luksNS = r.Plan.Namespace
+		}
 		var secret *core.Secret
-		if secret, err = r.ensureSecret(vm.Ref, r.secretLUKS(vm.LUKS.Name, r.Plan.Namespace), labels); err != nil {
+		if secret, err = r.ensureSecret(vm.Ref, r.secretLUKS(vm.LUKS.Name, luksNS), labels); err != nil {
 			err = liberr.Wrap(err)
 			return
 		}

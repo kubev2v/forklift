@@ -129,9 +129,22 @@ func TestAdmitConversionSecretAccess(t *testing.T) {
 			allowed: true,
 		},
 		{
-			name: "still checks the connection secret for a remote destination",
+			name: "skips the connection secret check for a remote InPlace destination",
 			conversion: func() api.Conversion {
 				conversion := baseConversion()
+				conversion.Spec.Destination = core.ObjectReference{Name: "dest-remote", Namespace: "ns1"}
+				conversion.Spec.Connection.Secret.Namespace = "secret-ns"
+				return conversion
+			}(),
+			objects: []client.Object{namedProvider("dest-remote", "ns1", api.VSphere)},
+			deny:    denySecretsIn("secret-ns"),
+			allowed: true,
+		},
+		{
+			name: "still checks the connection secret for remote vSphere DeepInspection",
+			conversion: func() api.Conversion {
+				conversion := baseConversion()
+				conversion.Spec.Type = api.DeepInspection
 				conversion.Spec.Destination = core.ObjectReference{Name: "dest-remote", Namespace: "ns1"}
 				conversion.Spec.Connection.Secret.Namespace = "secret-ns"
 				return conversion
@@ -140,6 +153,25 @@ func TestAdmitConversionSecretAccess(t *testing.T) {
 			deny:        denySecretsIn("secret-ns"),
 			allowed:     false,
 			wantMessage: []string{"secrets", "secret-ns"},
+		},
+		{
+			name: "skips the connection secret check for remote Hyper-V DeepInspection",
+			conversion: func() api.Conversion {
+				conversion := baseConversion()
+				conversion.Spec.Type = api.DeepInspection
+				conversion.Spec.Destination = core.ObjectReference{Name: "dest-remote", Namespace: "ns1"}
+				conversion.Spec.Connection.Secret.Namespace = "secret-ns"
+				conversion.Spec.Settings = map[string]string{"V2V_SOURCE": "hyperv"}
+				return conversion
+			}(),
+			// Remote OpenShift (non-empty URL) so destinationIsHost is false.
+			objects: []client.Object{func() client.Object {
+				p := namedProvider("dest-remote", "ns1", api.OpenShift)
+				p.Spec.URL = "https://remote.example"
+				return p
+			}()},
+			deny:    denySecretsIn("secret-ns"),
+			allowed: true,
 		},
 		{
 			name: "fails closed when the destination provider cannot be found",
