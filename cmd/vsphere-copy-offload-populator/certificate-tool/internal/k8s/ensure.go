@@ -4,12 +4,14 @@ import (
 	"certificate-tool/internal/utils"
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/klog/v2"
 )
@@ -163,60 +165,93 @@ const volumeBindTimeout = 5 * time.Minute
 // EnsurePopulatorPod creates or reapplies a populator Pod mounting its PVC.
 func EnsurePopulatorPod(ctx context.Context, clientset *kubernetes.Clientset, namespace, podName, image, testLabel string, vm utils.VM, storageVendorProduct, pvcName string) error {
 	pods := clientset.CoreV1().Pods(namespace)
-	_, err := pods.Get(ctx, podName, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		// The populator is told which volume to copy onto; it has no
-		// permission to look a PersistentVolume up itself.
-		volumeArgs, err := TargetVolumeArgs(ctx, clientset, namespace, pvcName, volumeBindTimeout)
-		if err != nil {
-			return err
-		}
-		mustBeDefined := false
-		pod := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      podName,
-				Namespace: namespace,
-				Labels:    map[string]string{"test": testLabel},
-			},
-			Spec: corev1.PodSpec{
-				RestartPolicy:      corev1.RestartPolicyNever,
-				ServiceAccountName: "populator",
-				Volumes: []corev1.Volume{
-					{Name: "target", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: pvcName}}},
-				},
-				Containers: []corev1.Container{{
-					Name:            "populate",
-					Image:           image,
-					ImagePullPolicy: corev1.PullAlways,
-					VolumeDevices:   []corev1.VolumeDevice{{Name: "target", DevicePath: "/dev/block"}},
-					Ports:           []corev1.ContainerPort{{Name: "metrics", ContainerPort: 8443, Protocol: corev1.ProtocolTCP}},
-					EnvFrom:         []corev1.EnvFromSource{{SecretRef: &corev1.SecretEnvSource{corev1.LocalObjectReference{Name: "populator-secret"}, &mustBeDefined}}},
-					Args: []string{
-						// name or id is fine, the govmomi code uses a finder
-						fmt.Sprintf("--source-vm-id=%s", vm.Name),
-						fmt.Sprintf("--source-vmdk=%s", vm.VmdkPath),
-						fmt.Sprintf("--target-namespace=%s", namespace),
-						fmt.Sprintf("--cr-name=%s", "notrequired"),
-						fmt.Sprintf("--cr-namespace=%s", "notrequired"),
-						fmt.Sprintf("--owner-name=%s", pvcName),
-						fmt.Sprintf("--secret-name=%s-secret", "notrequired"),
-						fmt.Sprintf("--pvc-size=%s", vm.Size),
-						fmt.Sprintf("--owner-uid=%s", "notrequired"),
-						fmt.Sprintf("--storage-vendor-product=%s", storageVendorProduct),
-					},
-				}},
-			},
-		}
-		pod.Spec.Containers[0].Args = append(pod.Spec.Containers[0].Args, volumeArgs...)
-		if _, err := pods.Create(ctx, pod, metav1.CreateOptions{}); err != nil {
-			return fmt.Errorf("failed to create populator pod %s: %w", podName, err)
-		}
-		klog.Infof("Created populator pod %s", podName)
-		return nil
-	}
-	if err != nil {
+	existing, err := pods.Get(ctx, podName, metav1.GetOptions{})
+	if err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("error getting pod %s: %w", podName, err)
 	}
-	klog.Infof("Populator pod %s already exists", podName)
+	if err == nil {
+		if podHasTargetVolumeArgs(existing) {
+			klog.Infof("Populator pod %s already exists with target volume args", podName)
+			return nil
+		}
+		// An older or failed pod may lack the required --pv-* flags. Replace it
+		// so certification does not succeed setup while the worker cannot run.
+		klog.Infof("Populator pod %s is missing target volume args, recreating", podName)
+		if delErr := pods.Delete(ctx, podName, metav1.DeleteOptions{}); delErr != nil && !apierrors.IsNotFound(delErr) {
+			return fmt.Errorf("failed to delete outdated populator pod %s: %w", podName, delErr)
+		}
+		err = wait.PollUntilContextTimeout(ctx, time.Second, volumeBindTimeout, true,
+			func(ctx context.Context) (bool, error) {
+				_, getErr := pods.Get(ctx, podName, metav1.GetOptions{})
+				return apierrors.IsNotFound(getErr), nil
+			})
+		if err != nil {
+			return fmt.Errorf("outdated populator pod %s did not finish terminating: %w", podName, err)
+		}
+	}
+
+	// The populator is told which volume to copy onto; it has no
+	// permission to look a PersistentVolume up itself.
+	volumeArgs, err := TargetVolumeArgs(ctx, clientset, namespace, pvcName, volumeBindTimeout)
+	if err != nil {
+		return err
+	}
+	mustBeDefined := false
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      podName,
+			Namespace: namespace,
+			Labels:    map[string]string{"test": testLabel},
+		},
+		Spec: corev1.PodSpec{
+			RestartPolicy:      corev1.RestartPolicyNever,
+			ServiceAccountName: "populator",
+			Volumes: []corev1.Volume{
+				{Name: "target", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: pvcName}}},
+			},
+			Containers: []corev1.Container{{
+				Name:            "populate",
+				Image:           image,
+				ImagePullPolicy: corev1.PullAlways,
+				VolumeDevices:   []corev1.VolumeDevice{{Name: "target", DevicePath: "/dev/block"}},
+				Ports:           []corev1.ContainerPort{{Name: "metrics", ContainerPort: 8443, Protocol: corev1.ProtocolTCP}},
+				EnvFrom:         []corev1.EnvFromSource{{SecretRef: &corev1.SecretEnvSource{corev1.LocalObjectReference{Name: "populator-secret"}, &mustBeDefined}}},
+				Args: []string{
+					// name or id is fine, the govmomi code uses a finder
+					fmt.Sprintf("--source-vm-id=%s", vm.Name),
+					fmt.Sprintf("--source-vmdk=%s", vm.VmdkPath),
+					fmt.Sprintf("--target-namespace=%s", namespace),
+					fmt.Sprintf("--cr-name=%s", "notrequired"),
+					fmt.Sprintf("--cr-namespace=%s", "notrequired"),
+					fmt.Sprintf("--owner-name=%s", pvcName),
+					fmt.Sprintf("--secret-name=%s-secret", "notrequired"),
+					fmt.Sprintf("--pvc-size=%s", vm.Size),
+					fmt.Sprintf("--owner-uid=%s", "notrequired"),
+					fmt.Sprintf("--storage-vendor-product=%s", storageVendorProduct),
+				},
+			}},
+		},
+	}
+	pod.Spec.Containers[0].Args = append(pod.Spec.Containers[0].Args, volumeArgs...)
+	if _, err := pods.Create(ctx, pod, metav1.CreateOptions{}); err != nil {
+		return fmt.Errorf("failed to create populator pod %s: %w", podName, err)
+	}
+	klog.Infof("Created populator pod %s", podName)
 	return nil
+}
+
+func podHasTargetVolumeArgs(pod *corev1.Pod) bool {
+	if len(pod.Spec.Containers) == 0 {
+		return false
+	}
+	hasName, hasHandle := false, false
+	for _, arg := range pod.Spec.Containers[0].Args {
+		if strings.HasPrefix(arg, "--pv-name=") && len(arg) > len("--pv-name=") {
+			hasName = true
+		}
+		if strings.HasPrefix(arg, "--pv-volume-handle=") && len(arg) > len("--pv-volume-handle=") {
+			hasHandle = true
+		}
+	}
+	return hasName && hasHandle
 }
