@@ -2467,12 +2467,25 @@ func (r *Builder) mergeSecrets(migrationSecret, migrationSecretNS, storageVendor
 		dst.Data["ESXI_CLONE_METHOD"] = []byte(esxiCloneMethod)
 	}
 
-	// Add controller-level settings for host leases (copy offload)
-	if settings.Settings.Migration.HostLeaseNamespace != "" {
-		dst.Data["HOST_LEASE_NAMESPACE"] = []byte(settings.Settings.Migration.HostLeaseNamespace)
+	// The api clone method issues CopyVirtualDisk against the ESXi host itself,
+	// so it needs that host's credentials; the vCenter credentials above are not
+	// enough. Plan validation reports the same problem as a Critical condition
+	// before the migration starts, so reaching this error means the Host CR went
+	// away after the plan was validated.
+	if !nfsCopy && r.esxiCloneMethod() == api.ESXiCloneMethodAPI {
+		if err := r.addHostCredentialsToSecret(dst, migrationHostID); err != nil {
+			return err
+		}
 	}
-	if settings.Settings.Migration.HostLeaseDurationSeconds != "" {
-		dst.Data["HOST_LEASE_DURATION_SECONDS"] = []byte(settings.Settings.Migration.HostLeaseDurationSeconds)
+
+	// The worker takes its ESXi rescan lock in the namespace it runs in. It
+	// used to take it in the namespace Forklift is installed in, which meant
+	// granting a tenant ServiceAccount write on the operator's leases.
+	// Rescans are therefore serialized per target namespace rather than
+	// cluster-wide.
+	dst.Data["HOST_LEASE_NAMESPACE"] = []byte(migrationSecretNS)
+	if settings.Settings.HostLeaseDurationSeconds != "" {
+		dst.Data["HOST_LEASE_DURATION_SECONDS"] = []byte(settings.Settings.HostLeaseDurationSeconds)
 	}
 
 	// Add SSH keys for vSphere providers
@@ -2512,6 +2525,14 @@ func (r *Builder) mergeSecrets(migrationSecret, migrationSecretNS, storageVendor
 	return nil
 }
 
+// ensurePopulatorServiceAccount creates the identity the offload worker pod
+// runs as, in the namespace the plan targets, together with the permissions
+// the worker needs there.
+//
+// Nothing here may grant that identity access to the namespace Forklift is
+// installed in. A user who can run a pod in the target namespace can run it as
+// this ServiceAccount, so every permission below is one that user already
+// holds in their own namespace.
 func (r *Builder) ensurePopulatorServiceAccount(namespace string) error {
 	r.Log.Info("Ensuring a ServiceAccount for the volume-populator SA")
 	sa := core.ServiceAccount{
@@ -2569,64 +2590,6 @@ func (r *Builder) ensurePopulatorServiceAccount(namespace string) error {
 
 	err = r.Destination.Client.Create(context.TODO(), &binding, &client.CreateOptions{})
 	if err != nil && !k8serr.IsAlreadyExists(err) {
-		return err
-	}
-
-	// Create Role in openshift-mtv namespace for cross-namespace lease access
-	mtvRole := rbacv1.Role{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "populator-lease-reader",
-			Namespace: "openshift-mtv",
-		},
-		Rules: []rbacv1.PolicyRule{
-			{
-				APIGroups: []string{"coordination.k8s.io"},
-				Resources: []string{"leases"},
-				Verbs:     []string{"get", "list", "watch", "create", "update"},
-			},
-		},
-	}
-	err = r.Destination.Client.Create(context.TODO(), &mtvRole, &client.CreateOptions{})
-	if err != nil && !k8serr.IsAlreadyExists(err) {
-		return err
-	}
-
-	// Create RoleBinding in openshift-mtv namespace
-	mtvBinding := rbacv1.RoleBinding{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "populator-lease-reader-binding",
-			Namespace: "openshift-mtv",
-		},
-		Subjects: []rbacv1.Subject{
-			{
-				Kind:      "ServiceAccount",
-				Name:      "populator",
-				Namespace: namespace,
-			},
-		},
-		RoleRef: rbacv1.RoleRef{
-			Kind:     "Role",
-			Name:     "populator-lease-reader",
-			APIGroup: "rbac.authorization.k8s.io",
-		},
-	}
-
-	updatedMtvBinding := &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: mtvBinding.Name, Namespace: mtvBinding.Namespace}}
-	_, err = controllerutil.CreateOrPatch(
-		context.TODO(),
-		r.Destination.Client,
-		updatedMtvBinding, func() error {
-			if updatedMtvBinding.CreationTimestamp.IsZero() {
-				updatedMtvBinding.Subjects = mtvBinding.Subjects
-				updatedMtvBinding.RoleRef = mtvBinding.RoleRef
-			} else {
-				if !slices.Contains(updatedMtvBinding.Subjects, mtvBinding.Subjects[0]) {
-					updatedMtvBinding.Subjects = append(updatedMtvBinding.Subjects, mtvBinding.Subjects[0])
-				}
-			}
-			return nil
-		})
-	if err != nil {
 		return err
 	}
 
