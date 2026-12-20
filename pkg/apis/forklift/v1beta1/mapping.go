@@ -18,6 +18,7 @@ package v1beta1
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/provider"
 	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/ref"
@@ -281,6 +282,43 @@ func (r *StorageMap) FindStorageByName(storageName string) (pair StoragePair, fo
 		if pair.Source.Name == storageName {
 			found = true
 			break
+		}
+	}
+
+	return
+}
+
+// IsUsingOffloadPlugin is true when any entry of the map configures storage
+// copy offload.
+func (r *StorageMap) IsUsingOffloadPlugin() bool {
+	for i := range r.Spec.Map {
+		plugin := r.Spec.Map[i].OffloadPlugin
+		if plugin != nil && plugin.VSphereXcopyPluginConfig != nil {
+			return true
+		}
+	}
+
+	return false
+}
+
+// OffloadSecretRefs returns the distinct names of the Secrets that the offload
+// plugin configuration of the map refers to. The migration controller resolves
+// these names in the namespace of the map's source provider and copies the
+// content of the Secrets it finds into the namespace a plan targets, so every
+// name here has to be authorized against the requester.
+func (r *StorageMap) OffloadSecretRefs() (names []string) {
+	add := func(name string) {
+		if name != "" && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	for i := range r.Spec.Map {
+		plugin := r.Spec.Map[i].OffloadPlugin
+		if plugin == nil {
+			continue
+		}
+		if c := plugin.VSphereXcopyPluginConfig; c != nil {
+			add(c.SecretRef)
 		}
 	}
 
