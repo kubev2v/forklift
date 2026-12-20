@@ -1335,7 +1335,13 @@ func (c *controller) targetVolumeArgs(ctx context.Context, key string, pvcPrime 
 		return nil, fmt.Errorf("volume %s behind the populator claim %s/%s has no CSI volume handle", pv.Name, pvcPrime.Namespace, pvcPrime.Name)
 	}
 
-	attributes, err := json.Marshal(pv.Spec.CSI.VolumeAttributes)
+	// A nil attributes map marshals to the JSON literal null, which the
+	// worker treats as a failed empty object. Normalize to {}.
+	attrMap := pv.Spec.CSI.VolumeAttributes
+	if attrMap == nil {
+		attrMap = map[string]string{}
+	}
+	attributes, err := json.Marshal(attrMap)
 	if err != nil {
 		return nil, err
 	}

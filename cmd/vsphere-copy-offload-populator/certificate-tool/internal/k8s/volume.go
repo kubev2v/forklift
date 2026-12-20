@@ -27,7 +27,7 @@ const binderImage = "registry.k8s.io/pause:3.9"
 //
 // For WaitForFirstConsumer classes a short-lived binder pod is created first
 // so the claim can provision before the worker starts. The binder is removed
-// before the worker is created so an RWO volume is free for the worker.
+// and observed gone before returning so an RWO volume is free for the worker.
 func TargetVolumeArgs(ctx context.Context, clientset *kubernetes.Clientset, namespace, pvcName string, timeout time.Duration) ([]string, error) {
 	pvc, err := clientset.CoreV1().PersistentVolumeClaims(namespace).Get(ctx, pvcName, metav1.GetOptions{})
 	if err != nil {
@@ -35,15 +35,12 @@ func TargetVolumeArgs(ctx context.Context, clientset *kubernetes.Clientset, name
 	}
 
 	binderName := pvcName + "-bind"
+	createdBinder := false
 	if pvc.Spec.VolumeName == "" {
 		if err := ensureBinderPod(ctx, clientset, namespace, binderName, pvcName); err != nil {
 			return nil, err
 		}
-		defer func() {
-			if delErr := clientset.CoreV1().Pods(namespace).Delete(context.Background(), binderName, metav1.DeleteOptions{}); delErr != nil && !apierrors.IsNotFound(delErr) {
-				klog.Errorf("failed to delete binder pod %s/%s: %v", namespace, binderName, delErr)
-			}
-		}()
+		createdBinder = true
 	}
 
 	var volumeName string
@@ -57,20 +54,42 @@ func TargetVolumeArgs(ctx context.Context, clientset *kubernetes.Clientset, name
 			return volumeName != "", nil
 		})
 	if err != nil {
+		if createdBinder {
+			_ = deleteBinderAndWait(ctx, clientset, namespace, binderName, timeout)
+		}
 		return nil, fmt.Errorf("claim %s/%s was not bound to a volume: %w", namespace, pvcName, err)
 	}
 
 	pv, err := clientset.CoreV1().PersistentVolumes().Get(ctx, volumeName, metav1.GetOptions{})
 	if err != nil {
+		if createdBinder {
+			_ = deleteBinderAndWait(ctx, clientset, namespace, binderName, timeout)
+		}
 		return nil, fmt.Errorf("failed to read volume %s: %w", volumeName, err)
 	}
 	if pv.Spec.CSI == nil || pv.Spec.CSI.VolumeHandle == "" {
+		if createdBinder {
+			_ = deleteBinderAndWait(ctx, clientset, namespace, binderName, timeout)
+		}
 		return nil, fmt.Errorf("volume %s has no CSI volume handle", pv.Name)
 	}
 
-	attributes, err := json.Marshal(pv.Spec.CSI.VolumeAttributes)
+	attrs := pv.Spec.CSI.VolumeAttributes
+	if attrs == nil {
+		attrs = map[string]string{}
+	}
+	attributes, err := json.Marshal(attrs)
 	if err != nil {
+		if createdBinder {
+			_ = deleteBinderAndWait(ctx, clientset, namespace, binderName, timeout)
+		}
 		return nil, fmt.Errorf("failed to encode the volume attributes of %s: %w", pv.Name, err)
+	}
+
+	if createdBinder {
+		if err := deleteBinderAndWait(ctx, clientset, namespace, binderName, timeout); err != nil {
+			return nil, err
+		}
 	}
 
 	return []string{
@@ -116,5 +135,26 @@ func ensureBinderPod(ctx context.Context, clientset *kubernetes.Clientset, names
 		return fmt.Errorf("failed to create binder pod %s/%s: %w", namespace, podName, err)
 	}
 	klog.Infof("Created binder pod %s/%s for WaitForFirstConsumer claim %s", namespace, podName, pvcName)
+	return nil
+}
+
+// deleteBinderAndWait deletes the binder and waits until it is gone so the
+// RWO volume can be attached to the worker.
+func deleteBinderAndWait(ctx context.Context, clientset *kubernetes.Clientset, namespace, podName string, timeout time.Duration) error {
+	err := clientset.CoreV1().Pods(namespace).Delete(ctx, podName, metav1.DeleteOptions{})
+	if err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("failed to delete binder pod %s/%s: %w", namespace, podName, err)
+	}
+	err = wait.PollUntilContextTimeout(ctx, time.Second, timeout, true,
+		func(ctx context.Context) (bool, error) {
+			_, err := clientset.CoreV1().Pods(namespace).Get(ctx, podName, metav1.GetOptions{})
+			if apierrors.IsNotFound(err) {
+				return true, nil
+			}
+			return false, err
+		})
+	if err != nil {
+		return fmt.Errorf("binder pod %s/%s did not finish terminating: %w", namespace, podName, err)
+	}
 	return nil
 }
