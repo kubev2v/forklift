@@ -1304,12 +1304,12 @@ var _ = ginkgo.Describe("Template Validation", func() {
 			Settings.ServiceAccount = savedGlobalSA
 		})
 
-		ginkgo.It("should set plan SA on the VDDK validation job", func() {
+		ginkgo.It("should ignore the plan SA and use the global SA", func() {
 			p := newPlanWithVddkProvider()
 			p.Spec.ServiceAccount = "plan-sa"
-			Settings.ServiceAccount = ""
+			Settings.ServiceAccount = "global-sa"
 			job := createVddkCheckJob(p)
-			gomega.Expect(job.Spec.Template.Spec.ServiceAccountName).To(gomega.Equal("plan-sa"))
+			gomega.Expect(job.Spec.Template.Spec.ServiceAccountName).To(gomega.Equal("global-sa"))
 		})
 
 		ginkgo.It("should fall back to global SA when plan SA is empty", func() {
@@ -1328,12 +1328,12 @@ var _ = ginkgo.Describe("Template Validation", func() {
 			gomega.Expect(job.Spec.Template.Spec.ServiceAccountName).To(gomega.BeEmpty())
 		})
 
-		ginkgo.It("should prefer plan SA over global SA", func() {
+		ginkgo.It("should leave the namespace default SA in place when only the plan SA is set", func() {
 			p := newPlanWithVddkProvider()
 			p.Spec.ServiceAccount = "plan-sa"
-			Settings.ServiceAccount = "global-sa"
+			Settings.ServiceAccount = ""
 			job := createVddkCheckJob(p)
-			gomega.Expect(job.Spec.Template.Spec.ServiceAccountName).To(gomega.Equal("plan-sa"))
+			gomega.Expect(job.Spec.Template.Spec.ServiceAccountName).To(gomega.BeEmpty())
 		})
 	})
 
@@ -1381,14 +1381,14 @@ var _ = ginkgo.Describe("Template Validation", func() {
 			gomega.Expect(validatorContainer.Image).To(gomega.Equal(globalImage))
 		})
 
-		ginkgo.It("should use per-plan virt-v2v image when set", func() {
+		ginkgo.It("should always use the global virt-v2v image and ignore the plan override", func() {
 			perPlanImage := "quay.io/kubev2v/forklift-virt-v2v:custom-build"
 			p := newPlanWithVddkProvider()
 			p.Spec.VirtV2vImage = perPlanImage
 			job := createVddkCheckJob(p)
 
 			validatorContainer := job.Spec.Template.Spec.Containers[0]
-			gomega.Expect(validatorContainer.Image).To(gomega.Equal(perPlanImage))
+			gomega.Expect(validatorContainer.Image).To(gomega.Equal(globalImage))
 		})
 
 		ginkgo.It("should fall back to global image when plan override is empty string", func() {

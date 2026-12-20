@@ -2537,7 +2537,9 @@ func createVddkCheckJob(plan *api.Plan) *batchv1.Job {
 									core.ResourceMemory: resource.MustParse("500Mi"),
 								},
 							},
-							Image: getVirtV2vImage(plan),
+							// Always the operator-configured image;
+							// never a plan-chosen one.
+							Image: Settings.VirtV2vImage,
 							SecurityContext: &core.SecurityContext{
 								AllowPrivilegeEscalation: ptr.To(false),
 								Capabilities: &core.Capabilities{
@@ -2556,7 +2558,9 @@ func createVddkCheckJob(plan *api.Plan) *batchv1.Job {
 			},
 		},
 	}
-	if sa := resolveServiceAccount(plan); sa != "" {
+	// Operator-configured service account, or the namespace default;
+	// never a plan-chosen one.
+	if sa := Settings.ServiceAccount; sa != "" {
 		job.Spec.Template.Spec.ServiceAccountName = sa
 	}
 	return job
