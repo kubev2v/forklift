@@ -33,7 +33,7 @@ func (r *StorageMapAdmitter) Admit(ar *admissionv1.AdmissionReview) *admissionv1
 		return util.ToAdmissionResponseAllow()
 	}
 
-	err = r.authorizeOffloadCredentials(ar.Request)
+	err = authorizeOffloadCredentials(ar.Request, r.Client, &r.storageMap)
 	if err != nil {
 		log.Error(err, "Rejected a storage map that offloads with credentials the requester cannot read")
 		return util.ToAdmissionResponseError(err)
@@ -50,8 +50,12 @@ func (r *StorageMapAdmitter) Admit(ar *admissionv1.AdmissionReview) *admissionv1
 // requester can read it. Without this check, naming a Secret in the source
 // provider's namespace is enough to have its content delivered, which covers
 // every array credential and the controller's own ServiceAccount token.
-func (r *StorageMapAdmitter) authorizeOffloadCredentials(request *admissionv1.AdmissionRequest) (err error) {
-	pair := r.storageMap.Spec.Provider
+//
+// Plan admission calls the same helper when a plan references an offload map,
+// so map read access alone is not enough to start a migration that copies
+// those secrets into the target namespace.
+func authorizeOffloadCredentials(request *admissionv1.AdmissionRequest, c client.Client, storageMap *api.StorageMap) (err error) {
+	pair := storageMap.Spec.Provider
 	if pair.Source.Name == "" || pair.Source.Namespace == "" {
 		err = liberr.New("the storage map configures an offload plugin but does not name a source provider")
 		return
@@ -61,19 +65,19 @@ func (r *StorageMapAdmitter) authorizeOffloadCredentials(request *admissionv1.Ad
 	if err != nil {
 		return
 	}
-	err = util.PermitUser(request, r.Client, providerGR, pair.Source.Name, pair.Source.Namespace, util.Get)
+	err = util.PermitUser(request, c, providerGR, pair.Source.Name, pair.Source.Namespace, util.Get)
 	if err != nil {
 		return
 	}
-	err = util.PermitUser(request, r.Client, providerGR, pair.Destination.Name, pair.Destination.Namespace, util.Get)
+	err = util.PermitUser(request, c, providerGR, pair.Destination.Name, pair.Destination.Namespace, util.Get)
 	if err != nil {
 		return
 	}
 
 	// The builder resolves every offload secretRef in the namespace of the
 	// map's source provider, so the access review has to name that namespace.
-	for _, name := range r.storageMap.OffloadSecretRefs() {
-		err = util.PermitUser(request, r.Client, core.Resource("secrets"), name, pair.Source.Namespace, util.Get)
+	for _, name := range storageMap.OffloadSecretRefs() {
+		err = util.PermitUser(request, c, core.Resource("secrets"), name, pair.Source.Namespace, util.Get)
 		if err != nil {
 			return
 		}
