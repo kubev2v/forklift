@@ -153,7 +153,7 @@ arches:
     sourcerpm: python-six-1.11.0-8.el8.src.rpm
   source: []
   module_metadata:
-  - url: https://cdn.redhat.com/content/dist/rhel8/8.10/x86_64/appstream/os/repodata/11ce1b300420123bd802199e0a31bfb1afd359610aacf99ef999e01f3cfd446b-modules.yaml.gz
+  - url: https://cdn.redhat.com/content/dist/rhel8/8.10/x86_64/appstream/os/repodata/b35109491b3e78a0455e7468a119ec4d26577a786b5be1ce1244b3dde5cbe320-modules.yaml.gz
     repoid: rhel-8-for-x86_64-appstream-rpms
-    size: 908527
-    checksum: sha256:11ce1b300420123bd802199e0a31bfb1afd359610aacf99ef999e01f3cfd446b
+    size: 913984
+    checksum: sha256:b35109491b3e78a0455e7468a119ec4d26577a786b5be1ce1244b3dde5cbe320
