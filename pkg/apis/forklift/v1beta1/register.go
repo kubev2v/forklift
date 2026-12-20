@@ -88,6 +88,11 @@ func GetGroupResource(required runtime.Object) (groupresource schema.GroupResour
 			Group:    SchemeGroupVersion.Group,
 			Resource: "copyappliances",
 		}
+	case *StorageMap:
+		groupresource = schema.GroupResource{
+			Group:    SchemeGroupVersion.Group,
+			Resource: "storagemaps",
+		}
 	default:
 		err = fmt.Errorf("resource type is not known")
 	}
