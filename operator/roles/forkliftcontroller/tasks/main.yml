@@ -252,6 +252,35 @@
         state: "{{ volume_populator_state }}"
         definition: "{{ lookup('template', 'populator/deployment-populator-controller.yml.j2') }}"
 
+  # Copy offload used to add the "populator" ServiceAccount of every target
+  # namespace as a subject of two shared bindings: one in openshift-mtv that
+  # granted write on the operator's leases and on the shared storage-array
+  # credential, and one cluster-scoped binding that granted read on every
+  # PersistentVolume. Subjects were only appended, so both grants outlived the
+  # migration that created them. The controller no longer writes any of these
+  # objects; remove the ones already on the cluster. The namespace is
+  # hardcoded because the removed code hardcoded it.
+  - name: "Revoke the legacy copy-offload grants in the install namespace"
+    k8s:
+      state: absent
+      api_version: rbac.authorization.k8s.io/v1
+      kind: "{{ item.kind }}"
+      name: "{{ item.name }}"
+      namespace: openshift-mtv
+    loop:
+      - { kind: RoleBinding, name: populator-lease-reader-binding }
+      - { kind: Role, name: populator-lease-reader }
+
+  - name: "Revoke the legacy cluster-scoped copy-offload grants"
+    k8s:
+      state: absent
+      api_version: rbac.authorization.k8s.io/v1
+      kind: "{{ item.kind }}"
+      name: "{{ item.name }}"
+    loop:
+      - { kind: ClusterRoleBinding, name: populator-pv-reader-binding }
+      - { kind: ClusterRole, name: populator-pv-reader }
+
   - when: k8s_cluster|bool
     block:
     - name: "Create a trusted CA issuer"
