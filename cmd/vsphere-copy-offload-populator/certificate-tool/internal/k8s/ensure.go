@@ -4,6 +4,7 @@ import (
 	"certificate-tool/internal/utils"
 	"context"
 	"fmt"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -155,11 +156,21 @@ func EnsurePersistentVolumeClaim(clientset *kubernetes.Clientset, namespace stri
 	return nil
 }
 
+// volumeBindTimeout is how long the certification tool waits for the storage
+// class to provision a volume for its fixture claim.
+const volumeBindTimeout = 5 * time.Minute
+
 // EnsurePopulatorPod creates or reapplies a populator Pod mounting its PVC.
 func EnsurePopulatorPod(ctx context.Context, clientset *kubernetes.Clientset, namespace, podName, image, testLabel string, vm utils.VM, storageVendorProduct, pvcName string) error {
 	pods := clientset.CoreV1().Pods(namespace)
 	_, err := pods.Get(ctx, podName, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
+		// The populator is told which volume to copy onto; it has no
+		// permission to look a PersistentVolume up itself.
+		volumeArgs, err := TargetVolumeArgs(ctx, clientset, namespace, pvcName, volumeBindTimeout)
+		if err != nil {
+			return err
+		}
 		mustBeDefined := false
 		pod := &corev1.Pod{
 			ObjectMeta: metav1.ObjectMeta{
@@ -196,6 +207,7 @@ func EnsurePopulatorPod(ctx context.Context, clientset *kubernetes.Clientset, na
 				}},
 			},
 		}
+		pod.Spec.Containers[0].Args = append(pod.Spec.Containers[0].Args, volumeArgs...)
 		if _, err := pods.Create(ctx, pod, metav1.CreateOptions{}); err != nil {
 			return fmt.Errorf("failed to create populator pod %s: %w", podName, err)
 		}

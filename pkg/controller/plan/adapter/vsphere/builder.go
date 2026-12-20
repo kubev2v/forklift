@@ -13,7 +13,6 @@ import (
 	"net"
 	liburl "net/url"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -2785,60 +2784,6 @@ func (r *Builder) ensurePopulatorServiceAccount(namespace string) error {
 
 	err = r.Destination.Create(context.TODO(), &binding, &client.CreateOptions{})
 	if err != nil && !k8serr.IsAlreadyExists(err) {
-		return err
-	}
-
-	clusterRole := rbacv1.ClusterRole{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "populator-pv-reader",
-		},
-		Rules: []rbacv1.PolicyRule{
-			{
-				APIGroups: []string{""},
-				Resources: []string{"persistentvolumes"},
-				Verbs:     []string{"get"},
-			},
-		},
-	}
-
-	err = r.Destination.Create(context.TODO(), &clusterRole, &client.CreateOptions{})
-	if err != nil && !k8serr.IsAlreadyExists(err) {
-		return err
-	}
-	crBinding := rbacv1.ClusterRoleBinding{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "populator-pv-reader-binding",
-		},
-		Subjects: []rbacv1.Subject{
-			{
-				Kind:      "ServiceAccount",
-				Name:      "populator",
-				Namespace: namespace,
-			},
-		},
-		RoleRef: rbacv1.RoleRef{
-			Kind:     "ClusterRole",
-			Name:     "populator-pv-reader",
-			APIGroup: "rbac.authorization.k8s.io",
-		},
-	}
-
-	deploy := &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: crBinding.Name}}
-	_, err = controllerutil.CreateOrPatch(
-		context.TODO(),
-		r.Destination.Client,
-		deploy, func() error {
-			if deploy.CreationTimestamp.IsZero() {
-				deploy.Subjects = crBinding.Subjects
-				deploy.RoleRef = crBinding.RoleRef
-			} else {
-				if !slices.Contains(deploy.Subjects, crBinding.Subjects[0]) {
-					deploy.Subjects = append(deploy.Subjects, crBinding.Subjects[0])
-				}
-			}
-			return nil
-		})
-	if err != nil {
 		return err
 	}
 
