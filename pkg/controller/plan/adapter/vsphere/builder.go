@@ -2603,10 +2603,12 @@ func (r *Builder) mergeSecrets(migrationSecret, migrationSecretNS, storageVendor
 		}
 	}
 
-	// Add controller-level settings for host leases (copy offload)
-	if settings.Settings.HostLeaseNamespace != "" {
-		dst.Data["HOST_LEASE_NAMESPACE"] = []byte(settings.Settings.HostLeaseNamespace)
-	}
+	// The worker takes its ESXi rescan lock in the namespace it runs in. It
+	// used to take it in the namespace Forklift is installed in, which meant
+	// granting a tenant ServiceAccount write on the operator's leases.
+	// Rescans are therefore serialized per target namespace rather than
+	// cluster-wide.
+	dst.Data["HOST_LEASE_NAMESPACE"] = []byte(migrationSecretNS)
 	if settings.Settings.HostLeaseDurationSeconds != "" {
 		dst.Data["HOST_LEASE_DURATION_SECONDS"] = []byte(settings.Settings.HostLeaseDurationSeconds)
 	}
@@ -2648,6 +2650,14 @@ func (r *Builder) mergeSecrets(migrationSecret, migrationSecretNS, storageVendor
 	return nil
 }
 
+// ensurePopulatorServiceAccount creates the identity the offload worker pod
+// runs as, in the namespace the plan targets, together with the permissions
+// the worker needs there.
+//
+// Nothing here may grant that identity access to the namespace Forklift is
+// installed in. A user who can run a pod in the target namespace can run it as
+// this ServiceAccount, so every permission below is one that user already
+// holds in their own namespace.
 func (r *Builder) ensurePopulatorServiceAccount(namespace string) error {
 	r.Log.Info("Ensuring a ServiceAccount for the volume-populator SA")
 	sa := core.ServiceAccount{
@@ -2708,84 +2718,6 @@ func (r *Builder) ensurePopulatorServiceAccount(namespace string) error {
 		return err
 	}
 
-	// Create or update Role in openshift-mtv namespace for cross-namespace lease + secret access
-	desiredRules := []rbacv1.PolicyRule{
-		{
-			APIGroups: []string{"coordination.k8s.io"},
-			Resources: []string{"leases"},
-			Verbs:     []string{"get", "list", "watch", "create", "update"},
-		},
-		{
-			APIGroups:     []string{""},
-			Resources:     []string{"secrets"},
-			Verbs:         []string{"get", "update", "patch"},
-			ResourceNames: []string{storageArraySecretName},
-		},
-	}
-	updatedMtvRole := &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: "populator-lease-reader", Namespace: storageArraySecretNSName}}
-	_, err = controllerutil.CreateOrPatch(
-		context.TODO(),
-		r.Destination.Client,
-		updatedMtvRole, func() error {
-			updatedMtvRole.Rules = desiredRules
-			return nil
-		})
-	if err != nil {
-		return err
-	}
-
-	// Create RoleBinding in openshift-mtv namespace
-	mtvBinding := rbacv1.RoleBinding{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "populator-lease-reader-binding",
-			Namespace: storageArraySecretNSName,
-		},
-		Subjects: []rbacv1.Subject{
-			{
-				Kind:      "ServiceAccount",
-				Name:      "populator",
-				Namespace: namespace,
-			},
-		},
-		RoleRef: rbacv1.RoleRef{
-			Kind:     "Role",
-			Name:     "populator-lease-reader",
-			APIGroup: "rbac.authorization.k8s.io",
-		},
-	}
-
-	updatedMtvBinding := &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: mtvBinding.Name, Namespace: mtvBinding.Namespace}}
-	_, err = controllerutil.CreateOrPatch(
-		context.TODO(),
-		r.Destination.Client,
-		updatedMtvBinding, func() error {
-			if updatedMtvBinding.CreationTimestamp.IsZero() {
-				updatedMtvBinding.Subjects = mtvBinding.Subjects
-				updatedMtvBinding.RoleRef = mtvBinding.RoleRef
-			} else {
-				if !slices.Contains(updatedMtvBinding.Subjects, mtvBinding.Subjects[0]) {
-					updatedMtvBinding.Subjects = append(updatedMtvBinding.Subjects, mtvBinding.Subjects[0])
-				}
-			}
-			return nil
-		})
-	if err != nil {
-		return err
-	}
-
-	// Pre-create the shared storage-array-secret so populator pods can
-	// cache FlashSystem auth tokens in it via Patch.
-	storageSecret := &core.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      storageArraySecretName,
-			Namespace: storageArraySecretNSName,
-		},
-		Data: map[string][]byte{},
-	}
-	if err := r.Destination.Create(context.TODO(), storageSecret, &client.CreateOptions{}); err != nil && !k8serr.IsAlreadyExists(err) {
-		return err
-	}
-
 	clusterRole := rbacv1.ClusterRole{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: "populator-pv-reader",
@@ -2842,11 +2774,6 @@ func (r *Builder) ensurePopulatorServiceAccount(namespace string) error {
 
 	return nil
 }
-
-const (
-	storageArraySecretName   = "storage-array-secret"
-	storageArraySecretNSName = "openshift-mtv"
-)
 
 // addSSHKeysToSecret adds SSH keys from provider controller to the migration secret
 func (r *Builder) addSSHKeysToSecret(secret *core.Secret) error {
