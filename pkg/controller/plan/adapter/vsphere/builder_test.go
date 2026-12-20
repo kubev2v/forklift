@@ -194,6 +194,44 @@ var _ = Describe("vSphere builder", func() {
 			Entry("nfs copy ignores the clone method", v1beta1.ESXiCloneMethodSSH, true, false),
 		)
 
+		It("should refuse PopulatorVolumes when the storage map version differs from the migration stamp", func() {
+			builder := createBuilder(
+				&core.Secret{
+					ObjectMeta: meta.ObjectMeta{Name: "test-secret", Namespace: "test"},
+					Data:       map[string][]byte{"foo": []byte("bar")},
+				},
+			)
+			builder.Source.Inventory = &mockInventory{
+				ds: model.Datastore{Resource: model.Resource{ID: "ds-1"}},
+				vm: model.VM{VM1: model.VM1{
+					VM0:   model.VM0{ID: "test-vm-id", Name: "test"},
+					Disks: []vsphere.Disk{{Datastore: vsphere.Ref{ID: "ds-1"}, File: "[ds] a.vmdk", Bus: vsphere.SCSI, Capacity: 1 << 30, Key: 2000}},
+				}},
+			}
+			storageMap := &v1beta1.StorageMap{
+				ObjectMeta: meta.ObjectMeta{Name: "shared", Namespace: "test", ResourceVersion: "9"},
+				Spec: v1beta1.StorageMapSpec{
+					Provider: testOffloadProviders(),
+					Map: []v1beta1.StoragePair{{
+						Source:      ref.Ref{ID: "ds-1"},
+						Destination: v1beta1.DestinationStorage{StorageClass: "test-sc"},
+						OffloadPlugin: &v1beta1.OffloadPlugin{
+							VSphereXcopyPluginConfig: &v1beta1.VSphereXcopyPluginConfig{
+								StorageVendorProduct: "test-vendor",
+								SecretRef:            "test-secret",
+							},
+						},
+					}},
+				},
+			}
+			builder.Map.Storage = storageMap
+			builder.Migration.Annotations = map[string]string{
+				v1beta1.AnnAuthorizedStorageMapVersion: "test/shared:8",
+			}
+			_, err := builder.PopulatorVolumes(ref.Ref{ID: "test-vm-id"}, nil, "test-secret")
+			Expect(err).To(MatchError(ContainSubstring("changed since this migration was authorized")))
+		})
+
 		It("should refuse PopulatorVolumes when the storage map providers disagree with the plan", func() {
 			builder := createBuilder(
 				&core.Secret{
