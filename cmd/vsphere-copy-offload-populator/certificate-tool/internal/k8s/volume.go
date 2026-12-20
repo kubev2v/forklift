@@ -35,12 +35,10 @@ func TargetVolumeArgs(ctx context.Context, clientset *kubernetes.Clientset, name
 	}
 
 	binderName := pvcName + "-bind"
-	createdBinder := false
 	if pvc.Spec.VolumeName == "" {
 		if err := ensureBinderPod(ctx, clientset, namespace, binderName, pvcName); err != nil {
 			return nil, err
 		}
-		createdBinder = true
 	}
 
 	var volumeName string
@@ -54,23 +52,17 @@ func TargetVolumeArgs(ctx context.Context, clientset *kubernetes.Clientset, name
 			return volumeName != "", nil
 		})
 	if err != nil {
-		if createdBinder {
-			_ = deleteBinderAndWait(ctx, clientset, namespace, binderName, timeout)
-		}
+		_ = deleteBinderAndWait(ctx, clientset, namespace, binderName, timeout)
 		return nil, fmt.Errorf("claim %s/%s was not bound to a volume: %w", namespace, pvcName, err)
 	}
 
 	pv, err := clientset.CoreV1().PersistentVolumes().Get(ctx, volumeName, metav1.GetOptions{})
 	if err != nil {
-		if createdBinder {
-			_ = deleteBinderAndWait(ctx, clientset, namespace, binderName, timeout)
-		}
+		_ = deleteBinderAndWait(ctx, clientset, namespace, binderName, timeout)
 		return nil, fmt.Errorf("failed to read volume %s: %w", volumeName, err)
 	}
 	if pv.Spec.CSI == nil || pv.Spec.CSI.VolumeHandle == "" {
-		if createdBinder {
-			_ = deleteBinderAndWait(ctx, clientset, namespace, binderName, timeout)
-		}
+		_ = deleteBinderAndWait(ctx, clientset, namespace, binderName, timeout)
 		return nil, fmt.Errorf("volume %s has no CSI volume handle", pv.Name)
 	}
 
@@ -80,16 +72,15 @@ func TargetVolumeArgs(ctx context.Context, clientset *kubernetes.Clientset, name
 	}
 	attributes, err := json.Marshal(attrs)
 	if err != nil {
-		if createdBinder {
-			_ = deleteBinderAndWait(ctx, clientset, namespace, binderName, timeout)
-		}
+		_ = deleteBinderAndWait(ctx, clientset, namespace, binderName, timeout)
 		return nil, fmt.Errorf("failed to encode the volume attributes of %s: %w", pv.Name, err)
 	}
 
-	if createdBinder {
-		if err := deleteBinderAndWait(ctx, clientset, namespace, binderName, timeout); err != nil {
-			return nil, err
-		}
+	// Always remove a binder before the worker attaches. A prior interrupted
+	// run can leave pvcName-bind running after the claim is already bound, in
+	// which case this call never created one but the RWO volume is still held.
+	if err := deleteBinderAndWait(ctx, clientset, namespace, binderName, timeout); err != nil {
+		return nil, err
 	}
 
 	return []string{

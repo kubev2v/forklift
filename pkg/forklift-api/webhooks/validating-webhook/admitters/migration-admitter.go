@@ -85,7 +85,7 @@ func (admitter *MigrationAdmitter) Admit(ar *admissionv1.AdmissionReview) *admis
 	// or did not yet offload. Re-check the live map here and require the
 	// migration to be stamped with that map's resourceVersion so a later map
 	// change cannot deliver secrets that were never authorized.
-	storageMap, err := authorizePlanOffloadCredentials(ar.Request, admitter.Client, &admitter.plan)
+	storageMap, _, err := authorizePlanOffloadCredentials(ar.Request, admitter.Client, &admitter.plan)
 	if err != nil {
 		log.Error(err, "Migration author cannot use the plan storage map for copy offload")
 		return util.ToAdmissionResponseError(err)
