@@ -104,7 +104,7 @@ func (admitter *PlanAdmitter) validateStorageMapAccess(ar *admissionv1.Admission
 		return err
 	}
 
-	_, err = authorizePlanOffloadCredentials(ar.Request, admitter.Client, &admitter.plan)
+	_, _, err = authorizePlanOffloadCredentials(ar.Request, admitter.Client, &admitter.plan)
 	if err != nil {
 		log.Error(err, "Plan author cannot use the storage map for copy offload", "storageMap", mapRef.Name)
 		return err
