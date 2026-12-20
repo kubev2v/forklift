@@ -10,6 +10,7 @@ import (
 	admissionv1 "k8s.io/api/admission/v1beta1"
 	authz "k8s.io/api/authorization/v1"
 	core "k8s.io/api/core/v1"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -196,6 +197,10 @@ var _ = Describe("Plan offload storage map", func() {
 			MatchError(ContainSubstring("secrets/array-creds")))
 	})
 
+	It("admits a plan when the map does not exist yet", func() {
+		Expect(validate(reviewClient(nil), planFor("shared", "openshift-mtv"))).To(Succeed())
+	})
+
 	It("rejects a plan that pairs an offload map with a different source provider", func() {
 		// The builder resolves the map's secretRef in the namespace of the
 		// plan's source provider, so admitting this would deliver a secret
@@ -221,5 +226,97 @@ var _ = Describe("Plan offload storage map", func() {
 			MatchError(ContainSubstring("storagemaps/shared")))
 
 		Expect(validate(reviewClient(nil), planFor("shared", "openshift-mtv"))).To(Succeed())
+	})
+})
+
+var _ = Describe("Migration offload storage map", func() {
+	planAndMap := func() (*api.Plan, *api.StorageMap) {
+		storageMap := offloadMap(&api.OffloadPlugin{
+			VSphereXcopyPluginConfig: &api.VSphereXcopyPluginConfig{SecretRef: "array-creds"},
+		})
+		storageMap.Name = "shared"
+		storageMap.Namespace = "openshift-mtv"
+		storageMap.ResourceVersion = "42"
+		p := api.Plan{
+			ObjectMeta: meta.ObjectMeta{Name: "plan", Namespace: "openshift-mtv"},
+			Spec: api.PlanSpec{
+				Provider: provider.Pair{
+					Source:      core.ObjectReference{Name: "vsphere", Namespace: "openshift-mtv"},
+					Destination: core.ObjectReference{Name: "host", Namespace: "openshift-mtv"},
+				},
+				Map: plan.Map{
+					Storage: core.ObjectReference{Name: "shared", Namespace: "openshift-mtv"},
+				},
+				TargetNamespace: "target",
+			},
+		}
+		return &p, &storageMap
+	}
+
+	admitMigration := func(c client.Client, migration api.Migration, p *api.Plan) *admissionv1.AdmissionResponse {
+		raw, err := json.Marshal(migration)
+		Expect(err).NotTo(HaveOccurred())
+		return (&MigrationAdmitter{Client: c, plan: *p}).Admit(&admissionv1.AdmissionReview{
+			Request: &admissionv1.AdmissionRequest{
+				Operation: admissionv1.Create,
+				Object:    runtime.RawExtension{Raw: raw},
+			},
+		})
+	}
+
+	It("rejects a migration whose author cannot read an offload secret", func() {
+		p, storageMap := planAndMap()
+		c := reviewClient([]string{"secrets/array-creds"}, p, storageMap,
+			&api.Provider{ObjectMeta: meta.ObjectMeta{Name: "vsphere", Namespace: "openshift-mtv"}},
+			&api.Provider{ObjectMeta: meta.ObjectMeta{Name: "host", Namespace: "openshift-mtv"}},
+		)
+		migration := api.Migration{
+			ObjectMeta: meta.ObjectMeta{
+				Annotations: map[string]string{
+					api.AnnAuthorizedStorageMapVersion: api.AuthorizedStorageMapVersion(storageMap),
+				},
+			},
+			Spec: api.MigrationSpec{
+				Plan: core.ObjectReference{Name: "plan", Namespace: "openshift-mtv"},
+			},
+		}
+		resp := admitMigration(c, migration, p)
+		Expect(resp.Allowed).To(BeFalse())
+		Expect(resp.Result.Message).To(ContainSubstring("secrets/array-creds"))
+	})
+
+	It("rejects a migration not stamped with the current storage map version", func() {
+		p, storageMap := planAndMap()
+		c := reviewClient(nil, p, storageMap,
+			&api.Provider{ObjectMeta: meta.ObjectMeta{Name: "vsphere", Namespace: "openshift-mtv"}},
+			&api.Provider{ObjectMeta: meta.ObjectMeta{Name: "host", Namespace: "openshift-mtv"}},
+		)
+		migration := api.Migration{
+			Spec: api.MigrationSpec{
+				Plan: core.ObjectReference{Name: "plan", Namespace: "openshift-mtv"},
+			},
+		}
+		resp := admitMigration(c, migration, p)
+		Expect(resp.Allowed).To(BeFalse())
+		Expect(resp.Result.Message).To(ContainSubstring("not bound to the current storage map version"))
+	})
+
+	It("admits a migration stamped for the authorized offload map", func() {
+		p, storageMap := planAndMap()
+		c := reviewClient(nil, p, storageMap,
+			&api.Provider{ObjectMeta: meta.ObjectMeta{Name: "vsphere", Namespace: "openshift-mtv"}},
+			&api.Provider{ObjectMeta: meta.ObjectMeta{Name: "host", Namespace: "openshift-mtv"}},
+		)
+		migration := api.Migration{
+			ObjectMeta: meta.ObjectMeta{
+				Annotations: map[string]string{
+					api.AnnAuthorizedStorageMapVersion: api.AuthorizedStorageMapVersion(storageMap),
+				},
+			},
+			Spec: api.MigrationSpec{
+				Plan: core.ObjectReference{Name: "plan", Namespace: "openshift-mtv"},
+			},
+		}
+		Expect(admitMigration(c, migration, p).Allowed).To(BeTrue())
 	})
 })

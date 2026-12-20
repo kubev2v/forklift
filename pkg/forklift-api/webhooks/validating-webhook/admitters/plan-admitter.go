@@ -2,17 +2,13 @@ package admitters
 
 import (
 	"context"
-
-	core "k8s.io/api/core/v1"
-	v1 "k8s.io/api/storage/v1"
-	k8serr "k8s.io/apimachinery/pkg/api/errors"
-	cnv "kubevirt.io/api/core/v1"
-	"sigs.k8s.io/controller-runtime/pkg/client"
-
 	"encoding/json"
 	"fmt"
 
 	admissionv1 "k8s.io/api/admission/v1beta1"
+	v1 "k8s.io/api/storage/v1"
+	cnv "kubevirt.io/api/core/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
 	"github.com/kubev2v/forklift/pkg/forklift-api/webhooks/util"
@@ -85,19 +81,11 @@ func (admitter *PlanAdmitter) validateStorage() error {
 
 // validateStorageMapAccess requires the requester to hold get on the storage
 // map the plan references, and requires a map that configures copy offload to
-// name the same providers as the plan.
+// name the same providers as the plan and grant get on its offload secrets.
 //
-// Running a plan whose map offloads copies the credentials the map names into
-// the plan's target namespace, so referencing a map has to be as privileged as
-// reading it and the offload secrets it names. The provider pair has to agree
-// because the builder resolves the offload secretRef in the namespace of the
-// *plan's* source provider: a plan that pairs a map admitted against one
-// provider's namespace with a source provider in another would read a Secret
-// nobody was authorized for.
-//
-// The storage-map access review is independent of whether the map exists yet,
-// so a plan cannot be admitted ahead of the map it will later use. Offload
-// secret reviews run only once the map is present and configures offload.
+// A plan can still be admitted when the map is missing or does not yet
+// offload. Migration admission re-checks the live map so a later offload
+// enablement cannot deliver secrets the migration author cannot read.
 func (admitter *PlanAdmitter) validateStorageMapAccess(ar *admissionv1.AdmissionReview) error {
 	mapRef := admitter.plan.Spec.Map.Storage
 	if !libref.RefSet(&mapRef) {
@@ -116,46 +104,13 @@ func (admitter *PlanAdmitter) validateStorageMapAccess(ar *admissionv1.Admission
 		return err
 	}
 
-	storageMap := api.StorageMap{}
-	err = admitter.Client.Get(
-		context.TODO(),
-		client.ObjectKey{
-			Namespace: mapRef.Namespace,
-			Name:      mapRef.Name,
-		},
-		&storageMap)
-	if k8serr.IsNotFound(err) {
-		// The plan controller reports the dangling reference as a condition.
-		return nil
-	}
+	_, err = authorizePlanOffloadCredentials(ar.Request, admitter.Client, &admitter.plan)
 	if err != nil {
-		log.Error(err, "Couldn't get the storage map")
-		return err
-	}
-	if !storageMap.IsUsingOffloadPlugin() {
-		return nil
-	}
-
-	pair := storageMap.Spec.Provider
-	if !sameReference(pair.Source, admitter.plan.Spec.Provider.Source) ||
-		!sameReference(pair.Destination, admitter.plan.Spec.Provider.Destination) {
-		err = liberr.New("the storage map configures copy offload for a different provider pair than the plan")
-		log.Error(err, "Storage map and plan disagree on the providers", "storageMap", mapRef.Name)
-		return err
-	}
-
-	err = authorizeOffloadCredentials(ar.Request, admitter.Client, &storageMap)
-	if err != nil {
-		log.Error(err, "Plan author cannot read the offload credentials the storage map names", "storageMap", mapRef.Name)
+		log.Error(err, "Plan author cannot use the storage map for copy offload", "storageMap", mapRef.Name)
 		return err
 	}
 
 	return nil
-}
-
-// sameReference is true when both references name the same object.
-func sameReference(a, b core.ObjectReference) bool {
-	return a.Namespace == b.Namespace && a.Name == b.Name
 }
 
 func (admitter *PlanAdmitter) validateWarmMigrations() error {
