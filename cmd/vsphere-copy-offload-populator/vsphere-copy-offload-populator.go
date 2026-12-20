@@ -340,9 +340,14 @@ func targetVolume() (populator.PersistentVolume, error) {
 	}
 
 	attributes := map[string]string{}
-	if pvVolumeAttributes != "" {
+	// Treat omitted, empty, and JSON null as an empty map. json.Marshal of a
+	// nil map produces "null", which must not leave VolumeAttributes nil.
+	if pvVolumeAttributes != "" && pvVolumeAttributes != "null" {
 		if err := json.Unmarshal([]byte(pvVolumeAttributes), &attributes); err != nil {
 			return populator.PersistentVolume{}, fmt.Errorf("failed to parse --pv-volume-attributes: %w", err)
+		}
+		if attributes == nil {
+			attributes = map[string]string{}
 		}
 	}
 
