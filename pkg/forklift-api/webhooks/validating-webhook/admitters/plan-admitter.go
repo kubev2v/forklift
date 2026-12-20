@@ -118,35 +118,58 @@ func (admitter *PlanAdmitter) validateLUKS() error {
 }
 
 // validateSecretAccess enforces that the requesting user is authorized to
-// read every secret the plan references.
-//
-// The migration controller reads the LUKS decryption secrets referenced by
-// the plan's VMs wherever they live, using its own cluster-wide privileges,
-// and copies them — together with a connection secret derived from the
-// provider credentials — into the plan's target namespace. Migration pods,
-// which may run a plan-specified image, mount these copies. Requiring read
-// access to every referenced secret and to the secrets of the target
-// namespace ensures the controller never copies or mounts a secret the
-// requesting user could not have read anyway, which would allow a user to
-// exfiltrate secrets from namespaces they have no access to.
+// read every secret the plan's execution reads with the controller's own
+// privileges and copies into the tenant-chosen target namespace.
 func (admitter *PlanAdmitter) validateSecretAccess(request *admissionv1.AdmissionRequest) error {
+	return validatePlanSecretAccess(request, admitter.Client, &admitter.plan, &admitter.sourceProvider, &admitter.destinationProvider)
+}
+
+// validatePlanSecretAccess enforces the secret authorization a plan's
+// execution requires: the plan's migration controller reads the source
+// provider's credentials and the LUKS decryption secrets referenced by the
+// plan's VMs, using its own cluster-wide privileges, and copies them into
+// a Secret in the plan's tenant-chosen target namespace, where the
+// requesting user can read them. Migration pods, which may run a
+// plan-specified image, mount these copies. Requiring read access to
+// every secret the flow copies ensures the controller never
+// re-materializes a secret the requesting user could not have read anyway
+// — whether it lives in the same namespace as the plan, the provider, or
+// anywhere else — which would allow a user to exfiltrate credentials from
+// namespaces they have no access to. The plan and migration admitters
+// share this validation: creating either is what sets the controller's
+// copies in motion.
+func validatePlanSecretAccess(
+	request *admissionv1.AdmissionRequest,
+	cl client.Client,
+	plan *api.Plan,
+	sourceProvider, destinationProvider *api.Provider,
+) error {
 	// Secret copies land in the target namespace of this cluster only when
 	// the destination is the host cluster; a remote destination is governed
 	// by its own RBAC which a local SubjectAccessReview cannot evaluate.
-	if admitter.destinationProvider.IsHost() {
+	if destinationProvider.IsHost() {
 		err := util.PermitUser(
 			request,
-			admitter.Client,
+			cl,
 			secretsGroupResource,
 			"",
-			admitter.plan.Spec.TargetNamespace,
+			plan.Spec.TargetNamespace,
 			util.Get)
 		if err != nil {
 			return err
 		}
 	}
 
-	for _, vm := range admitter.plan.Spec.VMs {
+	// The controller copies the source provider's credentials verbatim
+	// into the plan's target namespace (populator and CDI imports) and
+	// builds a connection secret from them in the plan's namespace
+	// (conversion and deep inspection pods). The requesting user must be
+	// able to read the provider's secret directly.
+	if err := validateProviderSecretAccess(request, cl, sourceProvider); err != nil {
+		return err
+	}
+
+	for _, vm := range plan.Spec.VMs {
 		if vm.LUKS.Name == "" {
 			continue
 		}
@@ -154,11 +177,11 @@ func (admitter *PlanAdmitter) validateSecretAccess(request *admissionv1.Admissio
 		// the plan's namespace; mirror that resolution here.
 		namespace := vm.LUKS.Namespace
 		if namespace == "" {
-			namespace = admitter.plan.Namespace
+			namespace = plan.Namespace
 		}
 		err := util.PermitUser(
 			request,
-			admitter.Client,
+			cl,
 			secretsGroupResource,
 			vm.LUKS.Name,
 			namespace,
