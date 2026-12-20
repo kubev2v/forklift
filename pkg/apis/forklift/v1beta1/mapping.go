@@ -356,7 +356,7 @@ func (r *StorageMap) FindStorageByName(storageName string) (pair StoragePair, fo
 
 // AnnAuthorizedStorageMapVersion records the storage map identity and
 // resourceVersion a Migration was authorized against for copy offload. The
-// migration mutator stamps it; the controller refuses to copy credentials
+// migration mutator stamps it. The controller refuses to copy credentials
 // when the live map no longer matches.
 const AnnAuthorizedStorageMapVersion = "forklift.konveyor.io/authorized-storage-map-version"
 
