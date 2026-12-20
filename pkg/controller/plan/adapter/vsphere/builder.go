@@ -2684,13 +2684,19 @@ func (r *Builder) mergeSecrets(migrationSecret, migrationSecretNS, storageVendor
 
 	// The provider's SSH private key reaches the ESXi hosts, and this secret
 	// is readable by anyone with access to the target namespace. Only the ssh
-	// clone method consumes it, so no other method receives it.
-	if r.Source.Provider.Type() == api.VSphere && !nfsCopy && r.esxiCloneMethod() == api.ESXiCloneMethodSSH {
+	// clone method consumes it, so no other method receives it. Strip keys on
+	// the non-ssh path so an update of a secret written by an older release
+	// (or a prior ssh run) does not keep them via maps.Copy.
+	deliverSSH := r.Source.Provider.Type() == api.VSphere && !nfsCopy && r.esxiCloneMethod() == api.ESXiCloneMethodSSH
+	if deliverSSH {
 		err := r.addSSHKeysToSecret(dst)
 		if err != nil {
 			r.Log.Error(err, "Failed to add SSH keys to secret", "secret", dst.Name)
 			// Continue without SSH keys - this will fall back to VIB method or fail gracefully
 		}
+	} else {
+		delete(dst.Data, "SSH_PRIVATE_KEY")
+		delete(dst.Data, "SSH_PUBLIC_KEY")
 	}
 
 	if err := controllerutil.SetOwnerReference(pvc, dst, r.Scheme()); err != nil {
@@ -2710,6 +2716,10 @@ func (r *Builder) mergeSecrets(migrationSecret, migrationSecretNS, storageVendor
 		}
 	} else {
 		maps.Copy(existing.Data, dst.Data)
+		if !deliverSSH {
+			delete(existing.Data, "SSH_PRIVATE_KEY")
+			delete(existing.Data, "SSH_PUBLIC_KEY")
+		}
 		if err := controllerutil.SetOwnerReference(pvc, existing, r.Scheme()); err != nil {
 			return fmt.Errorf("failed to set owner reference: %w", err)
 		}
