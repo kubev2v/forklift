@@ -2612,8 +2612,10 @@ func (r *Builder) mergeSecrets(migrationSecret, migrationSecretNS, storageVendor
 		dst.Data["HOST_LEASE_DURATION_SECONDS"] = []byte(settings.Settings.HostLeaseDurationSeconds)
 	}
 
-	// Add SSH keys for vSphere providers
-	if r.Source.Provider.Type() == api.VSphere {
+	// The provider's SSH private key reaches the ESXi hosts, and this secret
+	// is readable by anyone with access to the target namespace. Only the ssh
+	// clone method consumes it, so no other method receives it.
+	if r.Source.Provider.Type() == api.VSphere && !nfsCopy && r.esxiCloneMethod() == api.ESXiCloneMethodSSH {
 		err := r.addSSHKeysToSecret(dst)
 		if err != nil {
 			r.Log.Error(err, "Failed to add SSH keys to secret", "secret", dst.Name)
