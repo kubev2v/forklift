@@ -100,7 +100,10 @@ func main() {
 		}
 		storageApi = &sm
 	case forklift.StorageVendorProductFlashSystem:
-		sm, err := flashsystem.NewFlashSystemClonner(storageHostname, storageUsername, storagePassword, storageSkipSSLVerification == "true")
+		// No shared token cache: workers no longer have access to
+		// storage-array-secret in the install namespace. Login per pod is
+		// intentional and already tolerates a missing cache.
+		sm, err := flashsystem.NewFlashSystemClonner(storageHostname, storageUsername, storagePassword, storageSkipSSLVerification == "true", nil)
 		if err != nil {
 			klog.Fatalf("failed to initialize flashsystem storage mapper with %s", err)
 		}
