@@ -37,6 +37,48 @@ func (admitter *ProviderAdmitter) validateDatacenter() error {
 	return nil
 }
 
+// validateSecretAccess enforces that a provider only references a secret
+// in its own namespace, and that the requesting user is authorized to read
+// that secret.
+//
+// The provider controller resolves the provider secret with its own
+// cluster-wide privileges — always in the provider's namespace
+// (Provider.SecretKey) — to validate the connection, and the plan
+// controller copies its contents verbatim into a Secret in the plan's
+// tenant-chosen target namespace, where the requesting user can read it.
+// Requiring read access to the referenced secret at admission time ensures
+// the controller never reads and re-materializes credentials the
+// requesting user could not have read anyway. A cross-namespace reference
+// is rejected outright: it is already unusable at validation time
+// (SecretNamespaceError), and reporting it at admission keeps the
+// configuration from being persisted at all.
+func (admitter *ProviderAdmitter) validateSecretAccess(request *admissionv1.AdmissionRequest) error {
+	if admitter.provider.IsHost() {
+		return nil
+	}
+	ref := admitter.provider.Spec.Secret
+	if ref.Name == "" {
+		return nil
+	}
+	if ref.Namespace == "" {
+		ref.Namespace = admitter.provider.Namespace
+	}
+	if ref.Namespace != admitter.provider.Namespace {
+		return &api.SecretNamespaceError{
+			Name:              ref.Name,
+			ProviderNamespace: admitter.provider.Namespace,
+			SecretNamespace:   ref.Namespace,
+		}
+	}
+	return util.PermitUser(
+		request,
+		admitter.Client,
+		secretsGroupResource,
+		ref.Name,
+		ref.Namespace,
+		util.Get)
+}
+
 func (admitter *ProviderAdmitter) Admit(ar *admissionv1.AdmissionReview) *admissionv1.AdmissionResponse {
 	log.Info("Provider admitter was called")
 	raw := ar.Request.Object.Raw
@@ -50,6 +92,10 @@ func (admitter *ProviderAdmitter) Admit(ar *admissionv1.AdmissionReview) *admiss
 	}
 
 	if err := admitter.validateDatacenter(); err != nil {
+		return util.ToAdmissionResponseError(err)
+	}
+
+	if err := admitter.validateSecretAccess(ar.Request); err != nil {
 		return util.ToAdmissionResponseError(err)
 	}
 
