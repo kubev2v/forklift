@@ -192,6 +192,46 @@ var _ = Describe("vSphere builder", func() {
 			Entry("vib clone method", v1beta1.ESXiCloneMethodVIB, false, false),
 			Entry("nfs copy ignores the clone method", v1beta1.ESXiCloneMethodSSH, true, false),
 		)
+
+		It("should strip leftover SSH keys when updating a disk secret for vib", func() {
+			builder := createBuilder(
+				&core.Secret{
+					ObjectMeta: meta.ObjectMeta{Name: "storage-test-secret", Namespace: "test"},
+				},
+				&core.Secret{
+					ObjectMeta: meta.ObjectMeta{Name: "migration-test-secret", Namespace: "test"},
+				},
+				&core.Secret{
+					ObjectMeta: meta.ObjectMeta{Name: "merged-test-secret", Namespace: "test"},
+					Data: map[string][]byte{
+						"SSH_PRIVATE_KEY": []byte("stale-private"),
+						"SSH_PUBLIC_KEY":  []byte("stale-public"),
+						"providerkey":     []byte("old"),
+					},
+				},
+				&core.Secret{
+					ObjectMeta: meta.ObjectMeta{Name: "offload-ssh-keys-test-vsphere-provider-private", Namespace: "test"},
+					Data:       map[string][]byte{"private-key": []byte("fake-private-key")},
+				},
+				&core.Secret{
+					ObjectMeta: meta.ObjectMeta{Name: "offload-ssh-keys-test-vsphere-provider-public", Namespace: "test"},
+					Data:       map[string][]byte{"public-key": []byte("fake-public-key")},
+				},
+			)
+			builder.Source.Provider.Spec.Settings = map[string]string{v1beta1.ESXiCloneMethod: v1beta1.ESXiCloneMethodVIB}
+
+			pvc := &core.PersistentVolumeClaim{
+				ObjectMeta: meta.ObjectMeta{Name: "test-pvc", Namespace: "test"},
+			}
+			Expect(builder.mergeSecrets("migration-test-secret", "test", "storage-test-secret", "test", "merged-test-secret", pvc, "", false)).To(Succeed())
+
+			underTest := core.Secret{}
+			Expect(builder.Destination.Get(context.Background(), client.ObjectKey{
+				Name: "merged-test-secret", Namespace: "test"}, &underTest)).To(Succeed())
+			Expect(underTest.Data).NotTo(HaveKey("SSH_PRIVATE_KEY"))
+			Expect(underTest.Data).NotTo(HaveKey("SSH_PUBLIC_KEY"))
+		})
+
 		It("should set default access mode to ReadWriteMany for block volumes", func() {
 			// Setup
 			builder := createBuilder(
