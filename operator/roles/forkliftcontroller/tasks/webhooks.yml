@@ -50,3 +50,8 @@
       state: "{{ webhook_state }}"
       definition: "{{ lookup('template', 'api/mutatingwebhookconfiguration-providers.yml.j2') }}"
 
+  - name: "Setup migrations mutating webhook configuration"
+    k8s:
+      state: "{{ webhook_state }}"
+      definition: "{{ lookup('template', 'api/mutatingwebhookconfiguration-migrations.yml.j2') }}"
+

@@ -51,9 +51,9 @@ func (r *StorageMapAdmitter) Admit(ar *admissionv1.AdmissionReview) *admissionv1
 // provider's namespace is enough to have its content delivered, which covers
 // every array credential and the controller's own ServiceAccount token.
 //
-// Plan admission calls the same helper when a plan references an offload map,
-// so map read access alone is not enough to start a migration that copies
-// those secrets into the target namespace.
+// Plan and migration admission call the same helper when a plan's map
+// configures offload, so map read access alone is not enough to start a
+// migration that copies those secrets into the target namespace.
 func authorizeOffloadCredentials(request *admissionv1.AdmissionRequest, c client.Client, storageMap *api.StorageMap) (err error) {
 	pair := storageMap.Spec.Provider
 	if pair.Source.Name == "" || pair.Source.Namespace == "" {
