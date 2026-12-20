@@ -276,10 +276,11 @@ func TestAdmitPlanSecretAccess(t *testing.T) {
 }
 
 // TestAdmitPlanPodOverrides asserts that the plan-level pod overrides
-// (spec.virtV2vImage, spec.serviceAccount) are only admitted when the
-// requesting user could create pods in the namespaces where the plan's
-// controller runs them, and that updates which leave the overrides
-// untouched are not re-authorized.
+// are gated at admission: spec.virtV2vImage is rejected outright (the
+// conversion image is cluster-configured), while spec.serviceAccount is
+// only admitted when the requesting user could create pods in the
+// namespaces where the plan's controller runs them, and that updates
+// which leave the overrides untouched are not re-validated.
 func TestAdmitPlanPodOverrides(t *testing.T) {
 	withImage := func(plan api.Plan) api.Plan {
 		plan.Spec.VirtV2vImage = "quay.io/example/virt-v2v:latest"
@@ -312,21 +313,22 @@ func TestAdmitPlanPodOverrides(t *testing.T) {
 		wantMessage []string
 	}{
 		{
-			name: "rejects spec.virtV2vImage when the user cannot create pods in the target namespace",
+			name: "rejects spec.virtV2vImage",
 			review: func(t *testing.T) *admissionv1.AdmissionReview {
 				return admissionReview(t, withImage(warmHostPlan()))
 			},
-			deny:        denyPodCreate("target-ns"),
+			deny:        denyNothing,
 			allowed:     false,
-			wantMessage: []string{"spec.virtV2vImage", "pods", "target-ns"},
+			wantMessage: []string{"spec.virtV2vImage", "virt_v2v_image_fqin"},
 		},
 		{
-			name: "accepts spec.virtV2vImage when the user can create pods in the target namespace",
+			name: "rejects spec.virtV2vImage even when the user can create pods in the target namespace",
 			review: func(t *testing.T) *admissionv1.AdmissionReview {
 				return admissionReview(t, withImage(warmHostPlan()))
 			},
-			deny:    denyPodCreate("ns1"),
-			allowed: true,
+			deny:        denyPodCreate("ns1"),
+			allowed:     false,
+			wantMessage: []string{"spec.virtV2vImage", "virt_v2v_image_fqin"},
 		},
 		{
 			name: "rejects spec.serviceAccount when the user cannot create pods in the target namespace",
@@ -367,9 +369,9 @@ func TestAdmitPlanPodOverrides(t *testing.T) {
 			review: func(t *testing.T) *admissionv1.AdmissionReview {
 				return updateAdmissionReview(t, warmHostPlan(), withImage(warmHostPlan()))
 			},
-			deny:        denyPodCreate("target-ns"),
+			deny:        allowAll,
 			allowed:     false,
-			wantMessage: []string{"spec.virtV2vImage"},
+			wantMessage: []string{"spec.virtV2vImage", "virt_v2v_image_fqin"},
 		},
 		{
 			name: "accepts an unrelated update of a plan that already carries overrides",

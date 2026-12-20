@@ -154,8 +154,9 @@ func PodConfigFromSpec(conversion *api.Conversion) PodConfig {
 // PodConfigFromPlan builds a PodConfig from an api.Plan.
 func PodConfigFromPlan(p *api.Plan) PodConfig {
 	return PodConfig{
-		TargetNamespace:            p.Spec.TargetNamespace,
-		Image:                      p.Spec.VirtV2vImage,
+		TargetNamespace: p.Spec.TargetNamespace,
+		// The plan-level image override is rejected at admission and
+		// ignored here; pods run the cluster-configured image.
 		XfsCompatibility:           p.Spec.XfsCompatibility,
 		Fstrim:                     p.Spec.Fstrim,
 		ConversionTempStorageClass: p.Spec.ConversionTempStorageClass,

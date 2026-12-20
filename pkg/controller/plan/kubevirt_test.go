@@ -456,11 +456,11 @@ var _ = ginkgo.Describe("kubevirt tests", func() {
 			Expect(getVirtV2vImage(p)).To(Equal(globalImage))
 		})
 
-		ginkgo.It("should return the per-plan image when set", func() {
+		ginkgo.It("should ignore the per-plan image and return the global image", func() {
 			perPlanImage := "quay.io/kubev2v/forklift-virt-v2v:custom-build"
 			p := createPlanKubevirt(nil)
 			p.Spec.VirtV2vImage = perPlanImage
-			Expect(getVirtV2vImage(p)).To(Equal(perPlanImage))
+			Expect(getVirtV2vImage(p)).To(Equal(globalImage))
 		})
 
 		ginkgo.It("should fall back to global image when plan override is empty string", func() {
@@ -481,12 +481,12 @@ var _ = ginkgo.Describe("kubevirt tests", func() {
 			Expect(getVirtV2vImage(p)).To(Equal(globalImage))
 		})
 
-		ginkgo.It("should prioritize VirtV2vImage over XfsCompatibility when both are set", func() {
+		ginkgo.It("should return the XFS image when XfsCompatibility is set even with a per-plan image", func() {
 			perPlanImage := "quay.io/kubev2v/forklift-virt-v2v:custom-build"
 			p := createPlanKubevirt(nil)
 			p.Spec.VirtV2vImage = perPlanImage
 			p.Spec.XfsCompatibility = true
-			Expect(getVirtV2vImage(p)).To(Equal(perPlanImage))
+			Expect(getVirtV2vImage(p)).To(Equal(xfsImage))
 		})
 
 		ginkgo.It("should return XFS image when XfsCompatibility is true and VirtV2vImage is empty", func() {
