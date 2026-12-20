@@ -1445,6 +1445,33 @@ func (r *Builder) offloadProvidersMatch() bool {
 		pair.Destination.Name == r.Plan.Spec.Provider.Destination.Name
 }
 
+// ensureOffloadCredentialAuthorization refuses to copy array credentials when
+// the storage map's provider pair disagrees with the plan, or when the live
+// map no longer matches the version the migration was authorized against.
+func (r *Builder) ensureOffloadCredentialAuthorization() error {
+	if r.Map.Storage == nil || !r.Map.Storage.IsUsingOffloadPlugin() {
+		return nil
+	}
+	if !r.offloadProvidersMatch() {
+		return liberr.New("storage map configures copy offload for a different provider pair than the plan")
+	}
+	// Maps loaded from the API always carry a resourceVersion. Bind the copy
+	// to that version when present so a map change after admission cannot
+	// deliver newly referenced secrets.
+	if r.Migration == nil || r.Map.Storage.ResourceVersion == "" {
+		return nil
+	}
+	want := api.AuthorizedStorageMapVersion(r.Map.Storage)
+	got := ""
+	if r.Migration.Annotations != nil {
+		got = r.Migration.Annotations[api.AnnAuthorizedStorageMapVersion]
+	}
+	if got != want {
+		return liberr.New("storage map changed since this migration was authorized; create a new migration")
+	}
+	return nil
+}
+
 // FIXME rgolan - the behaviour needs to be per disk hense this method is flawed. Needs a bigger change.
 // For now this method returns true, if there's a mapping (backend by copy-offload-mapping ConfigMap, that
 // maps StoragetClasses to Vsphere data stores
@@ -1476,11 +1503,7 @@ func (r *Builder) SupportsVolumePopulators() bool {
 // PopulatorVolumes creates PVC in case the their are needed for the disks
 // in context, and according to the offload plugin configuration in the StorageMap
 func (r *Builder) PopulatorVolumes(vmRef ref.Ref, annotations map[string]string, secretName string) (pvcs []*core.PersistentVolumeClaim, err error) {
-	// Defense in depth for maps that gained offload after plan admission, or
-	// whose provider pair later diverged from the plan. SecretRefs are read
-	// from the plan source provider's namespace.
-	if r.Map.Storage != nil && r.Map.Storage.IsUsingOffloadPlugin() && !r.offloadProvidersMatch() {
-		err = liberr.New("storage map configures copy offload for a different provider pair than the plan")
+	if err = r.ensureOffloadCredentialAuthorization(); err != nil {
 		return
 	}
 
@@ -2753,8 +2776,7 @@ func (r *Builder) ensureXCopyVolumePopulator(vp *api.VSphereXcopyVolumePopulator
 // CsiImportPVCs creates PVCs for disks that have CsiVolumeImport configured.
 // VMDK disks are skipped (handled by DataVolumes via VDDK or PopulatorVolumes via xcopy).
 func (r *Builder) CsiImportPVCs(vmRef ref.Ref, pvcLabels map[string]string) (pvcs []core.PersistentVolumeClaim, err error) {
-	if r.Map.Storage != nil && r.Map.Storage.IsUsingOffloadPlugin() && !r.offloadProvidersMatch() {
-		err = liberr.New("storage map configures copy offload for a different provider pair than the plan")
+	if err = r.ensureOffloadCredentialAuthorization(); err != nil {
 		return
 	}
 
