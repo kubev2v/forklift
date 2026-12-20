@@ -6,6 +6,7 @@ import (
 
 	v1beta1 "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
 	planapi "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/plan"
+	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/provider"
 	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/ref"
 	planbase "github.com/kubev2v/forklift/pkg/controller/plan/adapter/base"
 	plancontext "github.com/kubev2v/forklift/pkg/controller/plan/context"
@@ -16,6 +17,7 @@ import (
 	"github.com/kubev2v/forklift/pkg/controller/validation"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	core "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 )
@@ -720,6 +722,10 @@ func createPlan() *v1beta1.Plan {
 			VMs:             []planapi.VM{{Ref: ref.Ref{Name: "customer-db-linux-server", ID: "test-vm-id"}}},
 			// default by the k8s API
 			PVCNameTemplateUseGenerateName: ptr.To(true),
+			Provider: provider.Pair{
+				Source:      core.ObjectReference{Name: "test-vsphere-provider", Namespace: "test"},
+				Destination: core.ObjectReference{Name: "test-openshift", Namespace: "test"},
+			},
 		},
 		Referenced: v1beta1.Referenced{
 			Provider: struct {
