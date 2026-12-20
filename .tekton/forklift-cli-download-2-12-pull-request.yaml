@@ -99,7 +99,7 @@ spec:
         name: privileged-nested
         type: string
       - name: enable-package-registry-proxy
-        default: 'true'
+        default: "true"
         description: Use the package registry proxy when prefetching dependencies
         type: string
       - name: sast-target-dirs
@@ -108,16 +108,20 @@ spec:
         description: Target directories to scan with SAST tools. Multiple values should be separated with commas.
       - name: source-date-epoch
         type: string
-        default: ''
+        default: ""
         description: Sets the image created time and the SOURCE_DATE_EPOCH build argument. On its own, it does not change file timestamps inside the layers (set rewrite-timestamp to "true" for that). Leave empty to keep the actual build time.
       - name: rewrite-timestamp
         type: string
-        default: 'false'
+        default: "false"
         description: When "true", clamp file modification times in the image layers to at most source-date-epoch. Does nothing unless source-date-epoch is set.
       - name: omit-history
         type: string
-        default: 'false'
+        default: "false"
         description: When "true", omit the build history (history timestamps, layer metadata, etc.) from the resulting image.
+      - default: docker
+        description: The format for the resulting image's mediaType. Valid values are oci or docker.
+        name: buildah-format
+        type: string
     results:
       - description: ""
         name: IMAGE_URL
@@ -196,6 +200,8 @@ spec:
             workspace: netrc
       - name: build-container
         params:
+          - name: BUILDAH_FORMAT
+            value: $(params.buildah-format)
           - name: IMAGE
             value: $(params.output-image)
           - name: DOCKERFILE
@@ -243,6 +249,8 @@ spec:
           resolver: bundles
       - name: build-image-index
         params:
+          - name: BUILDAH_FORMAT
+            value: $(params.buildah-format)
           - name: IMAGE
             value: $(params.output-image)
           - name: ALWAYS_BUILD_INDEX
