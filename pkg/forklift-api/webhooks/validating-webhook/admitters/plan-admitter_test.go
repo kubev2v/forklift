@@ -70,6 +70,26 @@ func admissionReview(t *testing.T, object interface{}) *admissionv1.AdmissionRev
 	}
 }
 
+func updateAdmissionReview(t *testing.T, oldObject, object interface{}) *admissionv1.AdmissionReview {
+	t.Helper()
+	raw, err := json.Marshal(object)
+	if err != nil {
+		t.Fatalf("marshal object: %v", err)
+	}
+	oldRaw, err := json.Marshal(oldObject)
+	if err != nil {
+		t.Fatalf("marshal old object: %v", err)
+	}
+	return &admissionv1.AdmissionReview{
+		Request: &admissionv1.AdmissionRequest{
+			Operation: admissionv1.Update,
+			UserInfo:  authenticationv1.UserInfo{Username: "alice"},
+			Object:    runtime.RawExtension{Raw: raw},
+			OldObject: runtime.RawExtension{Raw: oldRaw},
+		},
+	}
+}
+
 // assertAdmission asserts the admission decision and the substrings
 // expected in a rejection message.
 func assertAdmission(t *testing.T, response *admissionv1.AdmissionResponse, allowed bool, wantMessage []string) {
@@ -250,6 +270,129 @@ func TestAdmitPlanSecretAccess(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			cl := subjectAccessReviewClient(t, testScheme(t), tt.objects, tt.deny)
 			response := (&PlanAdmitter{Client: cl}).Admit(admissionReview(t, tt.plan))
+			assertAdmission(t, response, tt.allowed, tt.wantMessage)
+		})
+	}
+}
+
+// TestAdmitPlanPodOverrides asserts that the plan-level pod overrides
+// (spec.virtV2vImage, spec.serviceAccount) are only admitted when the
+// requesting user could create pods in the namespaces where the plan's
+// controller runs them, and that updates which leave the overrides
+// untouched are not re-authorized.
+func TestAdmitPlanPodOverrides(t *testing.T) {
+	withImage := func(plan api.Plan) api.Plan {
+		plan.Spec.VirtV2vImage = "quay.io/example/virt-v2v:latest"
+		return plan
+	}
+	withServiceAccount := func(plan api.Plan) api.Plan {
+		plan.Spec.ServiceAccount = "custom-sa"
+		return plan
+	}
+	denyPodCreate := func(namespaces ...string) func(*authz.ResourceAttributes) bool {
+		return func(a *authz.ResourceAttributes) bool {
+			if a.Resource != "pods" || a.Verb != "create" {
+				return false
+			}
+			for _, ns := range namespaces {
+				if a.Namespace == ns {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	denyNothing := func(a *authz.ResourceAttributes) bool { return false }
+
+	cases := []struct {
+		name        string
+		review      func(t *testing.T) *admissionv1.AdmissionReview
+		deny        func(*authz.ResourceAttributes) bool
+		allowed     bool
+		wantMessage []string
+	}{
+		{
+			name: "rejects spec.virtV2vImage when the user cannot create pods in the target namespace",
+			review: func(t *testing.T) *admissionv1.AdmissionReview {
+				return admissionReview(t, withImage(warmHostPlan()))
+			},
+			deny:        denyPodCreate("target-ns"),
+			allowed:     false,
+			wantMessage: []string{"spec.virtV2vImage", "pods", "target-ns"},
+		},
+		{
+			name: "accepts spec.virtV2vImage when the user can create pods in the target namespace",
+			review: func(t *testing.T) *admissionv1.AdmissionReview {
+				return admissionReview(t, withImage(warmHostPlan()))
+			},
+			deny:    denyPodCreate("ns1"),
+			allowed: true,
+		},
+		{
+			name: "rejects spec.serviceAccount when the user cannot create pods in the target namespace",
+			review: func(t *testing.T) *admissionv1.AdmissionReview {
+				return admissionReview(t, withServiceAccount(warmHostPlan()))
+			},
+			deny:        denyPodCreate("target-ns"),
+			allowed:     false,
+			wantMessage: []string{"spec.serviceAccount", "target-ns"},
+		},
+		{
+			name: "rejects spec.serviceAccount when the user cannot create pods in the plan namespace",
+			review: func(t *testing.T) *admissionv1.AdmissionReview {
+				return admissionReview(t, withServiceAccount(warmHostPlan()))
+			},
+			deny:        denyPodCreate("ns1"),
+			allowed:     false,
+			wantMessage: []string{"spec.serviceAccount", "ns1"},
+		},
+		{
+			name: "accepts spec.serviceAccount when the user can create pods in both namespaces",
+			review: func(t *testing.T) *admissionv1.AdmissionReview {
+				return admissionReview(t, withServiceAccount(warmHostPlan()))
+			},
+			deny:    denyNothing,
+			allowed: true,
+		},
+		{
+			name: "accepts a plan without overrides even when the user cannot create pods",
+			review: func(t *testing.T) *admissionv1.AdmissionReview {
+				return admissionReview(t, warmHostPlan())
+			},
+			deny:    denyPodCreate("target-ns", "ns1"),
+			allowed: true,
+		},
+		{
+			name: "rejects an update that introduces spec.virtV2vImage",
+			review: func(t *testing.T) *admissionv1.AdmissionReview {
+				return updateAdmissionReview(t, warmHostPlan(), withImage(warmHostPlan()))
+			},
+			deny:        denyPodCreate("target-ns"),
+			allowed:     false,
+			wantMessage: []string{"spec.virtV2vImage"},
+		},
+		{
+			name: "accepts an unrelated update of a plan that already carries overrides",
+			review: func(t *testing.T) *admissionv1.AdmissionReview {
+				return updateAdmissionReview(t, withServiceAccount(withImage(warmHostPlan())), withServiceAccount(withImage(warmHostPlan())))
+			},
+			deny:    denyPodCreate("target-ns", "ns1"),
+			allowed: true,
+		},
+		{
+			name: "accepts an update that clears the overrides",
+			review: func(t *testing.T) *admissionv1.AdmissionReview {
+				return updateAdmissionReview(t, withServiceAccount(withImage(warmHostPlan())), warmHostPlan())
+			},
+			deny:    denyPodCreate("target-ns", "ns1"),
+			allowed: true,
+		},
+	}
+
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			cl := subjectAccessReviewClient(t, testScheme(t), planClientObjects(), tt.deny)
+			response := (&PlanAdmitter{Client: cl}).Admit(tt.review(t))
 			assertAdmission(t, response, tt.allowed, tt.wantMessage)
 		})
 	}
