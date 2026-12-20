@@ -16,19 +16,9 @@ type ConversionAdmitter struct {
 	conversion api.Conversion
 }
 
-// Admit enforces that the requesting user is authorized to read every
-// secret the Conversion references across namespaces.
-//
-// The conversion controller creates the conversion pod in
-// spec.targetNamespace (defaulting to the Conversion's own namespace)
-// running spec.image as spec.podSettings.serviceAccount, and reads the
-// secrets referenced by spec.connection.secret and
-// spec.diskEncryption.secret — possibly in other namespaces — using its own
-// cluster-wide privileges. The pod mounts the connection secret (via
-// EnvFrom and /etc/secret) and the disk-encryption secret (/etc/luks) by
-// name from its own namespace. Without these authorization checks a user
-// could have the controller read and mount secrets from namespaces the
-// user has no access to.
+// Admit enforces that the requesting user can read every secret the
+// Conversion references: the controller reads them with its own
+// privileges, and the conversion pod mounts them in the target namespace.
 func (admitter *ConversionAdmitter) Admit(ar *admissionv1.AdmissionReview) *admissionv1.AdmissionResponse {
 	log.Info("Conversion admitter was called")
 	raw := ar.Request.Object.Raw
@@ -43,26 +33,27 @@ func (admitter *ConversionAdmitter) Admit(ar *admissionv1.AdmissionReview) *admi
 		return util.ToAdmissionResponseError(err)
 	}
 
-	// The connection secret is read by the controller on this cluster for
-	// the snapshot workflow regardless of where the pod runs.
-	if secret := admitter.conversion.Spec.Connection.Secret; secret.Name != "" && secret.Namespace != "" {
-		err = util.PermitUser(ar.Request, admitter.Client, secretsGroupResource, secret.Name, secret.Namespace, util.Get)
-		if err != nil {
-			log.Error(err, "Unable to access the connection secret")
-			return util.ToAdmissionResponseError(err)
+	// The connection secret is read on this cluster only when the
+	// destination is the host, or for non-Hyper-V deep inspection.
+	needsLocalConnectionSecret := host ||
+		(admitter.conversion.Spec.Type == api.DeepInspection && !admitter.conversion.Spec.IsHyperV())
+	if needsLocalConnectionSecret {
+		if secret := admitter.conversion.Spec.Connection.Secret; secret.Name != "" && secret.Namespace != "" {
+			err = util.PermitUser(ar.Request, admitter.Client, secretsGroupResource, secret.Name, secret.Namespace, util.Get)
+			if err != nil {
+				log.Error(err, "Unable to access the connection secret")
+				return util.ToAdmissionResponseError(err)
+			}
 		}
 	}
 
-	// The pod and the secrets it mounts by name are only created on this
-	// cluster when the destination is the host cluster; a remote
-	// destination is governed by its own RBAC which a local
-	// SubjectAccessReview cannot evaluate.
+	// The pod and the secrets it mounts exist only on this cluster when
+	// the destination is the host; a remote cluster has its own RBAC.
 	if !host {
 		return util.ToAdmissionResponseAllow()
 	}
 
-	// The pod mounts secrets by name from the namespace it runs in;
-	// require read access to the secrets of that namespace.
+	// The pod mounts secrets by name from the namespace it runs in.
 	targetNamespace := admitter.conversion.Spec.TargetNamespace
 	if targetNamespace == "" {
 		targetNamespace = admitter.conversion.Namespace
@@ -87,9 +78,8 @@ func (admitter *ConversionAdmitter) Admit(ar *admissionv1.AdmissionReview) *admi
 	return util.ToAdmissionResponseAllow()
 }
 
-// destinationIsHost reports whether the conversion pod and the secrets it
-// mounts are managed on this cluster. A missing destination means the local
-// cluster; an explicit destination is resolved to its provider.
+// destinationIsHost reports whether the conversion runs on this cluster;
+// a missing destination means the local cluster.
 func (admitter *ConversionAdmitter) destinationIsHost() (bool, error) {
 	destination := admitter.conversion.Spec.Destination
 	if destination.Name == "" {
