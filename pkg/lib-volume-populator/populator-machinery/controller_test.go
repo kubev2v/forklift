@@ -103,15 +103,65 @@ func makeStorageClass(name string) *storagev1.StorageClass {
 	}
 }
 
-// buildController wires up a controller with fake listers and a fake kubeClient.
-// existingPods are pre-populated in the pod indexer (simulates in-flight pods).
+// primeFor returns the provisioned prime claim the controller creates for a
+// target PVC, and the volume bound to it.
+func primeFor(pvc *corev1.PersistentVolumeClaim) (*corev1.PersistentVolumeClaim, *corev1.PersistentVolume) {
+	prime := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "prime-" + string(pvc.UID),
+			Namespace: pvc.Namespace,
+			UID:       types.UID("prime-uid-" + pvc.Name),
+		},
+		Spec: corev1.PersistentVolumeClaimSpec{VolumeName: "pv-" + pvc.Name},
+	}
+	pv := &corev1.PersistentVolume{
+		ObjectMeta: metav1.ObjectMeta{Name: prime.Spec.VolumeName},
+		Spec: corev1.PersistentVolumeSpec{
+			ClaimRef: &corev1.ObjectReference{
+				Namespace: prime.Namespace,
+				Name:      prime.Name,
+				UID:       prime.UID,
+			},
+			PersistentVolumeSource: corev1.PersistentVolumeSource{
+				CSI: &corev1.CSIPersistentVolumeSource{
+					Driver:           "csi.example.com",
+					VolumeHandle:     "handle-" + pvc.Name,
+					VolumeAttributes: map[string]string{"backend": "array-1"},
+				},
+			},
+		},
+	}
+	return prime, pv
+}
+
+// buildController wires up a controller whose target PVCs each already have a
+// provisioned prime claim and volume, the state the xcopy path waits for
+// before it starts a worker.
 func buildController(t *testing.T, maxInFlight int, existingPods []*corev1.Pod,
 	pvcs []*corev1.PersistentVolumeClaim, crs []*unstructured.Unstructured) (*controller, *fake.Clientset, *record.FakeRecorder) {
 	t.Helper()
 
-	pvcIndexer := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc})
+	claims := append([]*corev1.PersistentVolumeClaim{}, pvcs...)
+	var volumes []runtime.Object
 	for _, pvc := range pvcs {
-		_ = pvcIndexer.Add(pvc)
+		prime, pv := primeFor(pvc)
+		claims = append(claims, prime)
+		volumes = append(volumes, pv)
+	}
+
+	return buildControllerWithClaims(t, maxInFlight, existingPods, claims, volumes, crs)
+}
+
+// buildControllerWithClaims wires up a controller with fake listers and a fake
+// kubeClient, holding exactly the claims and volumes given. existingPods are
+// pre-populated in the pod indexer (simulates in-flight pods).
+func buildControllerWithClaims(t *testing.T, maxInFlight int, existingPods []*corev1.Pod,
+	claims []*corev1.PersistentVolumeClaim, volumes []runtime.Object, crs []*unstructured.Unstructured) (*controller, *fake.Clientset, *record.FakeRecorder) {
+	t.Helper()
+
+	pvcIndexer := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc})
+	for _, claim := range claims {
+		_ = pvcIndexer.Add(claim)
 	}
 
 	podIndexer := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc})
@@ -127,7 +177,7 @@ func buildController(t *testing.T, maxInFlight int, existingPods []*corev1.Pod,
 		_ = crIndexer.Add(cr)
 	}
 
-	fakeClient := fake.NewSimpleClientset()
+	fakeClient := fake.NewSimpleClientset(volumes...)
 	fakeRecorder := record.NewFakeRecorder(20)
 	q := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
 
@@ -171,6 +221,17 @@ func createdPod(fakeClient *fake.Clientset) *corev1.Pod {
 		if action.GetVerb() == "create" && action.GetResource().Resource == "pods" {
 			obj := action.(interface{ GetObject() runtime.Object }).GetObject()
 			return obj.(*corev1.Pod)
+		}
+	}
+	return nil
+}
+
+// createdClaim returns the PVC created via the fake kubeClient, or nil if none was created.
+func createdClaim(fakeClient *fake.Clientset) *corev1.PersistentVolumeClaim {
+	for _, action := range fakeClient.Actions() {
+		if action.GetVerb() == "create" && action.GetResource().Resource == "persistentvolumeclaims" {
+			obj := action.(interface{ GetObject() runtime.Object }).GetObject()
+			return obj.(*corev1.PersistentVolumeClaim)
 		}
 	}
 	return nil
@@ -459,6 +520,73 @@ func TestPodVolumeHook_ErrorPreventsPodCreation(t *testing.T) {
 	}
 	if pod := createdPod(fakeClient); pod != nil {
 		t.Error("expected no pod to be created when the volume hook fails")
+	}
+}
+
+// The xcopy worker is told which volume to copy onto, so that it needs no
+// permission to read PersistentVolumes itself.
+func TestXcopyWorkerReceivesTargetVolume(t *testing.T) {
+	pvc := makePVC("pvc-1", "test-ns", "cr-1", "test-sc")
+	cr := makeCR("cr-1", "test-ns", "source-host", "")
+	c, fakeClient, _ := buildController(t, 10, nil, []*corev1.PersistentVolumeClaim{pvc}, []*unstructured.Unstructured{cr})
+
+	if err := c.syncPvc(context.Background(), "test-ns/pvc-1", "test-ns", "pvc-1"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	pod := createdPod(fakeClient)
+	if pod == nil {
+		t.Fatal("expected pod to be created")
+	}
+	args := strings.Join(pod.Spec.Containers[0].Args, " ")
+	for _, want := range []string{
+		"--pv-name=pv-pvc-1",
+		"--pv-volume-handle=handle-pvc-1",
+		`--pv-volume-attributes={"backend":"array-1"}`,
+	} {
+		if !strings.Contains(args, want) {
+			t.Errorf("expected worker args to contain %q, got %q", want, args)
+		}
+	}
+}
+
+// Until the prime claim is provisioned the controller has no volume to hand
+// the worker, so it creates the claim and waits instead of starting a pod.
+func TestXcopyWaitsForPrimeVolume(t *testing.T) {
+	pvc := makePVC("pvc-1", "test-ns", "cr-1", "test-sc")
+	cr := makeCR("cr-1", "test-ns", "source-host", "")
+	// Only the target claim exists, so no prime claim has been created yet.
+	c, fakeClient, _ := buildControllerWithClaims(
+		t, 10, nil, []*corev1.PersistentVolumeClaim{pvc}, nil, []*unstructured.Unstructured{cr})
+
+	if err := c.syncPvc(context.Background(), "test-ns/pvc-1", "test-ns", "pvc-1"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if pod := createdPod(fakeClient); pod != nil {
+		t.Error("expected no worker before the prime claim is provisioned")
+	}
+	if createdClaim(fakeClient) == nil {
+		t.Error("expected the prime claim to be created")
+	}
+}
+
+// A volume bound to some other claim is never handed to a worker.
+func TestXcopyRejectsVolumeBoundElsewhere(t *testing.T) {
+	pvc := makePVC("pvc-1", "test-ns", "cr-1", "test-sc")
+	cr := makeCR("cr-1", "test-ns", "source-host", "")
+	c, fakeClient, _ := buildController(t, 10, nil, []*corev1.PersistentVolumeClaim{pvc}, []*unstructured.Unstructured{cr})
+
+	_, pv := primeFor(pvc)
+	pv.Spec.ClaimRef.UID = types.UID("someone-else")
+	if err := fakeClient.Tracker().Update(
+		corev1.SchemeGroupVersion.WithResource("persistentvolumes"), pv, ""); err != nil {
+		t.Fatalf("seed volume: %v", err)
+	}
+
+	if err := c.syncPvc(context.Background(), "test-ns/pvc-1", "test-ns", "pvc-1"); err == nil {
+		t.Fatal("expected a volume bound to another claim to be rejected")
+	}
+	if pod := createdPod(fakeClient); pod != nil {
+		t.Error("expected no worker for a volume bound to another claim")
 	}
 }
 
