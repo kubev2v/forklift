@@ -9,6 +9,7 @@ import (
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
 	apisplan "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/plan"
 	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/provider"
+	libref "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/ref"
 	admissionv1 "k8s.io/api/admission/v1beta1"
 	authenticationv1 "k8s.io/api/authentication/v1"
 	authz "k8s.io/api/authorization/v1"
@@ -121,6 +122,14 @@ func planClientObjects() []client.Object {
 	}
 }
 
+// credentialedProvider builds a provider that references a secret in its
+// own namespace, the way a user-provisioned source provider looks.
+func credentialedProvider(name, namespace string, secretNamespace string) *api.Provider {
+	provider := namedProvider(name, namespace, api.VSphere)
+	provider.Spec.Secret = core.ObjectReference{Name: name + "-creds", Namespace: secretNamespace}
+	return provider
+}
+
 // TestAdmitPlanSecretAccess asserts that a plan is only admitted when the
 // requesting user is authorized to read the secrets the plan references
 // across namespaces and the secrets of the target namespace the plan
@@ -183,6 +192,55 @@ func TestAdmitPlanSecretAccess(t *testing.T) {
 			objects: append(planClientObjects(), namedProvider("dest-remote", "ns1", api.VSphere)),
 			deny: func(a *authz.ResourceAttributes) bool {
 				return a.Resource == "secrets" && a.Namespace == "target-ns"
+			},
+			allowed: true,
+		},
+		{
+			name: "rejects a source provider secret the user cannot read in the provider's namespace",
+			plan: warmHostPlan(),
+			objects: []client.Object{
+				credentialedProvider("source", "ns1", "ns1"),
+				namedProvider("dest-host", "ns1", api.OpenShift),
+			},
+			deny: func(a *authz.ResourceAttributes) bool {
+				return a.Resource == "secrets" && a.Namespace == "ns1" && a.Name == "source-creds"
+			},
+			allowed:     false,
+			wantMessage: []string{"secrets", "source-creds", "ns1"},
+		},
+		{
+			name:    "rejects a source provider secret referenced across namespaces",
+			plan:    warmHostPlan(),
+			objects: []client.Object{credentialedProvider("source", "ns1", "other-ns"), namedProvider("dest-host", "ns1", api.OpenShift)},
+			deny:    allowAll,
+			allowed: false,
+			wantMessage: []string{
+				"must be in the provider namespace",
+			},
+		},
+		{
+			name: "accepts a source provider secret the user can read",
+			plan: warmHostPlan(),
+			objects: []client.Object{
+				credentialedProvider("source", "ns1", "ns1"),
+				namedProvider("dest-host", "ns1", api.OpenShift),
+			},
+			deny: func(a *authz.ResourceAttributes) bool {
+				return a.Resource == "secrets" && a.Namespace == "ns1" && a.Name != "source-creds"
+			},
+			allowed: true,
+		},
+		{
+			name: "accepts a host source provider that references no secret",
+			plan: func() api.Plan {
+				plan := warmHostPlan()
+				plan.Spec.Provider.Source.Name = "source-host"
+				plan.Spec.VMs = []apisplan.VM{{Ref: libref.Ref{ID: "vm-1", Name: "vm-1"}}}
+				return plan
+			}(),
+			objects: append(planClientObjects(), namedProvider("source-host", "ns1", api.OpenShift)),
+			deny: func(a *authz.ResourceAttributes) bool {
+				return a.Resource == "secrets" && a.Namespace != "target-ns"
 			},
 			allowed: true,
 		},

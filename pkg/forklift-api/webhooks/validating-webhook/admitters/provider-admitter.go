@@ -37,42 +37,32 @@ func (admitter *ProviderAdmitter) validateDatacenter() error {
 	return nil
 }
 
-// validateSecretAccess enforces that a provider only references a secret
-// in its own namespace, and that the requesting user is authorized to read
-// that secret.
-//
-// The provider controller resolves the provider secret with its own
-// cluster-wide privileges — always in the provider's namespace
-// (Provider.SecretKey) — to validate the connection, and the plan
-// controller copies its contents verbatim into a Secret in the plan's
-// tenant-chosen target namespace, where the requesting user can read it.
-// Requiring read access to the referenced secret at admission time ensures
-// the controller never reads and re-materializes credentials the
-// requesting user could not have read anyway. A cross-namespace reference
-// is rejected outright: it is already unusable at validation time
-// (SecretNamespaceError), and reporting it at admission keeps the
-// configuration from being persisted at all.
-func (admitter *ProviderAdmitter) validateSecretAccess(request *admissionv1.AdmissionRequest) error {
-	if admitter.provider.IsHost() {
+// validateProviderSecretAccess enforces that the requesting user can
+// read the secret the provider references: the controller reads it with
+// its own privileges to validate the connection, and the plan controller
+// copies it into the plan's target namespace. A cross-namespace reference
+// is rejected; providers that resolve no secret are skipped.
+func validateProviderSecretAccess(request *admissionv1.AdmissionRequest, cl client.Client, provider *api.Provider) error {
+	if provider.IsHost() {
 		return nil
 	}
-	ref := admitter.provider.Spec.Secret
+	ref := provider.Spec.Secret
 	if ref.Name == "" {
 		return nil
 	}
 	if ref.Namespace == "" {
-		ref.Namespace = admitter.provider.Namespace
+		ref.Namespace = provider.Namespace
 	}
-	if ref.Namespace != admitter.provider.Namespace {
+	if ref.Namespace != provider.Namespace {
 		return &api.SecretNamespaceError{
 			Name:              ref.Name,
-			ProviderNamespace: admitter.provider.Namespace,
+			ProviderNamespace: provider.Namespace,
 			SecretNamespace:   ref.Namespace,
 		}
 	}
 	return util.PermitUser(
 		request,
-		admitter.Client,
+		cl,
 		secretsGroupResource,
 		ref.Name,
 		ref.Namespace,
@@ -95,7 +85,7 @@ func (admitter *ProviderAdmitter) Admit(ar *admissionv1.AdmissionReview) *admiss
 		return util.ToAdmissionResponseError(err)
 	}
 
-	if err := admitter.validateSecretAccess(ar.Request); err != nil {
+	if err := validateProviderSecretAccess(ar.Request, admitter.Client, &admitter.provider); err != nil {
 		return util.ToAdmissionResponseError(err)
 	}
 
