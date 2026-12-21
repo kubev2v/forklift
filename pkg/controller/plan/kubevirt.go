@@ -1280,8 +1280,9 @@ func (r *KubeVirt) getVMVolumes(vm *plan.VMStatus) ([]cnv.Volume, error) {
 	return vmCr.Spec.Template.Spec.Volumes, nil
 }
 
-// resolveServiceAccount resolves the ServiceAccount for migration pods.
-// Priority: Plan.Spec.ServiceAccount > Settings.Migration.ServiceAccount > "" (namespace default).
+// resolveServiceAccount resolves the ServiceAccount for conversion and
+// hook pods: the plan override, else the operator setting, else the
+// namespace default.
 func resolveServiceAccount(plan *api.Plan) string {
 	return cmp.Or(plan.Spec.ServiceAccount, Settings.Migration.ServiceAccount)
 }
@@ -1908,7 +1909,11 @@ func (r *KubeVirt) PopulatorVolumes(vmRef ref.Ref) (pvcs []*core.PersistentVolum
 		return
 	}
 	annotations := make(map[string]string)
-	if sa := resolveServiceAccount(r.Plan); sa != "" {
+	// The populator pod is disk-transfer machinery: it runs in the
+	// target namespace with the copied provider credentials mounted.
+	// Its identity stays operator-controlled (namespace default when
+	// unset) — never a plan-chosen service account.
+	if sa := Settings.Migration.ServiceAccount; sa != "" {
 		annotations[AnnPopulatorServiceAccount] = sa
 	}
 	err = r.createLunDisks(vmRef)
@@ -2249,7 +2254,8 @@ func (r *KubeVirt) createPodToBindPVCs(vm *plan.VMStatus, pvcNames []string) (er
 			},
 		},
 	}
-	if sa := resolveServiceAccount(r.Plan); sa != "" {
+	// Operator-configured service account; never a plan-chosen one.
+	if sa := Settings.Migration.ServiceAccount; sa != "" {
 		pod.Spec.ServiceAccountName = sa
 	}
 	convbuilder.SetKvmOnPodSpec(&pod.Spec, shouldRequestKVM(r.Plan.Provider.Source))
@@ -2774,7 +2780,9 @@ func (r *KubeVirt) dataVolumes(vm *plan.VMStatus, secret *core.Secret, configMap
 		annotations[planbase.AnnBindImmediate] = "true"
 	}
 
-	if sa := resolveServiceAccount(r.Plan); sa != "" {
+	// The CDI importer is controller machinery: operator-configured
+	// service account, never a plan-chosen one.
+	if sa := Settings.Migration.ServiceAccount; sa != "" {
 		annotations[AnnCDIPodServiceAccount] = sa
 	}
 
@@ -3621,8 +3629,13 @@ func (r *KubeVirt) podVolumeMounts(vmVolumes []cnv.Volume, vddkConfigmap *core.C
 	if vm.LUKS.Name != "" {
 		labels := r.vmLabels(vm.Ref)
 		labels[kLUKS] = "true"
+		// An empty LUKS namespace resolves to the plan namespace.
+		luksNS := vm.LUKS.Namespace
+		if luksNS == "" {
+			luksNS = r.Plan.Namespace
+		}
 		var secret *core.Secret
-		if secret, err = r.ensureSecret(vm.Ref, r.secretLUKS(vm.LUKS.Name, r.Plan.Namespace), labels); err != nil {
+		if secret, err = r.ensureSecret(vm.Ref, r.secretLUKS(vm.LUKS.Name, luksNS), labels); err != nil {
 			err = liberr.Wrap(err)
 			return
 		}

@@ -18,7 +18,7 @@ func makeProvider(pt api.ProviderType) *api.Provider {
 
 func TestSetAuthFailureConditions_HyperV_SetsBothConditions(t *testing.T) {
 	p := makeProvider(api.HyperV)
-	setAuthFailureConditions(p, fmt.Errorf("HTTP 401"))
+	setAuthFailureConditions(p, nil, fmt.Errorf("HTTP 401"))
 
 	if !p.Status.HasCondition(ConnectionAuthFailed) {
 		t.Fatal("expected ConnectionAuthFailed")
@@ -35,7 +35,7 @@ func TestSetAuthFailureConditions_NonHyperV_OnlyAuthFailed(t *testing.T) {
 	for _, pt := range []api.ProviderType{api.VSphere, api.OVirt, api.OpenStack, api.Ova} {
 		t.Run(string(pt), func(t *testing.T) {
 			p := makeProvider(pt)
-			setAuthFailureConditions(p, fmt.Errorf("HTTP 401"))
+			setAuthFailureConditions(p, nil, fmt.Errorf("HTTP 401"))
 
 			if !p.Status.HasCondition(ConnectionAuthFailed) {
 				t.Fatal("expected ConnectionAuthFailed")
@@ -50,7 +50,7 @@ func TestSetAuthFailureConditions_NonHyperV_OnlyAuthFailed(t *testing.T) {
 // Verify the defer logic: ConnectionAuthRetry → AuthRetryReQ
 func TestDeferRequeue_HyperV_AuthRetry(t *testing.T) {
 	p := makeProvider(api.HyperV)
-	setAuthFailureConditions(p, fmt.Errorf("HTTP 401"))
+	setAuthFailureConditions(p, nil, fmt.Errorf("HTTP 401"))
 
 	if !p.Status.HasCondition(ConnectionAuthRetry) {
 		t.Fatal("precondition: expected ConnectionAuthRetry")
@@ -64,7 +64,7 @@ func TestDeferRequeue_HyperV_AuthRetry(t *testing.T) {
 // Verify the defer logic: ConnectionAuthFailed without ConnectionAuthRetry → requeue = 0
 func TestDeferRequeue_NonHyperV_AuthFailed_StopsReconciliation(t *testing.T) {
 	p := makeProvider(api.VSphere)
-	setAuthFailureConditions(p, fmt.Errorf("HTTP 401"))
+	setAuthFailureConditions(p, nil, fmt.Errorf("HTTP 401"))
 
 	if p.Status.HasCondition(ConnectionAuthRetry) {
 		t.Fatal("vSphere should not have ConnectionAuthRetry")
@@ -78,7 +78,7 @@ func TestDeferRequeue_NonHyperV_AuthFailed_StopsReconciliation(t *testing.T) {
 // Verify staging removes both auth conditions after a successful connection test
 func TestStagingRemovesAuthRetryOnSuccess(t *testing.T) {
 	p := makeProvider(api.HyperV)
-	setAuthFailureConditions(p, fmt.Errorf("HTTP 401"))
+	setAuthFailureConditions(p, nil, fmt.Errorf("HTTP 401"))
 
 	if !p.Status.HasCondition(ConnectionAuthRetry) {
 		t.Fatal("precondition: expected ConnectionAuthRetry")

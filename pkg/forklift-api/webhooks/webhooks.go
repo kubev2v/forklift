@@ -17,6 +17,7 @@ const PlanMutatorPath = "/plan-mutate"
 const ProviderValidatePath = "/provider-validate"
 const ProviderMutatorPath = "/provider-mutate"
 const MigrationValidatePath = "/migration-validate"
+const ConversionValidatePath = "/conversion-validate"
 const MigrationMutatorPath = "/migration-mutate"
 const StorageMapValidatePath = "/storagemap-validate"
 
@@ -46,6 +47,9 @@ func RegisterValidatingWebhooks(mux *http.ServeMux, client client.Client) {
 	})
 	mux.HandleFunc(MigrationValidatePath, func(w http.ResponseWriter, r *http.Request) {
 		ServeMigrationCreate(w, r, client)
+	})
+	mux.HandleFunc(ConversionValidatePath, func(w http.ResponseWriter, r *http.Request) {
+		ServeConversionCreate(w, r, client)
 	})
 	mux.HandleFunc(StorageMapValidatePath, func(w http.ResponseWriter, r *http.Request) {
 		ServeStorageMapCreate(w, r, client)

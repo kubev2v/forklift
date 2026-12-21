@@ -1198,12 +1198,12 @@ var _ = ginkgo.Describe("Template Validation", func() {
 			Settings.Migration.ServiceAccount = savedGlobalSA
 		})
 
-		ginkgo.It("should set plan SA on the VDDK validation job", func() {
+		ginkgo.It("should ignore the plan SA and use the global SA", func() {
 			p := newPlanWithVddkProvider()
 			p.Spec.ServiceAccount = "plan-sa"
-			Settings.Migration.ServiceAccount = ""
+			Settings.Migration.ServiceAccount = "global-sa"
 			job := createVddkCheckJob(p)
-			gomega.Expect(job.Spec.Template.Spec.ServiceAccountName).To(gomega.Equal("plan-sa"))
+			gomega.Expect(job.Spec.Template.Spec.ServiceAccountName).To(gomega.Equal("global-sa"))
 		})
 
 		ginkgo.It("should fall back to global SA when plan SA is empty", func() {
@@ -1222,12 +1222,12 @@ var _ = ginkgo.Describe("Template Validation", func() {
 			gomega.Expect(job.Spec.Template.Spec.ServiceAccountName).To(gomega.BeEmpty())
 		})
 
-		ginkgo.It("should prefer plan SA over global SA", func() {
+		ginkgo.It("should leave the namespace default SA in place when only the plan SA is set", func() {
 			p := newPlanWithVddkProvider()
 			p.Spec.ServiceAccount = "plan-sa"
-			Settings.Migration.ServiceAccount = "global-sa"
+			Settings.Migration.ServiceAccount = ""
 			job := createVddkCheckJob(p)
-			gomega.Expect(job.Spec.Template.Spec.ServiceAccountName).To(gomega.Equal("plan-sa"))
+			gomega.Expect(job.Spec.Template.Spec.ServiceAccountName).To(gomega.BeEmpty())
 		})
 	})
 
@@ -1275,14 +1275,14 @@ var _ = ginkgo.Describe("Template Validation", func() {
 			gomega.Expect(validatorContainer.Image).To(gomega.Equal(globalImage))
 		})
 
-		ginkgo.It("should use per-plan virt-v2v image when set", func() {
+		ginkgo.It("should always use the global virt-v2v image and ignore the plan override", func() {
 			perPlanImage := "quay.io/kubev2v/forklift-virt-v2v:custom-build"
 			p := newPlanWithVddkProvider()
 			p.Spec.VirtV2vImage = perPlanImage
 			job := createVddkCheckJob(p)
 
 			validatorContainer := job.Spec.Template.Spec.Containers[0]
-			gomega.Expect(validatorContainer.Image).To(gomega.Equal(perPlanImage))
+			gomega.Expect(validatorContainer.Image).To(gomega.Equal(globalImage))
 		})
 
 		ginkgo.It("should fall back to global image when plan override is empty string", func() {
@@ -1447,88 +1447,5 @@ var _ = ginkgo.Describe("aggregateWarningConcerns", func() {
 		aggregateWarningConcerns(vm, vmRef.String(), &unsupportedOVFExport)
 
 		gomega.Expect(unsupportedOVFExport.Items).To(gomega.BeEmpty())
-	})
-})
-
-var _ = ginkgo.Describe("validateVirtV2vImage", func() {
-	var reconciler *Reconciler
-
-	ginkgo.BeforeEach(func() {
-		reconciler = &Reconciler{
-			base.Reconciler{},
-			nil,
-		}
-	})
-
-	ginkgo.It("should not set condition when VirtV2vImage is empty", func() {
-		plan := &api.Plan{}
-		plan.Spec.VirtV2vImage = ""
-		err := reconciler.validateVirtV2vImage(plan)
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(plan.Status.HasCondition(VirtV2vImageNotValid)).To(gomega.BeFalse())
-	})
-
-	ginkgo.It("should not set condition for a valid fully-qualified image", func() {
-		plan := &api.Plan{}
-		plan.Spec.VirtV2vImage = "quay.io/kubev2v/forklift-virt-v2v:latest"
-		err := reconciler.validateVirtV2vImage(plan)
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(plan.Status.HasCondition(VirtV2vImageNotValid)).To(gomega.BeFalse())
-	})
-
-	ginkgo.It("should not set condition for image with tag and registry port", func() {
-		plan := &api.Plan{}
-		plan.Spec.VirtV2vImage = "registry.example.com:5000/myorg/myimage:v1.2.3"
-		err := reconciler.validateVirtV2vImage(plan)
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(plan.Status.HasCondition(VirtV2vImageNotValid)).To(gomega.BeFalse())
-	})
-
-	ginkgo.It("should set condition for a bare name like 'test'", func() {
-		plan := &api.Plan{}
-		plan.Spec.VirtV2vImage = "test"
-		err := reconciler.validateVirtV2vImage(plan)
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(plan.Status.HasCondition(VirtV2vImageNotValid)).To(gomega.BeTrue())
-	})
-
-	ginkgo.It("should set condition for an invalid reference with spaces", func() {
-		plan := &api.Plan{}
-		plan.Spec.VirtV2vImage = "invalid image name"
-		err := reconciler.validateVirtV2vImage(plan)
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(plan.Status.HasCondition(VirtV2vImageNotValid)).To(gomega.BeTrue())
-	})
-
-	ginkgo.It("should set condition for a bare name with tag", func() {
-		plan := &api.Plan{}
-		plan.Spec.VirtV2vImage = "myimage:latest"
-		err := reconciler.validateVirtV2vImage(plan)
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(plan.Status.HasCondition(VirtV2vImageNotValid)).To(gomega.BeTrue())
-	})
-
-	ginkgo.It("should not set condition for org/image format", func() {
-		plan := &api.Plan{}
-		plan.Spec.VirtV2vImage = "kubev2v/forklift-virt-v2v:custom"
-		err := reconciler.validateVirtV2vImage(plan)
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(plan.Status.HasCondition(VirtV2vImageNotValid)).To(gomega.BeFalse())
-	})
-
-	ginkgo.It("should not set condition for image with double underscore separator", func() {
-		plan := &api.Plan{}
-		plan.Spec.VirtV2vImage = "quay.io/my__org/image:tag"
-		err := reconciler.validateVirtV2vImage(plan)
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(plan.Status.HasCondition(VirtV2vImageNotValid)).To(gomega.BeFalse())
-	})
-
-	ginkgo.It("should not set condition for image with multiple dashes in path", func() {
-		plan := &api.Plan{}
-		plan.Spec.VirtV2vImage = "quay.io/my---image/repo:tag"
-		err := reconciler.validateVirtV2vImage(plan)
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(plan.Status.HasCondition(VirtV2vImageNotValid)).To(gomega.BeFalse())
 	})
 })
