@@ -95,3 +95,30 @@ rules:
   - get
   - list
   - watch
+# Copy offload used to add the per-namespace "populator" ServiceAccount of
+# every migration as a subject of these four shared grants, and only ever
+# appended, so a grant outlived the migration that created it. Nothing writes
+# them now and the install role removes them on upgrade. Restricted to those
+# exact names, so this is not a general permission to write RBAC.
+- apiGroups:
+  - rbac.authorization.k8s.io
+  resources:
+  - clusterroles
+  - clusterrolebindings
+  resourceNames:
+  - populator-pv-reader
+  - populator-pv-reader-binding
+  verbs:
+  - get
+  - delete
+- apiGroups:
+  - rbac.authorization.k8s.io
+  resources:
+  - roles
+  - rolebindings
+  resourceNames:
+  - populator-lease-reader
+  - populator-lease-reader-binding
+  verbs:
+  - get
+  - delete

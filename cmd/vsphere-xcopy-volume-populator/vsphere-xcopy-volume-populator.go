@@ -1,9 +1,9 @@
 package main
 
 import (
-	"context"
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"net/http"
@@ -31,7 +31,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -60,6 +59,9 @@ var (
 	vspherePassword            string
 	esxiCloneMethod            string
 	storageAPITimeoutSeconds   string
+	pvName                     string
+	pvVolumeHandle             string
+	pvVolumeAttributes         string
 
 	// kube args
 	httpEndpoint string
@@ -185,9 +187,9 @@ func main() {
 		klog.Fatalf("Failed to initialize populator: %s", err)
 	}
 
-	pv, err := getPv(clientSet, targetNamespace, ownerName)
+	pv, err := targetVolume()
 	if err != nil {
-		klog.Fatalf("Failed to fetch the volume handle details from the target pvc %s: %s", ownerName, err)
+		klog.Fatalf("Failed to resolve the volume to populate for the target pvc %s: %s", ownerName, err)
 	}
 
 	klog.InfoS("populator", "stage", "setupTracing")
@@ -249,41 +251,32 @@ func newKubeClient(masterURL string, kubeconfig string) (*kubernetes.Clientset, 
 	return kubernetes.NewForConfig(coreCfg)
 }
 
-// getPv extract the volume handle from the PVC. To detect the volume of the said targetPVC we need
-// to locate the created volume on the PVC. There is a  chance where the volume details are listed on the
-// "prime-{ORIG_PVC_NAME}" PVC because when the controller pod is handling it, the pvc prime should be bounded
-// to popoulator pod. However it is not guarnteed to be bounded at that stage and it may take time
-func getPv(kubeClient *kubernetes.Clientset, targetNamespace, targetPVC string) (populator.PersistentVolume, error) {
-	pvc, err := kubeClient.CoreV1().PersistentVolumeClaims(targetNamespace).Get(context.Background(), targetPVC, metav1.GetOptions{})
-	if err != nil {
-		return populator.PersistentVolume{}, fmt.Errorf("failed to fetch the the target persistent volume claim %q %w", pvc.Name, err)
-	}
-	var volumeName string
-	if pvc.Spec.VolumeName != "" {
-		volumeName = pvc.Spec.VolumeName
-	} else {
-		primePVCName := "prime-" + pvc.GetUID()
-		klog.Infof("the volume name is not found on the claim %q. Trying the prime pvc %q", pvc.Name, primePVCName)
-		// try pvc with postfix "prime" that the populator copies. The prime volume is created in the namespace where the populator controller runs.
-		primePVC, err := kubeClient.CoreV1().PersistentVolumeClaims(targetNamespace).Get(context.Background(), string(primePVCName), metav1.GetOptions{})
-		if err != nil {
-			return populator.PersistentVolume{}, fmt.Errorf("failed to fetch the the target persistent volume claim %q %w", primePVC.Name, err)
-		}
-
-		if primePVC.Spec.VolumeName == "" {
-			return populator.PersistentVolume{}, fmt.Errorf("the volume name is not found on the prime volume claim %q", primePVC.Name)
-		}
-		volumeName = primePVC.Spec.VolumeName
+// targetVolume builds the volume to copy onto from the details the populator
+// controller supplies.
+//
+// The worker does not look the PersistentVolume up itself. PersistentVolumes
+// are cluster-scoped, so reading one requires a cluster-scoped role binding,
+// and the ServiceAccount this pod runs as lives in a namespace the migrating
+// user controls. The controller resolves the volume, checks that it really is
+// the one bound to the populator's claim, and passes it here.
+func targetVolume() (populator.PersistentVolume, error) {
+	if pvName == "" || pvVolumeHandle == "" {
+		return populator.PersistentVolume{}, fmt.Errorf(
+			"the populator controller supplied no target volume: --pv-name and --pv-volume-handle are required")
 	}
 
-	pv, err := kubeClient.CoreV1().PersistentVolumes().Get(context.Background(), volumeName, metav1.GetOptions{})
-	if err != nil {
-		return populator.PersistentVolume{}, fmt.Errorf("failed to fetch the target volume details %w", err)
+	attributes := map[string]string{}
+	if pvVolumeAttributes != "" {
+		if err := json.Unmarshal([]byte(pvVolumeAttributes), &attributes); err != nil {
+			return populator.PersistentVolume{}, fmt.Errorf("failed to parse --pv-volume-attributes: %w", err)
+		}
 	}
+
 	return populator.PersistentVolume{
-		Name:             pv.Name,
-		VolumeHandle:     pv.Spec.CSI.VolumeHandle,
-		VolumeAttributes: pv.Spec.CSI.VolumeAttributes}, nil
+		Name:             pvName,
+		VolumeHandle:     pvVolumeHandle,
+		VolumeAttributes: attributes,
+	}, nil
 }
 
 func handleArgs() {
@@ -310,6 +303,9 @@ func handleArgs() {
 	flag.StringVar(&vspherePassword, "vsphere-password", os.Getenv("GOVMOMI_PASSWORD"), "vSphere's API password")
 	flag.StringVar(&esxiCloneMethod, "esxi-clone-method", os.Getenv("ESXI_CLONE_METHOD"), "ESXi clone method: 'vib' (default) or 'ssh'")
 	flag.StringVar(&storageAPITimeoutSeconds, "storage-http-timeout-seconds", os.Getenv("STORAGE_HTTP_TIMEOUT_SECONDS"), "HTTP client timeout in seconds for storage API requests (default: 30)")
+	flag.StringVar(&pvName, "pv-name", "", "Name of the PersistentVolume to copy onto, supplied by the populator controller")
+	flag.StringVar(&pvVolumeHandle, "pv-volume-handle", "", "CSI volume handle of the PersistentVolume to copy onto, supplied by the populator controller")
+	flag.StringVar(&pvVolumeAttributes, "pv-volume-attributes", "", "CSI volume attributes of the PersistentVolume, as a JSON object, supplied by the populator controller")
 	flag.StringVar(&kubeconfig, "kubeconfig", "", "Path to a kubeconfig. Only required if out-of-cluster.")
 	flag.StringVar(&masterURL, "master", "", "The address of the Kubernetes API server. Overrides any value in kubeconfig. Only required if out-of-cluster.")
 	// Metrics args

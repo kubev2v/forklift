@@ -11,15 +11,15 @@ ARG DEFAULT_CHANNEL
 ARG REGISTRY
 ARG OCP_VERSIONS
 
-ARG API_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-api-rhel9@sha256:94da7b476a37e3d4c6ec6375a27b3848fb0172c54d8c8cdf8b1a594424a9aa8e"
+ARG API_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-api-rhel9@sha256:6ddfe641f8e8a5ea678d47e5122d82cbc469e77adb85d8399bc9d9e1846a871e"
 
-ARG CONTROLLER_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-controller-rhel9@sha256:13d654c3a5426f4f075534888b0ab698a0a1453f868ea533e523548cba2b1c72"
+ARG CONTROLLER_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-controller-rhel9@sha256:864d16d41a85b0a8223299f8fede888062fef13e83cf530c1313b2916509125d"
 
 ARG MUST_GATHER_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-must-gather-rhel9@sha256:42545a086897e0d997b07502ca4d48739d0e9b8a7fd683f3b324d781f842a846"
 
 ARG OPENSTACK_POPULATOR_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-openstack-populator-rhel9@sha256:3b29993b89909249f8df360ca236f3c1f7108d395869010105318ba23943287b"
 
-ARG OPERATOR_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-rhel9-operator@sha256:bba408919d0f0bd69b329c09296e40ba0f6ec3396ce954356edc21400c8857d5"
+ARG OPERATOR_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-rhel9-operator@sha256:9889dd1606436a6ac16158b3f0df4d973646a4c0b68dfc44bc30cc017445190d"
 
 ARG OVA_PROVIDER_SERVER_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-ova-provider-server-rhel9@sha256:d125321478e8c45b83ab7a1c67900d400cebaaeb523f752a8d78500b5dceda79"
 
@@ -39,7 +39,7 @@ ARG VIRT_V2V_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-virt
 
 ARG VIRT_V2V_IMAGE_RHEL9="registry.redhat.io/migration-toolkit-virtualization/mtv-virt-v2v-rhel9@sha256:b4172ba2d4153eec30bebdaad549e660618921a669ae257b5ba14e61f71284d2"
 
-ARG VSPHERE_XCOPY_VOLUME_POPULATOR_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-vsphere-xcopy-volume-populator-rhel9@sha256:a6c8c1906c6ac1825d0e1e3b53a268754f0ed3397d27f4dcc3095318b9008894"
+ARG VSPHERE_XCOPY_VOLUME_POPULATOR_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-vsphere-xcopy-volume-populator-rhel9@sha256:c857fe73c147b87e4b84450f0b3b665b562cbe99bfc538dad424955c14c9329f"
 
 USER root
 
