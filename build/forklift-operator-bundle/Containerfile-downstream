@@ -37,7 +37,7 @@ ARG VALIDATION_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-va
 
 ARG VIRT_V2V_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-virt-v2v-rhel10@sha256:69133d39537a409c26a8676dd5138cce0253d3df3b9c50e59ad0c3a781636023"
 
-ARG VIRT_V2V_IMAGE_RHEL9="registry.redhat.io/migration-toolkit-virtualization/mtv-virt-v2v-rhel9@sha256:b4172ba2d4153eec30bebdaad549e660618921a669ae257b5ba14e61f71284d2"
+ARG VIRT_V2V_IMAGE_RHEL9="registry.redhat.io/migration-toolkit-virtualization/mtv-virt-v2v-rhel9@sha256:7748fabf9d83a3eefd3d27a9c897df415a257b7b8b0064d6f9a6a5392806c360"
 
 ARG VSPHERE_XCOPY_VOLUME_POPULATOR_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-vsphere-xcopy-volume-populator-rhel9@sha256:2dc6c4e9bd8d66c22479dad53d8d8afdcc2bb8139cfd1e21b63393be6ee80a6a"
 
