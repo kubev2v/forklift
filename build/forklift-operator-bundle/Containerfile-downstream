@@ -21,7 +21,7 @@ ARG OPENSTACK_POPULATOR_IMAGE="registry.redhat.io/migration-toolkit-virtualizati
 
 ARG OPERATOR_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-rhel9-operator@sha256:a9f9cd54ca84a635c537260d51df02a3cf12dc9033225f54ca38137fc26cc9bd"
 
-ARG OVA_PROVIDER_SERVER_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-ova-provider-server-rhel9@sha256:d125321478e8c45b83ab7a1c67900d400cebaaeb523f752a8d78500b5dceda79"
+ARG OVA_PROVIDER_SERVER_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-ova-provider-server-rhel9@sha256:eed7ce0e64bc53561985d23472ff2a20bded4a703bb519074493e58da65efe93"
 
 ARG OVA_PROXY_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-ova-proxy-rhel9@sha256:d12b377de33f87e1ba37cb2ced3f07e23a7261ba2fa1ddbd2754ef84433cffc1"
 
