@@ -268,7 +268,7 @@ func (r *Reconciler) validateTLSConnection(provider *api.Provider, secret *core.
 			Status:   True,
 			Reason:   Tested,
 			Category: Critical,
-			Message:  err.Error(),
+			Message:  util.RedactSecret(err.Error(), secret),
 		})
 	}
 }
@@ -383,7 +383,7 @@ func (r *Reconciler) validateSecret(provider *api.Provider) (secret *core.Secret
 				Status:   True,
 				Reason:   Tested,
 				Category: Critical,
-				Message:  err.Error(),
+				Message:  util.RedactSecret(err.Error(), secret),
 			})
 			err = nil
 			//nolint:nilerr
@@ -492,13 +492,14 @@ func (r *Reconciler) testConnection(provider *api.Provider, secret *core.Secret)
 		// When the status is unauthorized controller stops the reconciliation, so the user account does not get locked.
 		// Providing bad credentials when requesting the token results in 400, and not 401.
 		if status == http.StatusUnauthorized || status == http.StatusBadRequest {
-			setAuthFailureConditions(provider, err)
+			setAuthFailureConditions(provider, secret, err)
 			return nil
 		}
+
 		log.Info(
 			"Connection test failed.",
 			"reason",
-			err.Error())
+			util.RedactSecret(err.Error(), secret))
 		provider.Status.Phase = ConnectionFailed
 		provider.Status.SetCondition(
 			libcnd.Condition{
@@ -508,7 +509,7 @@ func (r *Reconciler) testConnection(provider *api.Provider, secret *core.Secret)
 				Category: Critical,
 				Message: fmt.Sprintf(
 					"Connection test, failed: %s",
-					err.Error()),
+					util.RedactSecret(err.Error(), secret)),
 			})
 	}
 
@@ -1404,8 +1405,9 @@ func (r *Reconciler) validateHyperVSettings(provider *api.Provider) error {
 
 // setAuthFailureConditions sets ConnectionAuthFailed on the provider.
 // For HyperV, it also sets ConnectionAuthRetry because a 401 may indicate
-// disabled WinRM Basic auth rather than wrong credentials.
-func setAuthFailureConditions(provider *api.Provider, connErr error) {
+// disabled WinRM Basic auth rather than wrong credentials. The message is
+// redacted: connection errors can embed the secret's credentials.
+func setAuthFailureConditions(provider *api.Provider, secret *core.Secret, connErr error) {
 	provider.Status.Phase = ConnectionFailed
 	provider.Status.SetCondition(
 		libcnd.Condition{
@@ -1415,7 +1417,7 @@ func setAuthFailureConditions(provider *api.Provider, connErr error) {
 			Category: Critical,
 			Message: fmt.Sprintf(
 				"Connection auth failed, error: %s",
-				connErr.Error()),
+				util.RedactSecret(connErr.Error(), secret)),
 		})
 	if provider.Type() == api.HyperV {
 		provider.Status.SetCondition(

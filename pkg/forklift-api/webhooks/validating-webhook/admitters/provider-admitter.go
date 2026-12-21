@@ -23,6 +23,38 @@ func (admitter *ProviderAdmitter) validateSdkEndpointType() error {
 	return nil
 }
 
+// validateProviderSecretAccess enforces that the requesting user can
+// read the secret the provider references: the controller reads it with
+// its own privileges to validate the connection, and the plan controller
+// copies it into the plan's target namespace. A cross-namespace reference
+// is rejected; providers that resolve no secret are skipped.
+func validateProviderSecretAccess(request *admissionv1.AdmissionRequest, cl client.Client, provider *api.Provider) error {
+	if provider.IsHost() {
+		return nil
+	}
+	ref := provider.Spec.Secret
+	if ref.Name == "" {
+		return nil
+	}
+	if ref.Namespace == "" {
+		ref.Namespace = provider.Namespace
+	}
+	if ref.Namespace != provider.Namespace {
+		return &api.SecretNamespaceError{
+			Name:              ref.Name,
+			ProviderNamespace: provider.Namespace,
+			SecretNamespace:   ref.Namespace,
+		}
+	}
+	return util.PermitUser(
+		request,
+		cl,
+		secretsGroupResource,
+		ref.Name,
+		ref.Namespace,
+		util.Get)
+}
+
 func (admitter *ProviderAdmitter) Admit(ar *admissionv1.AdmissionReview) *admissionv1.AdmissionResponse {
 	log.Info("Provider admitter was called")
 	raw := ar.Request.Object.Raw
@@ -32,6 +64,10 @@ func (admitter *ProviderAdmitter) Admit(ar *admissionv1.AdmissionReview) *admiss
 	}
 
 	if err := admitter.validateSdkEndpointType(); err != nil {
+		return util.ToAdmissionResponseError(err)
+	}
+
+	if err := validateProviderSecretAccess(ar.Request, admitter.Client, &admitter.provider); err != nil {
 		return util.ToAdmissionResponseError(err)
 	}
 

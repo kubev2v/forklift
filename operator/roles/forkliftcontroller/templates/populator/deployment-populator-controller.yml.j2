@@ -28,19 +28,19 @@ spec:
             value: "{{ populator_ovirt_image_fqin or lookup('env', 'OVIRT_POPULATOR_IMAGE') or lookup('env', 'RELATED_IMAGE_RHV_POPULATOR') }}"
           - name: OPENSTACK_POPULATOR_IMAGE
             value: "{{ populator_openstack_image_fqin or lookup('env', 'OPENSTACK_POPULATOR_IMAGE') or lookup('env', 'RELATED_IMAGE_OPENSTACK_POPULATOR') }}"
-{% if feature_copy_offload|bool %}
+{% if feature_copy_offload is defined and feature_copy_offload|bool %}
           - name: VSPHERE_COPY_OFFLOAD_POPULATOR_IMAGE
             value: "{{ populator_vsphere_copy_offload_image_fqin or lookup('env', 'VSPHERE_COPY_OFFLOAD_POPULATOR_IMAGE') or lookup('env', 'RELATED_IMAGE_VSPHERE_COPY_OFFLOAD_POPULATOR') }}"
 {% if controller_host_lease_namespace is defined %}
           - name: HOST_LEASE_NAMESPACE
             value: "{{ controller_host_lease_namespace }}"
 {% endif %}
-{% if controller_host_lease_duration_seconds is number %}
+{% if controller_host_lease_duration_seconds is defined and controller_host_lease_duration_seconds is number %}
           - name: HOST_LEASE_DURATION_SECONDS
             value: "{{ controller_host_lease_duration_seconds }}"
 {% endif %}
 {% endif %}
-{% if controller_max_populator_inflight is number %}
+{% if controller_max_populator_inflight is defined and controller_max_populator_inflight is number %}
           - name: MAX_POPULATOR_INFLIGHT
             value: "{{ controller_max_populator_inflight }}"
 {% endif %}
