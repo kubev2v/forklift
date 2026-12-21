@@ -237,7 +237,7 @@ func (r *Reconciler) validateConnectionStatus(provider *api.Provider, secret *co
 			Status:   True,
 			Reason:   Tested,
 			Category: Critical,
-			Message:  err.Error(),
+			Message:  util.RedactSecret(err.Error(), secret),
 		})
 	}
 }
@@ -328,7 +328,7 @@ func (r *Reconciler) validateSecret(provider *api.Provider) (secret *core.Secret
 				Status:   True,
 				Reason:   Tested,
 				Category: Critical,
-				Message:  err.Error(),
+				Message:  util.RedactSecret(err.Error(), secret),
 			})
 			err = nil
 			//nolint:nilerr
@@ -398,23 +398,13 @@ func (r *Reconciler) testConnection(provider *api.Provider, secret *core.Secret)
 		// When the status is unauthorized controller stops the reconciliation, so the user account does not get locked.
 		// Providing bad credentials when requesting the token results in 400, and not 401.
 		if status == http.StatusUnauthorized || status == http.StatusBadRequest {
-			provider.Status.Phase = ConnectionFailed
-			provider.Status.SetCondition(
-				libcnd.Condition{
-					Type:     ConnectionAuthFailed,
-					Status:   True,
-					Reason:   Tested,
-					Category: Critical,
-					Message: fmt.Sprintf(
-						"Connection auth failed, error: %s",
-						err.Error()),
-				})
+			setAuthFailureConditions(provider, secret, err)
 			return nil
 		}
 		log.Info(
 			"Connection test failed.",
 			"reason",
-			err.Error())
+			util.RedactSecret(err.Error(), secret))
 		provider.Status.Phase = ConnectionFailed
 		provider.Status.SetCondition(
 			libcnd.Condition{
@@ -424,7 +414,7 @@ func (r *Reconciler) testConnection(provider *api.Provider, secret *core.Secret)
 				Category: Critical,
 				Message: fmt.Sprintf(
 					"Connection test, failed: %s",
-					err.Error()),
+					util.RedactSecret(err.Error(), secret)),
 			})
 	}
 
@@ -989,4 +979,20 @@ func (r *Reconciler) validateSMBCSI(provider *api.Provider) error {
 	// SMB CSI driver is installed - remove any previous condition
 	provider.Status.DeleteCondition(SMBCSIDriverNotReady)
 	return nil
+}
+
+// setAuthFailureConditions reports a provider authentication failure,
+// redacting the credentials the error may embed.
+func setAuthFailureConditions(provider *api.Provider, secret *core.Secret, connErr error) {
+	provider.Status.Phase = ConnectionFailed
+	provider.Status.SetCondition(
+		libcnd.Condition{
+			Type:     ConnectionAuthFailed,
+			Status:   True,
+			Reason:   Tested,
+			Category: Critical,
+			Message: fmt.Sprintf(
+				"Connection auth failed, error: %s",
+				util.RedactSecret(connErr.Error(), secret)),
+		})
 }
