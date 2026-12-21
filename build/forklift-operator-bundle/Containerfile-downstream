@@ -27,7 +27,7 @@ ARG OVA_PROXY_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-ova
 
 ARG OVIRT_POPULATOR_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-rhv-populator-rhel8@sha256:5f6935829ee6930a9b5162bd8e93ad6f1a25e7b570d3a2ad7cf0a481287ac945"
 
-ARG POPULATOR_CONTROLLER_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-populator-controller-rhel9@sha256:2c0fcc44f5eb52bd48d062ec413d6815765c6019b208e9c75f6582661e14fcf2"
+ARG POPULATOR_CONTROLLER_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-populator-controller-rhel9@sha256:0335610b53b1693f53967837a9e71473892c0f65090c41cb1462472ed41b3442"
 
 ARG UI_PLUGIN_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-console-plugin-rhel9@sha256:2fd0ec8be314c000f512f4f28965bb46b898091249e16aaf41eca223ffe8f459"
 
