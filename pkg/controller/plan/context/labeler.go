@@ -9,6 +9,8 @@ const (
 	LabelMigration = "migration"
 	LabelPlan      = "plan"
 	LabelVM        = "vmID"
+	// migration-done label (value=Migration.UID), set when migration ownership is transferred to the VM
+	LabelMigrationDone = "migration-done"
 )
 
 // TODO: comments, prune methods

@@ -1089,6 +1089,10 @@ type Ensurer struct {
 
 // EnsureOwnerReferences are set on the target VM's DataVolumes.
 func (r *Ensurer) EnsureOwnerReferences(vm *planapi.VMStatus) (err error) {
+	migrationDoneUID := ""
+	if r.Migration != nil {
+		migrationDoneUID = string(r.Migration.UID)
+	}
 	vms := &cnv.VirtualMachineList{}
 	err = r.Destination.List(
 		context.TODO(),
@@ -1122,6 +1126,10 @@ func (r *Ensurer) EnsureOwnerReferences(vm *planapi.VMStatus) (err error) {
 	for i := range dvs.Items {
 		dv := &dvs.Items[i]
 		original := dv.DeepCopy()
+		if dv.Labels == nil {
+			dv.Labels = map[string]string{}
+		}
+		dv.Labels[plancontext.LabelMigrationDone] = migrationDoneUID
 		err = r.Labeler.SetBlockingOwnerReference(r.Scheme(), target, dv)
 		if err != nil {
 			return
@@ -1147,6 +1155,10 @@ func (r *Ensurer) EnsureOwnerReferences(vm *planapi.VMStatus) (err error) {
 	for i := range pvcs.Items {
 		pvc := &pvcs.Items[i]
 		original := pvc.DeepCopy()
+		if pvc.Labels == nil {
+			pvc.Labels = map[string]string{}
+		}
+		pvc.Labels[plancontext.LabelMigrationDone] = migrationDoneUID
 		err = r.Labeler.SetBlockingOwnerReference(r.Scheme(), target, pvc)
 		if err != nil {
 			return

@@ -121,6 +121,8 @@ const (
 	kVM = "vmID"
 	// VM UUID label — alias for planbase.LabelVMUUID
 	kVmUuid = planbase.LabelVMUUID
+	// migration-done label (value=Migration.UID) — alias for plancontext.LabelMigrationDone
+	kMigrationDone = plancontext.LabelMigrationDone
 	// App label
 	kApp = "forklift.app"
 	// LUKS
@@ -2151,10 +2153,18 @@ func (r *KubeVirt) EnsureVM(vm *plan.VMStatus) error {
 		return liberr.Wrap(err)
 	}
 
+	migrationDoneUID := ""
+	if r.Migration != nil {
+		migrationDoneUID = string(r.Migration.UID)
+	}
 	for _, pvc := range pvcs {
 		ownerRefs := []meta.OwnerReference{vmOwnerReference(virtualMachine)}
 		pvcCopy := pvc.DeepCopy()
 		pvc.OwnerReferences = ownerRefs
+		if pvc.Labels == nil {
+			pvc.Labels = map[string]string{}
+		}
+		pvc.Labels[kMigrationDone] = migrationDoneUID
 		patch := client.MergeFrom(pvcCopy)
 		err = r.Destination.Patch(context.TODO(), pvc, patch)
 		if err != nil {
