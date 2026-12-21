@@ -88,12 +88,21 @@ func (r *Client) detectPrismMode() (PrismMode, error) {
 	if pcErr == nil && pcStatus == http.StatusOK {
 		return PrismCentral, nil
 	}
+	if isAuthFailure(pcErr) {
+		// Return rejected credentials immediately so connect() stops the
+		// collector instead of making another failed login attempt with the
+		// PE probe.
+		return "", pcErr
+	}
 
 	peURL := fmt.Sprintf("%s%s", r.url, storageContainersV2Path)
 	var peBody map[string]interface{}
 	peStatus, peErr := r.web.Get(peURL, &peBody)
 	if peErr == nil && peStatus == http.StatusOK {
 		return PrismElement, nil
+	}
+	if isAuthFailure(peErr) {
+		return "", peErr
 	}
 
 	return "", liberr.New(

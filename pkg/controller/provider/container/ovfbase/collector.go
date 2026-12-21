@@ -369,3 +369,12 @@ func (r *Collector) apply(changeSet []Updater) (err error) {
 	err = tx.Commit()
 	return
 }
+
+// AuthFailure returns nil. This collector does not stop on auth failure.
+func (r *Collector) AuthFailure() error {
+	return nil
+}
+
+// HandleAuthFailure is a no-op for this collector.
+func (r *Collector) HandleAuthFailure(error) {
+}

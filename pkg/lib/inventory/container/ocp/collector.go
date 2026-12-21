@@ -300,3 +300,12 @@ func (r *Collector) ClearError(kind string) {
 func (r *Collector) SetError(kind string, err error) {
 	r.errors[kind] = err
 }
+
+// AuthFailure returns nil. This collector does not stop on auth failure.
+func (r *Collector) AuthFailure() error {
+	return nil
+}
+
+// HandleAuthFailure is a no-op for this collector.
+func (r *Collector) HandleAuthFailure(error) {
+}

@@ -494,6 +494,19 @@ func (r *Reconciler) testConnection(provider *api.Provider, secret *core.Secret)
 		}
 	}
 
+	collector, found := r.container.Get(provider)
+	// The running collector was built from the Secret version recorded in
+	// status. If it already stopped because the source rejected that Secret,
+	// report the failure instead of trying the same credentials again.
+	// Host providers have no Secret (secret is nil).
+	sameSecret := secret != nil && secret.ResourceVersion == provider.Status.SecretResourceVersion
+	if found && sameSecret {
+		if authErr := collector.AuthFailure(); authErr != nil {
+			setAuthFailureConditions(provider, authErr)
+			return nil
+		}
+	}
+
 	rl := container.Build(nil, provider, secret)
 	status, err := rl.Test()
 	if err == nil {
@@ -518,6 +531,9 @@ func (r *Reconciler) testConnection(provider *api.Provider, secret *core.Secret)
 		// When the status is unauthorized controller stops the reconciliation, so the user account does not get locked.
 		// Providing bad credentials when requesting the token results in 400, and not 401.
 		if status == http.StatusUnauthorized || status == http.StatusBadRequest {
+			if found && sameSecret {
+				collector.HandleAuthFailure(err)
+			}
 			setAuthFailureConditions(provider, err)
 			return nil
 		}
@@ -1549,6 +1565,9 @@ func (r *Reconciler) setForkliftNotInstalled(provider *api.Provider) {
 // For HyperV, it also sets ConnectionAuthRetry because a 401 may indicate
 // disabled WinRM Basic auth rather than wrong credentials.
 func setAuthFailureConditions(provider *api.Provider, connErr error) {
+	log.Info(
+		"Connection auth failed. Not retrying the stored credentials.",
+		"reason", connErr.Error())
 	provider.Status.Phase = ConnectionFailed
 	provider.Status.SetCondition(
 		libcnd.Condition{
@@ -1556,9 +1575,7 @@ func setAuthFailureConditions(provider *api.Provider, connErr error) {
 			Status:   True,
 			Reason:   Tested,
 			Category: Critical,
-			Message: fmt.Sprintf(
-				"Connection auth failed, error: %s",
-				connErr.Error()),
+			Message:  "Authentication failed. Update the provider's credentials Secret to resume inventory collection.",
 		})
 	if provider.Type() == api.HyperV {
 		provider.Status.SetCondition(
