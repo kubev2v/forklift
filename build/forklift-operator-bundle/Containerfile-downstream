@@ -21,7 +21,7 @@ ARG COPY_APPLIANCE_TEMPLATE_BUILDER_IMAGE="registry.redhat.io/migration-toolkit-
 
 ARG DEEP_INSPECTION_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-deep-inspection-rhel10@sha256:29f0c0322b0153d0808963d46745c5a4ac5d7764e0009e55735183c635050cd8"
 
-ARG DEEP_INSPECTION_IMAGE_RHEL9="registry.redhat.io/migration-toolkit-virtualization/mtv-deep-inspection-rhel9@sha256:200a3878a6059cdc023252aa76c0da0896dae8443925d6a75ef414f108139227"
+ARG DEEP_INSPECTION_IMAGE_RHEL9="registry.redhat.io/migration-toolkit-virtualization/mtv-deep-inspection-rhel9@sha256:797c4bb02ef2f0ba6dfd2814d1672e60831fbd074c16ffe70923e3f4d7afdc0d"
 
 ARG GO_NFC_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-go-nfc-rhel10@sha256:690c55febe7f72c49eab2756552523852ac93be122d8b20c42d4fa9fbebe464c"
 
