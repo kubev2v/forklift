@@ -414,7 +414,7 @@ type PlanSpec struct {
 	// execution order. If not specified, no custom scripts are injected.
 	// +optional
 	CustomizationScripts *core.ObjectReference `json:"customizationScripts,omitempty"`
-	// VirtV2vImage is deprecated: rejected at admission and
+	// VirtV2vImage is no longer supported: rejected at admission and
 	// ignored at runtime. Migration pods run the cluster-configured
 	// virt-v2v image (ForkliftController virt_v2v_image_fqin); the field
 	// is retained in the schema only so existing plans can be updated.
