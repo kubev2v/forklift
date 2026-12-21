@@ -13,18 +13,22 @@ import (
 	"github.com/kubev2v/forklift/pkg/controller/plan/adapter"
 	planbase "github.com/kubev2v/forklift/pkg/controller/plan/adapter/base"
 	plancontext "github.com/kubev2v/forklift/pkg/controller/plan/context"
+	"github.com/kubev2v/forklift/pkg/controller/plan/util"
 	hvmodel "github.com/kubev2v/forklift/pkg/controller/provider/model/hyperv"
 	webbase "github.com/kubev2v/forklift/pkg/controller/provider/web/base"
 	hvweb "github.com/kubev2v/forklift/pkg/controller/provider/web/hyperv"
 	"github.com/kubev2v/forklift/pkg/lib/logging"
+	"github.com/kubev2v/forklift/pkg/settings"
 	ginkgo "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	v1 "k8s.io/api/core/v1"
 	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 	cnv "kubevirt.io/api/core/v1"
+	cdi "kubevirt.io/containerized-data-importer-api/pkg/apis/core/v1beta1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
@@ -1756,3 +1760,140 @@ type fakeDomainXMLBuilder struct {
 func (f *fakeDomainXMLBuilder) DomainXML(_ ref.Ref, _ []*v1.PersistentVolumeClaim) (string, error) {
 	return f.xml, nil
 }
+
+type fakeEnsureVMBuilder struct {
+	adapter.Builder
+}
+
+func (fakeEnsureVMBuilder) PreferenceName(_ ref.Ref, _ *v1.ConfigMap) (string, error) {
+	return "", nil
+}
+
+func (fakeEnsureVMBuilder) TemplateLabels(_ ref.Ref) (map[string]string, error) {
+	return map[string]string{"template": "test"}, nil
+}
+
+func (fakeEnsureVMBuilder) SourceVMLabelsAndAnnotations(_ ref.Ref, _ *v1beta1.TagMapping) (map[string]string, map[string]string, map[string]string, error) {
+	return nil, nil, nil, nil
+}
+
+func (fakeEnsureVMBuilder) VirtualMachine(_ ref.Ref, _ *cnv.VirtualMachineSpec, _ []*v1.PersistentVolumeClaim, _ bool, _ bool) error {
+	return nil
+}
+
+func (fakeEnsureVMBuilder) ConfigMaps(_ ref.Ref) ([]v1.ConfigMap, error) { return nil, nil }
+func (fakeEnsureVMBuilder) Secrets(_ ref.Ref) ([]v1.Secret, error)       { return nil, nil }
+
+type fakeEnsureVMEnsurer struct {
+	adapter.Ensurer
+}
+
+func (fakeEnsureVMEnsurer) SharedConfigMaps(_ *plan.VMStatus, _ []v1.ConfigMap) error {
+	return nil
+}
+
+func (fakeEnsureVMEnsurer) SharedSecrets(_ *plan.VMStatus, _ []v1.Secret) error {
+	return nil
+}
+
+func newDiskPVC(name, namespace, vmID, migrationUID string) *v1.PersistentVolumeClaim {
+	return &v1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      name,
+			Namespace: namespace,
+			Labels: map[string]string{
+				kMigration: migrationUID,
+				kVM:        vmID,
+			},
+			Annotations: map[string]string{
+				planbase.AnnDiskSource: name,
+			},
+		},
+	}
+}
+
+var _ = ginkgo.Describe("EnsureVM", func() {
+	ginkgo.It("sets a VirtualMachine owner reference and the migration-done label on migrated PVCs", func() {
+		scheme := runtime.NewScheme()
+		_ = v1.AddToScheme(scheme)
+		_ = cnv.AddToScheme(scheme)
+		_ = cdi.AddToScheme(scheme)
+
+		targetNS := "target-ns"
+		planNS := "plan-ns"
+
+		mgmtClient := fake.NewClientBuilder().WithScheme(scheme).Build()
+		destClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+			newDiskPVC("disk-0", targetNS, "vm-1", "test"),
+			newDiskPVC("disk-1", targetNS, "vm-1", "test"),
+		).Build()
+
+		hvType := v1beta1.HyperV
+		srcProvider := &v1beta1.Provider{
+			ObjectMeta: metav1.ObjectMeta{Name: "hyperv", Namespace: planNS},
+			Spec:       v1beta1.ProviderSpec{Type: &hvType},
+		}
+		destProvider := &v1beta1.Provider{
+			ObjectMeta: metav1.ObjectMeta{Name: "host", Namespace: "dest-ns"},
+		}
+
+		migration := createMigration() // UID "test"
+		p := createPlanKubevirt(nil)
+		p.ObjectMeta = metav1.ObjectMeta{Name: "hv-plan", Namespace: planNS, UID: "plan-uid"}
+		p.Spec.TargetNamespace = targetNS
+		p.Provider.Source = srcProvider
+
+		windowsWaitForReboot := settings.Settings.WindowsWaitForReboot
+		settings.Settings.WindowsWaitForReboot = false
+		defer func() { settings.Settings.WindowsWaitForReboot = windowsWaitForReboot }()
+
+		kv := &KubeVirt{
+			Context: &plancontext.Context{
+				Client: mgmtClient,
+				Destination: plancontext.Destination{
+					Client:   destClient,
+					Provider: destProvider,
+				},
+				Log:       KubeVirtLog,
+				Migration: migration,
+				Plan:      p,
+				Source: plancontext.Source{
+					Provider: srcProvider,
+					Secret: &v1.Secret{
+						Data: map[string][]byte{"smbUrl": []byte("//hyperv.example/share")},
+					},
+					Inventory: &hypervInventoryStub{
+						vm: &hvweb.VM{
+							VM1: hvweb.VM1{
+								Disks: []hvmodel.Disk{{SMBPath: "//hyperv/system.vhdx"}},
+							},
+						},
+					},
+				},
+			},
+			Builder: fakeEnsureVMBuilder{},
+			Ensurer: fakeEnsureVMEnsurer{},
+		}
+
+		vm := &plan.VMStatus{}
+		vm.ID = "vm-1"
+		vm.Name = "my-vm"
+		vm.Ref = ref.Ref{ID: "vm-1", Name: "my-vm", Namespace: "source"}
+
+		Expect(kv.EnsureVM(vm)).To(Succeed())
+
+		created := &cnv.VirtualMachine{}
+		Expect(destClient.Get(context.TODO(), types.NamespacedName{Name: "my-vm", Namespace: targetNS}, created)).To(Succeed())
+
+		for _, name := range []string{"disk-0", "disk-1"} {
+			pvc := &v1.PersistentVolumeClaim{}
+			Expect(destClient.Get(context.TODO(), types.NamespacedName{Name: name, Namespace: targetNS}, pvc)).To(Succeed())
+			Expect(pvc.OwnerReferences).To(HaveLen(1))
+			Expect(pvc.OwnerReferences[0].Kind).To(Equal(util.VirtualMachineKind))
+			Expect(pvc.OwnerReferences[0].Name).To(Equal("my-vm"))
+			Expect(pvc.Labels).To(HaveKeyWithValue(kMigrationDone, string(migration.UID)))
+			Expect(pvc.Labels).To(HaveKeyWithValue(kMigration, string(migration.UID)))
+			Expect(pvc.Labels).To(HaveKeyWithValue(kVM, "vm-1"))
+		}
+	})
+})
