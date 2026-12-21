@@ -195,11 +195,12 @@ func (e *SecretNamespaceError) Error() string {
 }
 
 // SecretKey returns the namespaced key of the provider secret.
-// The secret is always looked up in the provider's own namespace; the
-// namespace field of spec.secret is ignored for reads. A reference to a
-// different namespace is rejected with SecretNamespaceError.
+// The secret is always looked up in the provider's own namespace. An empty
+// namespace on the reference means the provider's namespace, matching the
+// usual Kubernetes object-reference convention. A reference to a different
+// namespace is rejected with SecretNamespaceError.
 func (p *Provider) SecretKey() (types.NamespacedName, error) {
-	if p.Spec.Secret.Namespace != p.Namespace {
+	if p.Spec.Secret.Namespace != "" && p.Spec.Secret.Namespace != p.Namespace {
 		return types.NamespacedName{}, &SecretNamespaceError{
 			Name:              p.Spec.Secret.Name,
 			ProviderNamespace: p.Namespace,

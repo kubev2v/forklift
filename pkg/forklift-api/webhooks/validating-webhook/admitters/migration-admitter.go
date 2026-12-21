@@ -89,5 +89,19 @@ func (admitter *MigrationAdmitter) Admit(ar *admissionv1.AdmissionReview) *admis
 		return util.ToAdmissionResponseError(err)
 	}
 
+	// Plan admission may have skipped secret reviews when the map was missing
+	// or did not yet offload. Re-check the live map here and require the
+	// migration to be stamped with that map's resourceVersion so a later map
+	// change cannot deliver secrets that were never authorized.
+	storageMap, _, err := authorizePlanOffloadCredentials(ar.Request, admitter.Client, &admitter.plan)
+	if err != nil {
+		log.Error(err, "Migration author cannot use the plan storage map for copy offload")
+		return util.ToAdmissionResponseError(err)
+	}
+	if err = requireAuthorizedStorageMapVersion(&admitter.migration, storageMap); err != nil {
+		log.Error(err, "Migration is not bound to the authorized storage map version")
+		return util.ToAdmissionResponseError(err)
+	}
+
 	return util.ToAdmissionResponseAllow()
 }

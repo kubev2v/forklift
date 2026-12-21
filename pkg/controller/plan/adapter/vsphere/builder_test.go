@@ -2,10 +2,11 @@ package vsphere
 
 import (
 	"context"
-	"fmt"
+	"encoding/base64"
 
 	v1beta1 "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
 	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/plan"
+	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/provider"
 	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/ref"
 	planbase "github.com/kubev2v/forklift/pkg/controller/plan/adapter/base"
 	plancontext "github.com/kubev2v/forklift/pkg/controller/plan/context"
@@ -105,15 +106,200 @@ var _ = Describe("vSphere builder", func() {
 			// Assert
 			Expect(err).NotTo(HaveOccurred())
 			Expect(errGet).NotTo(HaveOccurred())
-			Expect(underTest.Data).To(HaveLen(5))
+			Expect(underTest.Data).To(HaveLen(4))
 			Expect(underTest.Data).To(HaveKeyWithValue("storagekey", []byte("storageval")))
 			Expect(underTest.Data).To(HaveKeyWithValue("providerkey", []byte("providerval")))
 			Expect(underTest.Data).To(HaveKeyWithValue("GOVMOMI_HOSTNAME", []byte("vcenter.test.example.com")))
-			Expect(underTest.Data).To(HaveKey("SSH_PRIVATE_KEY"))
-			Expect(underTest.Data).To(HaveKey("SSH_PUBLIC_KEY"))
+			// The worker takes its rescan lock where it runs, so it never
+			// needs a grant in the namespace Forklift is installed in.
+			Expect(underTest.Data).To(HaveKeyWithValue("HOST_LEASE_NAMESPACE", []byte("test")))
+			// The vib clone method does not use the provider's SSH key, so the
+			// key is not delivered to the target namespace.
+			Expect(underTest.Data).NotTo(HaveKey("SSH_PRIVATE_KEY"))
+			Expect(underTest.Data).NotTo(HaveKey("SSH_PUBLIC_KEY"))
 			Expect(underTest.OwnerReferences).To(HaveLen(1))
 			Expect(underTest.OwnerReferences[0].Name).To(Equal("test-pvc"))
 		})
+
+		DescribeTable("should only deliver the provider SSH key to the clone method that uses it",
+			func(cloneMethod string, expectKeys bool) {
+				builder := createBuilder(
+					&core.Secret{
+						ObjectMeta: meta.ObjectMeta{Name: "storage-test-secret", Namespace: "test"},
+					},
+					&core.Secret{
+						ObjectMeta: meta.ObjectMeta{Name: "migration-test-secret", Namespace: "test"},
+					},
+					&core.Secret{
+						ObjectMeta: meta.ObjectMeta{Name: "offload-ssh-keys-test-vsphere-provider-private", Namespace: "test"},
+						Data:       map[string][]byte{"private-key": []byte("fake-private-key")},
+					},
+					&core.Secret{
+						ObjectMeta: meta.ObjectMeta{Name: "offload-ssh-keys-test-vsphere-provider-public", Namespace: "test"},
+						Data:       map[string][]byte{"public-key": []byte("fake-public-key")},
+					},
+				)
+				builder.Source.Provider.Spec.Settings = map[string]string{v1beta1.ESXiCloneMethod: cloneMethod}
+
+				pvc := &core.PersistentVolumeClaim{
+					ObjectMeta: meta.ObjectMeta{Name: "test-pvc", Namespace: "test"},
+				}
+				err := builder.mergeSecrets("migration-test-secret", "test", "storage-test-secret", "test", "merged-test-secret", pvc)
+				Expect(err).NotTo(HaveOccurred())
+
+				underTest := core.Secret{}
+				Expect(builder.Destination.Get(context.Background(), client.ObjectKey{
+					Name:      "merged-test-secret",
+					Namespace: "test"}, &underTest)).To(Succeed())
+
+				if expectKeys {
+					Expect(underTest.Data).To(HaveKeyWithValue("SSH_PRIVATE_KEY", []byte(base64.StdEncoding.EncodeToString([]byte("fake-private-key")))))
+					Expect(underTest.Data).To(HaveKey("SSH_PUBLIC_KEY"))
+					return
+				}
+				Expect(underTest.Data).NotTo(HaveKey("SSH_PRIVATE_KEY"))
+				Expect(underTest.Data).NotTo(HaveKey("SSH_PUBLIC_KEY"))
+			},
+			Entry("ssh clone method", v1beta1.ESXiCloneMethodSSH, true),
+			Entry("vib clone method", v1beta1.ESXiCloneMethodVIB, false),
+		)
+
+		It("should refuse PopulatorVolumes when the storage map version differs from the migration stamp", func() {
+			builder := createBuilder(
+				&core.Secret{
+					ObjectMeta: meta.ObjectMeta{Name: "test-secret", Namespace: "test"},
+					Data:       map[string][]byte{"foo": []byte("bar")},
+				},
+			)
+			builder.Source.Inventory = &mockInventory{
+				ds: model.Datastore{Resource: model.Resource{ID: "ds-1"}},
+				vm: model.VM{VM1: model.VM1{
+					VM0:   model.VM0{ID: "test-vm-id", Name: "test"},
+					Disks: []vsphere.Disk{{Datastore: vsphere.Ref{ID: "ds-1"}, File: "[ds] a.vmdk", Bus: vsphere.SCSI, Capacity: 1 << 30, Key: 2000}},
+				}},
+			}
+			storageMap := &v1beta1.StorageMap{
+				ObjectMeta: meta.ObjectMeta{Name: "shared", Namespace: "test", ResourceVersion: "9"},
+				Spec: v1beta1.StorageMapSpec{
+					Provider: testOffloadProviders(),
+					Map: []v1beta1.StoragePair{{
+						Source:      ref.Ref{ID: "ds-1"},
+						Destination: v1beta1.DestinationStorage{StorageClass: "test-sc"},
+						OffloadPlugin: &v1beta1.OffloadPlugin{
+							VSphereXcopyPluginConfig: &v1beta1.VSphereXcopyPluginConfig{
+								StorageVendorProduct: "test-vendor",
+								SecretRef:            "test-secret",
+							},
+						},
+					}},
+				},
+			}
+			builder.Map.Storage = storageMap
+			builder.Migration.Annotations = map[string]string{
+				v1beta1.AnnAuthorizedStorageMapVersion: "test/shared:8",
+			}
+			_, err := builder.PopulatorVolumes(ref.Ref{ID: "test-vm-id"}, nil, "test-secret")
+			Expect(err).To(MatchError(ContainSubstring("changed since this migration was authorized")))
+		})
+
+		It("should refuse PopulatorVolumes when the storage map providers disagree with the plan", func() {
+			builder := createBuilder(
+				&core.Secret{
+					ObjectMeta: meta.ObjectMeta{Name: "test-secret", Namespace: "test"},
+					Data:       map[string][]byte{"foo": []byte("bar")},
+				},
+			)
+			builder.Source.Inventory = &mockInventory{
+				ds: model.Datastore{Resource: model.Resource{ID: "ds-1"}},
+				vm: model.VM{VM1: model.VM1{
+					VM0:   model.VM0{ID: "test-vm-id", Name: "test"},
+					Disks: []vsphere.Disk{{Datastore: vsphere.Ref{ID: "ds-1"}, File: "[ds] a.vmdk", Bus: vsphere.SCSI, Capacity: 1 << 30, Key: 2000}},
+				}},
+			}
+			builder.Map.Storage = &v1beta1.StorageMap{
+				Spec: v1beta1.StorageMapSpec{
+					Provider: provider.Pair{
+						Source:      core.ObjectReference{Name: "other-vsphere", Namespace: "other"},
+						Destination: core.ObjectReference{Name: "test-openshift", Namespace: "test"},
+					},
+					Map: []v1beta1.StoragePair{{
+						Source:      ref.Ref{ID: "ds-1"},
+						Destination: v1beta1.DestinationStorage{StorageClass: "test-sc"},
+						OffloadPlugin: &v1beta1.OffloadPlugin{
+							VSphereXcopyPluginConfig: &v1beta1.VSphereXcopyPluginConfig{
+								StorageVendorProduct: "test-vendor",
+								SecretRef:            "test-secret",
+							},
+						},
+					}},
+				},
+			}
+			_, err := builder.PopulatorVolumes(ref.Ref{ID: "test-vm-id"}, nil, "test-secret")
+			Expect(err).To(MatchError(ContainSubstring("different provider pair")))
+		})
+
+		It("should add lease verbs to an existing populator role on upgrade", func() {
+			builder := createBuilder(
+				&rbacv1.Role{
+					ObjectMeta: meta.ObjectMeta{Name: "populator-pvc-reader", Namespace: "test"},
+					Rules: []rbacv1.PolicyRule{{
+						APIGroups: []string{""},
+						Resources: []string{"persistentvolumeclaims"},
+						Verbs:     []string{"get", "list", "watch"},
+					}},
+				},
+			)
+			Expect(builder.ensurePopulatorServiceAccount("test")).To(Succeed())
+
+			role := &rbacv1.Role{}
+			Expect(builder.Destination.Get(context.Background(), client.ObjectKey{
+				Name: "populator-pvc-reader", Namespace: "test"}, role)).To(Succeed())
+			Expect(role.Rules).To(ContainElement(rbacv1.PolicyRule{
+				APIGroups: []string{"coordination.k8s.io"},
+				Resources: []string{"leases"},
+				Verbs:     []string{"get", "list", "watch", "create", "update", "patch"},
+			}))
+		})
+
+		It("should strip leftover SSH keys when updating a disk secret for vib", func() {
+			builder := createBuilder(
+				&core.Secret{
+					ObjectMeta: meta.ObjectMeta{Name: "storage-test-secret", Namespace: "test"},
+				},
+				&core.Secret{
+					ObjectMeta: meta.ObjectMeta{Name: "migration-test-secret", Namespace: "test"},
+				},
+				&core.Secret{
+					ObjectMeta: meta.ObjectMeta{Name: "merged-test-secret", Namespace: "test"},
+					Data: map[string][]byte{
+						"SSH_PRIVATE_KEY": []byte("stale-private"),
+						"SSH_PUBLIC_KEY":  []byte("stale-public"),
+						"providerkey":     []byte("old"),
+					},
+				},
+				&core.Secret{
+					ObjectMeta: meta.ObjectMeta{Name: "offload-ssh-keys-test-vsphere-provider-private", Namespace: "test"},
+					Data:       map[string][]byte{"private-key": []byte("fake-private-key")},
+				},
+				&core.Secret{
+					ObjectMeta: meta.ObjectMeta{Name: "offload-ssh-keys-test-vsphere-provider-public", Namespace: "test"},
+					Data:       map[string][]byte{"public-key": []byte("fake-public-key")},
+				},
+			)
+			builder.Source.Provider.Spec.Settings = map[string]string{v1beta1.ESXiCloneMethod: v1beta1.ESXiCloneMethodVIB}
+
+			pvc := &core.PersistentVolumeClaim{
+				ObjectMeta: meta.ObjectMeta{Name: "test-pvc", Namespace: "test"},
+			}
+			Expect(builder.mergeSecrets("migration-test-secret", "test", "storage-test-secret", "test", "merged-test-secret", pvc)).To(Succeed())
+
+			underTest := core.Secret{}
+			Expect(builder.Destination.Get(context.Background(), client.ObjectKey{
+				Name: "merged-test-secret", Namespace: "test"}, &underTest)).To(Succeed())
+			Expect(underTest.Data).NotTo(HaveKey("SSH_PRIVATE_KEY"))
+			Expect(underTest.Data).NotTo(HaveKey("SSH_PUBLIC_KEY"))
+		})
+
 		It("should set default access mode to ReadWriteMany for block volumes", func() {
 			// Setup
 			builder := createBuilder(
@@ -158,7 +344,8 @@ var _ = Describe("vSphere builder", func() {
 			}
 			storageMap := v1beta1.StorageMap{
 				Spec: v1beta1.StorageMapSpec{
-					Map: dsMap,
+					Provider: testOffloadProviders(),
+					Map:      dsMap,
 				},
 			}
 			annotations := map[string]string{"test-annotation": "true"}
@@ -232,7 +419,8 @@ var _ = Describe("vSphere builder", func() {
 			}
 			storageMap := v1beta1.StorageMap{
 				Spec: v1beta1.StorageMapSpec{
-					Map: dsMap,
+					Provider: testOffloadProviders(),
+					Map:      dsMap,
 				},
 			}
 
@@ -299,7 +487,8 @@ var _ = Describe("vSphere builder", func() {
 			}
 			storageMap := v1beta1.StorageMap{
 				Spec: v1beta1.StorageMapSpec{
-					Map: dsMap,
+					Provider: testOffloadProviders(),
+					Map:      dsMap,
 				},
 			}
 			annotations := map[string]string{"test-annotation": "true"}
@@ -320,8 +509,8 @@ var _ = Describe("vSphere builder", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(pvcs).To(HaveLen(1))
 			pvc := pvcs[0]
-			// The default template now uses trunc 4 for both plan and VM names
-			Expect(pvc.Name).Should(HavePrefix(fmt.Sprintf("%.4s-%.4s-disk-", builder.Plan.Name, vm.Name)))
+			// Default template: trunc 15 for plan and target VM names.
+			Expect(pvc.Name).Should(HavePrefix("unit-test-plan--customer-fronte-disk-0"))
 			Expect(pvc.Spec.DataSourceRef.Kind).To(Equal(v1beta1.VSphereXcopyVolumePopulatorKind))
 			Expect(pvc.Spec.DataSourceRef.APIGroup).To(Equal(&v1beta1.SchemeGroupVersion.Group))
 			Expect(pvc.Spec.DataSourceRef.Name).To(Equal(pvc.Name))
@@ -344,6 +533,7 @@ var _ = Describe("vSphere builder", func() {
 			builder.Source.Inventory = &mockInventory{ds: model.Datastore{Resource: model.Resource{ID: "ds-2"}}, vm: vm}
 			builder.Context.Map.Storage = &v1beta1.StorageMap{
 				Spec: v1beta1.StorageMapSpec{
+					Provider: testOffloadProviders(),
 					Map: []v1beta1.StoragePair{{
 						Source: ref.Ref{ID: "ds-2"},
 						Destination: v1beta1.DestinationStorage{
@@ -1022,6 +1212,7 @@ var _ = Describe("vSphere builder", func() {
 		builder.Source.Inventory = &mockInventory{ds: model.Datastore{Resource: model.Resource{ID: "ds-2"}}, vm: vm}
 		builder.Map.Storage = &v1beta1.StorageMap{
 			Spec: v1beta1.StorageMapSpec{
+				Provider: testOffloadProviders(),
 				Map: []v1beta1.StoragePair{{
 					Source: ref.Ref{ID: "ds-2"},
 					Destination: v1beta1.DestinationStorage{
@@ -1592,6 +1783,7 @@ var _ = Describe("excludeDisks", func() {
 		storageMap := func(dsID string, plugin *v1beta1.OffloadPlugin) *v1beta1.StorageMap {
 			return &v1beta1.StorageMap{
 				Spec: v1beta1.StorageMapSpec{
+					Provider: testOffloadProviders(),
 					Map: []v1beta1.StoragePair{{
 						Source: ref.Ref{ID: dsID},
 						Destination: v1beta1.DestinationStorage{
@@ -1714,6 +1906,7 @@ var _ = Describe("excludeDisks", func() {
 			}
 			builder.Map.Storage = &v1beta1.StorageMap{
 				Spec: v1beta1.StorageMapSpec{
+					Provider: testOffloadProviders(),
 					Map: []v1beta1.StoragePair{
 						{
 							Source:      ref.Ref{ID: keptDatastore},
@@ -1779,7 +1972,15 @@ var _ = Describe("excludeDisks", func() {
 	})
 })
 
-//nolint:errcheck
+// testOffloadProviders matches createPlan / createBuilder provider names so
+// offload PopulatorVolumes tests pass the provider-pair gate.
+func testOffloadProviders() provider.Pair {
+	return provider.Pair{
+		Source:      core.ObjectReference{Name: "test-vsphere-provider", Namespace: "test"},
+		Destination: core.ObjectReference{Name: "test-openshift", Namespace: "test"},
+	}
+}
+
 func createBuilder(objs ...runtime.Object) *Builder {
 	scheme := runtime.NewScheme()
 	_ = v1.AddToScheme(scheme)

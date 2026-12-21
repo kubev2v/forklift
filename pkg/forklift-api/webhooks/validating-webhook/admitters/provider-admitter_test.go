@@ -52,20 +52,6 @@ func credentialProvider(namespace, secretNamespace string) api.Provider {
 	}
 }
 
-// testScheme builds the scheme the admitter tests share: core objects
-// plus the forklift API.
-func testScheme(t *testing.T) *runtime.Scheme {
-	t.Helper()
-	scheme := runtime.NewScheme()
-	if err := core.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
-	if err := api.SchemeBuilder.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
-	return scheme
-}
-
 // TestAdmitProviderSecretAccess asserts that a provider is only admitted
 // when the secret it references lives in the provider's own namespace and
 // the requesting user is authorized to read it.

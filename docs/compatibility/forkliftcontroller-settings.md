@@ -223,7 +223,7 @@ For storage copy offload (XCOPY) feature:
 
 | Setting | Default | Environment Variable | Description |
 |---------|---------|---------------------|-------------|
-| `controller_host_lease_namespace` | `openshift-mtv` | `HOST_LEASE_NAMESPACE` | Namespace for host lease objects |
+| `controller_host_lease_namespace` | `openshift-mtv` | `HOST_LEASE_NAMESPACE` | No longer used by offload workers. They take the ESXi rescan lease in the namespace the plan targets, so no migration ServiceAccount is granted lease access in the install namespace. Rescans are serialized per target namespace. |
 | `controller_host_lease_duration_seconds` | `10` | `HOST_LEASE_DURATION_SECONDS` | Host lease duration |
 
 ---

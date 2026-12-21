@@ -56,6 +56,7 @@ const (
 	NetMapPreservingIPsOnPodNetwork = "NetMapPreservingIPsOnPodNetwork"
 	DsMapNotReady                   = "StorageMapNotReady"
 	DsRefNotValid                   = "StorageRefNotValid"
+	OffloadProvidersDisagree        = "OffloadProvidersDisagree"
 	VMRefNotValid                   = "VMRefNotValid"
 	VMNotFound                      = "VMNotFound"
 	VMAlreadyExists                 = "VMAlreadyExists"
@@ -674,9 +675,35 @@ func (r *Reconciler) validateStorageMap(plan *api.Plan) (err error) {
 		})
 	}
 
-	plan.Referenced.Map.Storage = mp
+	// Admission may have allowed a plan before the map enabled offload, or
+	// before the map existed. The builder resolves offload secretRefs in the
+	// plan source provider's namespace, so a map admitted against a different
+	// provider pair must not proceed to copy those secrets.
+	if mp.IsUsingOffloadPlugin() && !offloadProvidersMatch(plan, mp) {
+		plan.Status.SetCondition(libcnd.Condition{
+			Type:     OffloadProvidersDisagree,
+			Status:   True,
+			Category: api.CategoryCritical,
+			Message:  "Map.Storage configures copy offload for a different provider pair than the plan.",
+		})
+	}
+
+	plan.Map.Storage = mp
 
 	return
+}
+
+// offloadProvidersMatch is true when the storage map's provider pair is the
+// same as the plan's. An empty map source provider is treated as a mismatch.
+func offloadProvidersMatch(plan *api.Plan, storageMap *api.StorageMap) bool {
+	pair := storageMap.Spec.Provider
+	if pair.Source.Name == "" || pair.Source.Namespace == "" {
+		return false
+	}
+	return pair.Source.Namespace == plan.Spec.Provider.Source.Namespace &&
+		pair.Source.Name == plan.Spec.Provider.Source.Name &&
+		pair.Destination.Namespace == plan.Spec.Provider.Destination.Namespace &&
+		pair.Destination.Name == plan.Spec.Provider.Destination.Name
 }
 
 // aggregateCriticalConcerns appends critical-category concerns from an
