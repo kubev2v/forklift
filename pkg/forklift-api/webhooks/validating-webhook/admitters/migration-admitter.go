@@ -81,5 +81,13 @@ func (admitter *MigrationAdmitter) Admit(ar *admissionv1.AdmissionReview) *admis
 		}
 	}
 
+	// Check whether the user has permission to read the secrets the
+	// migration sets in motion.
+	err = validatePlanSecretAccess(ar.Request, admitter.Client, &admitter.plan, &sourceProvider, &destinationProvider)
+	if err != nil {
+		log.Error(err, "Unable to access secrets")
+		return util.ToAdmissionResponseError(err)
+	}
+
 	return util.ToAdmissionResponseAllow()
 }
