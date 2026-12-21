@@ -32,7 +32,7 @@ spec:
             value: "{{ populator_nutanix_nfs_image_fqin or lookup('env', 'NUTANIX_NFS_POPULATOR_IMAGE') or lookup('env', 'RELATED_IMAGE_NUTANIX_NFS_POPULATOR') }}"
           - name: NUTANIX_HTTP_POPULATOR_IMAGE
             value: "{{ populator_nutanix_http_image_fqin or lookup('env', 'NUTANIX_HTTP_POPULATOR_IMAGE') or lookup('env', 'RELATED_IMAGE_NUTANIX_HTTP_POPULATOR') }}"
-{% if feature_copy_offload|bool %}
+{% if feature_copy_offload is defined and feature_copy_offload|bool %}
           - name: VSPHERE_COPY_OFFLOAD_POPULATOR_IMAGE
             value: "{{ populator_vsphere_copy_offload_image_fqin or lookup('env', 'VSPHERE_COPY_OFFLOAD_POPULATOR_IMAGE') or lookup('env', 'RELATED_IMAGE_VSPHERE_COPY_OFFLOAD_POPULATOR') }}"
 {% endif %}
@@ -40,19 +40,19 @@ spec:
           - name: HOST_LEASE_NAMESPACE
             value: "{{ controller_host_lease_namespace }}"
 {% endif %}
-{% if controller_host_lease_duration_seconds is number %}
+{% if controller_host_lease_duration_seconds is defined and controller_host_lease_duration_seconds is number %}
           - name: HOST_LEASE_DURATION_SECONDS
             value: "{{ controller_host_lease_duration_seconds }}"
 {% endif %}
-{% if controller_max_populator_inflight is number %}
+{% if controller_max_populator_inflight is defined and controller_max_populator_inflight is number %}
           - name: MAX_POPULATOR_INFLIGHT
             value: "{{ controller_max_populator_inflight }}"
 {% endif %}
-{% if controller_nutanix_http_max_inflight_central is number %}
+{% if controller_nutanix_http_max_inflight_central is defined and controller_nutanix_http_max_inflight_central is number %}
           - name: NUTANIX_HTTP_MAX_INFLIGHT_CENTRAL
             value: "{{ controller_nutanix_http_max_inflight_central }}"
 {% endif %}
-{% if controller_nutanix_http_max_inflight_element is number %}
+{% if controller_nutanix_http_max_inflight_element is defined and controller_nutanix_http_max_inflight_element is number %}
           - name: NUTANIX_HTTP_MAX_INFLIGHT_ELEMENT
             value: "{{ controller_nutanix_http_max_inflight_element }}"
 {% endif %}
