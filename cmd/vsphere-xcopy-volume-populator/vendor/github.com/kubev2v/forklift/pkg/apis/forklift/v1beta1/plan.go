@@ -329,10 +329,10 @@ type PlanSpec struct {
 	// execution order. If not specified, no custom scripts are injected.
 	// +optional
 	CustomizationScripts *core.ObjectReference `json:"customizationScripts,omitempty"`
-	// VirtV2vImage overrides the global virt-v2v container image for this plan.
-	// When set, virt-v2v pods created by this plan will use this image instead
-	// of the cluster-wide VIRT_V2V_IMAGE setting.
-	// Use this to run different virt-v2v builds for specific migration scenarios
+	// VirtV2vImage is no longer supported: rejected at admission and
+	// ignored at runtime. Migration pods run the cluster-configured
+	// virt-v2v image (ForkliftController virt_v2v_image_fqin); the field
+	// is retained in the schema only so existing plans can be updated.
 	VirtV2vImage string `json:"virtV2vImage,omitempty"`
 	// XfsCompatibility overrides the global virt-v2v container image for this plan.
 	// When set, virt-v2v pods created by this plan will use the XFS compatible image
@@ -506,13 +506,7 @@ func (r *Plan) IsUsingOffloadPlugin() bool {
 	if r.Map.Storage == nil {
 		return false
 	}
-	dsMapIn := r.Map.Storage.Spec.Map
-	for _, m := range dsMapIn {
-		if m.OffloadPlugin != nil && m.OffloadPlugin.VSphereXcopyPluginConfig != nil {
-			return true
-		}
-	}
-	return false
+	return r.Map.Storage.IsUsingOffloadPlugin()
 }
 
 // VSpherePVCNameTemplateData contains fields used in PVC naming templates for vSphere migrations.
