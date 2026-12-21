@@ -33,7 +33,7 @@ ARG NUTANIX_NFS_POPULATOR_IMAGE="registry.redhat.io/migration-toolkit-virtualiza
 
 ARG OPENSTACK_POPULATOR_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-openstack-populator-rhel9@sha256:93da586c0f740e547d29315c6b641fadfb78d0e83a7c983fe1bae8f63dc12971"
 
-ARG OPERATOR_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-rhel9-operator@sha256:190d54412bf2b9a980327c04d3dd3be1e9675c63f815793bbb669f82479fa36c"
+ARG OPERATOR_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-rhel9-operator@sha256:7d92026dede4bff4772c9b419277a56017b8b77e2fadf49c94d6751020462b7a"
 
 ARG OVA_PROVIDER_SERVER_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-ova-provider-server-rhel9@sha256:6f6e465e9f431fa18a3e2369fc09908e8398b1090785dc4666381c273157178c"
 
