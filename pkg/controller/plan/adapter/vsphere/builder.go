@@ -2510,25 +2510,14 @@ func (r *Builder) mergeSecrets(migrationSecret, migrationSecretNS, storageVendor
 		dst.Data["ESXI_CLONE_METHOD"] = []byte(esxiCloneMethod)
 	}
 
-	// The api clone method issues CopyVirtualDisk against the ESXi host itself,
-	// so it needs that host's credentials; the vCenter credentials above are not
-	// enough. Plan validation reports the same problem as a Critical condition
-	// before the migration starts, so reaching this error means the Host CR went
-	// away after the plan was validated.
-	if !nfsCopy && r.esxiCloneMethod() == api.ESXiCloneMethodAPI {
-		if err := r.addHostCredentialsToSecret(dst, migrationHostID); err != nil {
-			return err
-		}
-	}
-
 	// The worker takes its ESXi rescan lock in the namespace it runs in. It
 	// used to take it in the namespace Forklift is installed in, which meant
 	// granting a tenant ServiceAccount write on the operator's leases.
 	// Rescans are therefore serialized per target namespace rather than
 	// cluster-wide.
 	dst.Data["HOST_LEASE_NAMESPACE"] = []byte(migrationSecretNS)
-	if settings.Settings.HostLeaseDurationSeconds != "" {
-		dst.Data["HOST_LEASE_DURATION_SECONDS"] = []byte(settings.Settings.HostLeaseDurationSeconds)
+	if settings.Settings.Migration.HostLeaseDurationSeconds != "" {
+		dst.Data["HOST_LEASE_DURATION_SECONDS"] = []byte(settings.Settings.Migration.HostLeaseDurationSeconds)
 	}
 
 	// The provider's SSH private key reaches the ESXi hosts, and this secret
@@ -2536,7 +2525,8 @@ func (r *Builder) mergeSecrets(migrationSecret, migrationSecretNS, storageVendor
 	// clone method consumes it, so no other method receives it. Strip keys on
 	// the non-ssh path so an update of a secret written by an older release
 	// (or a prior ssh run) does not keep them via maps.Copy.
-	deliverSSH := r.Source.Provider.Type() == api.VSphere && !nfsCopy && r.esxiCloneMethod() == api.ESXiCloneMethodSSH
+	esxiCloneMethod, _ := r.Source.Provider.Spec.Settings[api.ESXiCloneMethod]
+	deliverSSH := r.Source.Provider.Type() == api.VSphere && esxiCloneMethod == api.ESXiCloneMethodSSH
 	if deliverSSH {
 		err := r.addSSHKeysToSecret(dst)
 		if err != nil {

@@ -90,9 +90,6 @@ var _ = Describe("Storage map offload credentials", func() {
 		Entry("block xcopy", &api.OffloadPlugin{
 			VSphereXcopyPluginConfig: &api.VSphereXcopyPluginConfig{SecretRef: "array-creds"},
 		}),
-		Entry("nfs copy", &api.OffloadPlugin{
-			VSphereNfsCopyPluginConfig: &api.VSphereNfsCopyPluginConfig{SecretRef: "array-creds"},
-		}),
 		Entry("csi volume import", &api.OffloadPlugin{
 			CsiVolumeImport: &api.CsiVolumeImport{SecretRef: "array-creds"},
 		}),

@@ -83,7 +83,8 @@ const (
 
 	qemuGroup = 107
 
-	labelSourceHost = api.LabelSourceHost
+	labelSourceHost   = api.LabelSourceHost
+	labelTemplateNAA  = "volume.csi.k8s.io/affinity-source-naa"
 )
 
 type empty struct{}

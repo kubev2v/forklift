@@ -676,7 +676,7 @@ func createPlan() *v1beta1.Plan {
 			TargetNamespace: "test",
 			VMs:             []planapi.VM{{Ref: ref.Ref{Name: "customer-db-linux-server", ID: "test-vm-id"}}},
 			// default by the k8s API
-			PVCNameTemplateUseGenerateName: ptr.To(true),
+			PVCNameTemplateUseGenerateName: true,
 			Provider: provider.Pair{
 				Source:      core.ObjectReference{Name: "test-vsphere-provider", Namespace: "test"},
 				Destination: core.ObjectReference{Name: "test-openshift", Namespace: "test"},
