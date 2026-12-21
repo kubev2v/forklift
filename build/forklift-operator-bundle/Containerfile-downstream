@@ -15,7 +15,7 @@ ARG API_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-api-rhel9
 
 ARG CONTROLLER_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-controller-rhel9@sha256:cb84a9650125aedd2fdf648ab3d34bdbd37b49673af51a210eedd914e4ca48cf"
 
-ARG MUST_GATHER_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-must-gather-rhel9@sha256:42545a086897e0d997b07502ca4d48739d0e9b8a7fd683f3b324d781f842a846"
+ARG MUST_GATHER_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-must-gather-rhel9@sha256:c907bc8da08eadc3530bfc63d7ed985df9e31b856be6b5f1f8280c8b8c231028"
 
 ARG OPENSTACK_POPULATOR_IMAGE="registry.redhat.io/migration-toolkit-virtualization/mtv-openstack-populator-rhel9@sha256:3b29993b89909249f8df360ca236f3c1f7108d395869010105318ba23943287b"
 
