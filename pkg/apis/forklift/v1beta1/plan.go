@@ -579,13 +579,7 @@ func (r *Plan) IsUsingOffloadPlugin() bool {
 	if r.Map.Storage == nil {
 		return false
 	}
-	dsMapIn := r.Map.Storage.Spec.Map
-	for _, m := range dsMapIn {
-		if m.OffloadPlugin != nil && (m.OffloadPlugin.VSphereXcopyPluginConfig != nil || m.OffloadPlugin.CsiVolumeImport != nil) {
-			return true
-		}
-	}
-	return false
+	return r.Map.Storage.IsUsingOffloadPlugin()
 }
 
 // VSpherePVCNameTemplateData contains fields used in PVC naming templates for vSphere migrations.

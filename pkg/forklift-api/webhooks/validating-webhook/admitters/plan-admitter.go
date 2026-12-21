@@ -2,19 +2,18 @@ package admitters
 
 import (
 	"context"
-
-	v1 "k8s.io/api/storage/v1"
-	cnv "kubevirt.io/api/core/v1"
-	"sigs.k8s.io/controller-runtime/pkg/client"
-
 	"encoding/json"
 	"fmt"
 
 	admissionv1 "k8s.io/api/admission/v1beta1"
+	v1 "k8s.io/api/storage/v1"
+	cnv "kubevirt.io/api/core/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
 	"github.com/kubev2v/forklift/pkg/forklift-api/webhooks/util"
 	liberr "github.com/kubev2v/forklift/pkg/lib/error"
+	libref "github.com/kubev2v/forklift/pkg/lib/ref"
 )
 
 type PlanAdmitter struct {
@@ -77,6 +76,40 @@ func (admitter *PlanAdmitter) validateStorage() error {
 	}
 
 	log.Info("Passed storage validation")
+	return nil
+}
+
+// validateStorageMapAccess requires the requester to hold get on the storage
+// map the plan references, and requires a map that configures copy offload to
+// name the same providers as the plan and grant get on its offload secrets.
+//
+// A plan can still be admitted when the map is missing or does not yet
+// offload. Migration admission re-checks the live map so a later offload
+// enablement cannot deliver secrets the migration author cannot read.
+func (admitter *PlanAdmitter) validateStorageMapAccess(ar *admissionv1.AdmissionReview) error {
+	mapRef := admitter.plan.Spec.Map.Storage
+	if !libref.RefSet(&mapRef) {
+		// A conversion-only plan has no map, and the plan controller reports
+		// any other unset reference as a condition.
+		return nil
+	}
+
+	storageMapGR, err := api.GetGroupResource(&api.StorageMap{})
+	if err != nil {
+		return err
+	}
+	err = util.PermitUser(ar.Request, admitter.Client, storageMapGR, mapRef.Name, mapRef.Namespace, util.Get)
+	if err != nil {
+		log.Error(err, "Unable to access the storage map")
+		return err
+	}
+
+	_, _, err = authorizePlanOffloadCredentials(ar.Request, admitter.Client, &admitter.plan)
+	if err != nil {
+		log.Error(err, "Plan author cannot use the storage map for copy offload", "storageMap", mapRef.Name)
+		return err
+	}
+
 	return nil
 }
 
@@ -189,6 +222,11 @@ func (admitter *PlanAdmitter) Admit(ar *admissionv1.AdmissionReview) *admissionv
 				return util.ToAdmissionResponseError(err)
 			}
 		}
+	}
+
+	err = admitter.validateStorageMapAccess(ar)
+	if err != nil {
+		return util.ToAdmissionResponseError(err)
 	}
 
 	err = admitter.validateStorage()
