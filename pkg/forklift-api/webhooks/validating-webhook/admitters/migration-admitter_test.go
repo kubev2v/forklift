@@ -80,6 +80,24 @@ func TestAdmitMigrationSecretAccess(t *testing.T) {
 			wantMessage: []string{"secrets", "source-creds", "ns1"},
 		},
 		{
+			name:      "rejects a remote destination provider secret the user cannot read",
+			migration: hostMigration("plan"),
+			objects: func() []client.Object {
+				plan := warmHostPlan()
+				plan.Spec.Provider.Destination.Name = "dest-remote"
+				return []client.Object{
+					&plan,
+					namedProvider("source", "ns1", api.VSphere),
+					credentialedProvider("dest-remote", "ns1", "ns1"),
+				}
+			}(),
+			deny: func(a *authz.ResourceAttributes) bool {
+				return a.Resource == "secrets" && a.Namespace == "ns1" && a.Name == "dest-remote-creds"
+			},
+			allowed:     false,
+			wantMessage: []string{"secrets", "dest-remote-creds", "ns1"},
+		},
+		{
 			name:      "accepts a migration when the user can read every secret the flow copies",
 			migration: hostMigration("plan"),
 			objects: append(
