@@ -194,10 +194,10 @@ func (admitter *PlanAdmitter) validatePodOverrides(request *admissionv1.Admissio
 }
 
 // validatePlanSecretAccess enforces that the requesting user can read
-// every secret the migration uses on their behalf: the source provider's
-// credentials, the per-VM LUKS secrets, and — when the destination is
-// this cluster — the secrets of the target namespace where the controller
-// copies them.
+// every secret the migration uses on their behalf: the credentials of
+// the source provider and of a remote destination provider, the per-VM
+// LUKS secrets, and — when the destination is this cluster — the secrets
+// of the target namespace where the controller copies them.
 func validatePlanSecretAccess(
 	request *admissionv1.AdmissionRequest,
 	cl client.Client,
@@ -221,6 +221,13 @@ func validatePlanSecretAccess(
 	}
 
 	if err := validateProviderSecretAccess(request, cl, sourceProvider); err != nil {
+		return err
+	}
+
+	// A remote destination's credentials are also read by the controller,
+	// to drive the destination cluster; a host destination references no
+	// secret and is skipped.
+	if err := validateProviderSecretAccess(request, cl, destinationProvider); err != nil {
 		return err
 	}
 

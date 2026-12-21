@@ -216,6 +216,39 @@ func TestAdmitPlanSecretAccess(t *testing.T) {
 			allowed: true,
 		},
 		{
+			name: "rejects a remote destination provider secret the user cannot read",
+			plan: func() api.Plan {
+				plan := warmHostPlan()
+				plan.Spec.Provider.Destination.Name = "dest-remote"
+				return plan
+			}(),
+			objects: []client.Object{
+				namedProvider("source", "ns1", api.VSphere),
+				credentialedProvider("dest-remote", "ns1", "ns1"),
+			},
+			deny: func(a *authz.ResourceAttributes) bool {
+				return a.Resource == "secrets" && a.Namespace == "ns1" && a.Name == "dest-remote-creds"
+			},
+			allowed:     false,
+			wantMessage: []string{"secrets", "dest-remote-creds", "ns1"},
+		},
+		{
+			name: "accepts a remote destination provider secret the user can read",
+			plan: func() api.Plan {
+				plan := warmHostPlan()
+				plan.Spec.Provider.Destination.Name = "dest-remote"
+				return plan
+			}(),
+			objects: []client.Object{
+				namedProvider("source", "ns1", api.VSphere),
+				credentialedProvider("dest-remote", "ns1", "ns1"),
+			},
+			deny: func(a *authz.ResourceAttributes) bool {
+				return a.Resource == "secrets" && a.Name != "dest-remote-creds"
+			},
+			allowed: true,
+		},
+		{
 			name: "rejects a source provider secret the user cannot read in the provider's namespace",
 			plan: warmHostPlan(),
 			objects: []client.Object{
