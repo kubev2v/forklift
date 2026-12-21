@@ -3,9 +3,136 @@ package main
 import (
 	"context"
 	"net/http"
+	"strings"
 	"syscall"
 	"testing"
 )
+
+func TestVerifyDownloadSize(t *testing.T) {
+	tests := []struct {
+		name          string
+		read          int64
+		contentLength string
+		pvcSize       int64
+		wantErr       string
+		wantRetryable bool
+	}{
+		{
+			name:          "content-length match",
+			read:          100,
+			contentLength: "100",
+			pvcSize:       100,
+		},
+		{
+			name:          "content-length truncated",
+			read:          50,
+			contentLength: "100",
+			pvcSize:       100,
+			wantErr:       "download truncated",
+			wantRetryable: true,
+		},
+		{
+			name:          "prefer content-length over pvc-size",
+			read:          100,
+			contentLength: "100",
+			pvcSize:       200,
+		},
+		{
+			name:    "chunked match pvc-size",
+			read:    100,
+			pvcSize: 100,
+		},
+		{
+			name:          "chunked truncated vs pvc-size",
+			read:          50,
+			pvcSize:       100,
+			wantErr:       "download truncated",
+			wantRetryable: true,
+		},
+		{
+			name:    "empty body",
+			read:    0,
+			pvcSize: 100,
+			wantErr: "empty body",
+		},
+		{
+			name:          "oversized vs content-length",
+			read:          150,
+			contentLength: "100",
+			pvcSize:       100,
+			wantErr:       "download oversized",
+		},
+		{
+			name:          "invalid content-length",
+			read:          10,
+			contentLength: "nope",
+			pvcSize:       10,
+			wantErr:       "invalid Content-Length",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := verifyDownloadSize(tt.read, tt.contentLength, tt.pvcSize)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("expected error")
+			}
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("error %q does not contain %q", err.Error(), tt.wantErr)
+			}
+			if tt.wantRetryable != isRetryable(err) {
+				t.Fatalf("isRetryable=%v want %v for %v", isRetryable(err), tt.wantRetryable, err)
+			}
+		})
+	}
+}
+
+func TestApplyDownloadAuth_RejectsHTTP(t *testing.T) {
+	t.Setenv("Cookie", "")
+	t.Setenv("user", "")
+	t.Setenv("password", "")
+	req, err := http.NewRequest(http.MethodGet, "http://pe.example:9440/file", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := applyDownloadAuth(req, false); err == nil {
+		t.Fatal("expected HTTP downloads to be rejected")
+	}
+}
+
+func TestApplyDownloadAuth_RejectsHTTPWithURLUserinfo(t *testing.T) {
+	t.Setenv("Cookie", "")
+	t.Setenv("user", "")
+	t.Setenv("password", "")
+	req, err := http.NewRequest(http.MethodGet, "http://name:secret@pe.example:9440/file", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := applyDownloadAuth(req, false); err == nil {
+		t.Fatal("expected HTTP URL with userinfo to be rejected before send")
+	}
+}
+
+func TestApplyDownloadAuth_HTTPSWithBasicAuth(t *testing.T) {
+	t.Setenv("Cookie", "")
+	t.Setenv("user", "admin")
+	t.Setenv("password", "secret")
+	req, err := http.NewRequest(http.MethodGet, "https://pe.example:9440/file", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := applyDownloadAuth(req, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := req.BasicAuth(); !ok {
+		t.Fatal("expected Basic Auth to be set")
+	}
+}
 
 func TestEntityDownloadToV3FileURL(t *testing.T) {
 	got, ok := entityDownloadToV3FileURL("https://pe.example:9440/entity_download/abc-uuid")

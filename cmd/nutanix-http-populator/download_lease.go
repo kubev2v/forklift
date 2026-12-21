@@ -335,8 +335,12 @@ func (h *downloadLeaseLocker) execute(
 	renewWG.Wait()
 	select {
 	case renewErr := <-renewalErrors:
+		// A successful download must not fail the pod on a racing renewal
+		// error after the body is already on the volume.
 		if workErr == nil {
-			workErr = renewErr
+			log.Info("ignoring lease renewal error after successful download",
+				"slot", slot, "key", leaseKey, "err", renewErr)
+			break
 		}
 		if errors.Is(workCtx.Err(), context.Canceled) {
 			log.Info("download cancelled after lease renewal failure", "slot", slot, "key", leaseKey)
