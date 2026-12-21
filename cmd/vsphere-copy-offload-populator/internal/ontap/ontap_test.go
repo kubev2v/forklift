@@ -2,6 +2,7 @@ package ontap
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/kubev2v/forklift/cmd/vsphere-copy-offload-populator/internal/populator"
@@ -68,54 +69,69 @@ func TestNetappClonner_EnsureClonnerIgroup(t *testing.T) {
 	}
 }
 
-func TestParseInternalIDToLunPath(t *testing.T) {
+func TestParseInternalID(t *testing.T) {
 	tests := []struct {
 		name       string
 		internalID string
-		want       string
+		wantSVM    string
+		wantPath   string
 		wantErr    bool
 	}{
 		{
 			name:       "valid ontap-san-economy internalID",
 			internalID: "/svm/vserver-ecosystem-mtv/flexvol/trident_lun_pool_copy_offload_cluster_ASVRVZBSPB/lun/copy_offload_cluster_pvc_5c9d270a_11c8_4c36_9f12_f0d5f69870cf",
-			want:       "/vol/trident_lun_pool_copy_offload_cluster_ASVRVZBSPB/copy_offload_cluster_pvc_5c9d270a_11c8_4c36_9f12_f0d5f69870cf",
-			wantErr:    false,
+			wantSVM:    "vserver-ecosystem-mtv",
+			wantPath:   "/vol/trident_lun_pool_copy_offload_cluster_ASVRVZBSPB/copy_offload_cluster_pvc_5c9d270a_11c8_4c36_9f12_f0d5f69870cf",
 		},
 		{
 			name:       "simple valid internalID",
 			internalID: "/svm/mysvm/flexvol/myflexvol/lun/mylun",
-			want:       "/vol/myflexvol/mylun",
-			wantErr:    false,
+			wantSVM:    "mysvm",
+			wantPath:   "/vol/myflexvol/mylun",
 		},
 		{
-			name:       "invalid internalID - missing flexvol",
+			name:       "valid ASA r2 internalID - no flexvol",
 			internalID: "/svm/mysvm/lun/mylun",
-			want:       "",
+			wantSVM:    "mysvm",
+			wantPath:   "mylun",
+		},
+		{
+			name:       "valid ASA r2 internalID - trident naming",
+			internalID: "/svm/svm_cloud15/lun/trident_pvc_4e19edf6_78c0_4074_a7bb_4358f242b251",
+			wantSVM:    "svm_cloud15",
+			wantPath:   "trident_pvc_4e19edf6_78c0_4074_a7bb_4358f242b251",
+		},
+		{
+			name:       "invalid internalID - no flexvol and no lun",
+			internalID: "/svm/mysvm/volume/myvol",
 			wantErr:    true,
 		},
 		{
 			name:       "invalid internalID - missing lun",
 			internalID: "/svm/mysvm/flexvol/myflexvol",
-			want:       "",
+			wantErr:    true,
+		},
+		{
+			name:       "invalid internalID - missing svm prefix",
+			internalID: "/flexvol/myflexvol/lun/mylun",
 			wantErr:    true,
 		},
 		{
 			name:       "invalid internalID - empty",
 			internalID: "",
-			want:       "",
 			wantErr:    true,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := parseInternalIDToLunPath(tt.internalID)
+			gotSVM, gotPath, err := parseInternalID(tt.internalID)
 			if (err != nil) != tt.wantErr {
-				t.Errorf("parseInternalIDToLunPath() error = %v, wantErr %v", err, tt.wantErr)
+				t.Errorf("parseInternalID() error = %v, wantErr %v", err, tt.wantErr)
 				return
 			}
-			if got != tt.want {
-				t.Errorf("parseInternalIDToLunPath() = %v, want %v", got, tt.want)
+			if gotSVM != tt.wantSVM || gotPath != tt.wantPath {
+				t.Errorf("parseInternalID() = (%q, %q), want (%q, %q)", gotSVM, gotPath, tt.wantSVM, tt.wantPath)
 			}
 		})
 	}
@@ -156,7 +172,7 @@ func TestNetappClonner_ResolvePVToLUN_EconomyStorageClass(t *testing.T) {
 	defer ctrl.Finish()
 
 	mockAPI := NewMockOntapAPI(ctrl)
-	clonner := &NetappClonner{api: mockAPI}
+	clonner := &NetappClonner{api: mockAPI, svm: "vserver-ecosystem-mtv"}
 
 	pv := populator.PersistentVolume{
 		Name: "test-pv-economy",
@@ -179,6 +195,84 @@ func TestNetappClonner_ResolvePVToLUN_EconomyStorageClass(t *testing.T) {
 	}
 	if lun.Name != expectedLUN.Name {
 		t.Errorf("ResolvePVToLUN() = %v, want %v", lun.Name, expectedLUN.Name)
+	}
+}
+
+func TestNetappClonner_ResolvePVToLUN_ASAr2(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockAPI := NewMockOntapAPI(ctrl)
+	clonner := &NetappClonner{api: mockAPI, svm: "svm_cloud15"}
+
+	pv := populator.PersistentVolume{
+		Name: "pvc-4e19edf6-78c0-4074-a7bb-4358f242b251",
+		VolumeAttributes: map[string]string{
+			"internalName": "trident_pvc_4e19edf6_78c0_4074_a7bb_4358f242b251",
+			"internalID":   "/svm/svm_cloud15/lun/trident_pvc_4e19edf6_78c0_4074_a7bb_4358f242b251",
+		},
+	}
+	expectedPath := "trident_pvc_4e19edf6_78c0_4074_a7bb_4358f242b251"
+	expectedLUN := &api.Lun{
+		Name:         expectedPath,
+		SerialNumber: "test-serial-asar2",
+	}
+
+	mockAPI.EXPECT().LunGetByName(gomock.Any(), expectedPath).Return(expectedLUN, nil)
+
+	lun, err := clonner.ResolvePVToLUN(pv)
+	if err != nil {
+		t.Errorf("ResolvePVToLUN() error = %v, wantErr %v", err, false)
+	}
+	if lun.Name != expectedLUN.Name {
+		t.Errorf("ResolvePVToLUN() = %v, want %v", lun.Name, expectedLUN.Name)
+	}
+}
+
+func TestNetappClonner_ResolvePVToLUN_SVMMismatch(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockAPI := NewMockOntapAPI(ctrl)
+	// No LunGetByName expectation: mismatch must fail before lookup.
+	clonner := &NetappClonner{api: mockAPI, svm: "svm_configured"}
+
+	pv := populator.PersistentVolume{
+		Name: "pvc-wrong-svm",
+		VolumeAttributes: map[string]string{
+			"internalID": "/svm/svm_other/lun/trident_pvc_same_name",
+		},
+	}
+
+	_, err := clonner.ResolvePVToLUN(pv)
+	if err == nil {
+		t.Fatal("expected SVM mismatch to refuse LUN resolve")
+	}
+	if !strings.Contains(err.Error(), "does not match configured ONTAP_SVM") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestNetappClonner_ResolvePVToLUN_SVMUnset(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockAPI := NewMockOntapAPI(ctrl)
+	clonner := &NetappClonner{api: mockAPI, svm: ""}
+
+	pv := populator.PersistentVolume{
+		Name: "pvc-no-ontap-svm",
+		VolumeAttributes: map[string]string{
+			"internalID": "/svm/svm_cloud15/lun/trident_pvc_4e19edf6_78c0_4074_a7bb_4358f242b251",
+		},
+	}
+
+	_, err := clonner.ResolvePVToLUN(pv)
+	if err == nil {
+		t.Fatal("expected missing ONTAP_SVM to refuse LUN resolve")
+	}
+	if !strings.Contains(err.Error(), "ONTAP_SVM is not set") {
+		t.Fatalf("unexpected error: %v", err)
 	}
 }
 

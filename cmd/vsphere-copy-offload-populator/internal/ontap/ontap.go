@@ -22,6 +22,7 @@ var _ populator.StorageArrayInfoProvider = &NetappClonner{}
 
 type NetappClonner struct {
 	api                  api.OntapAPI
+	svm                  string // ONTAP_SVM: effective client scope for LUN lookups
 	initiatorHostOrGroup string
 	arrayInfo            populator.StorageArrayInfo
 	log                  klog.Logger
@@ -148,6 +149,7 @@ func NewNetappClonner(hostname, username, password string) (NetappClonner, error
 
 	nc := NetappClonner{
 		api: client,
+		svm: config.SVM, // env or single-SVM derive from NewRestClientFromOntapConfig
 		arrayInfo: populator.StorageArrayInfo{
 			Vendor:  "NetApp",
 			Product: "ONTAP",
@@ -167,28 +169,51 @@ func NewNetappClonner(hostname, username, password string) (NetappClonner, error
 	return nc, nil
 }
 
-// parseInternalIDToLunPath converts internalID format to LUN path format.
-// internalID format: /svm/{svm}/flexvol/{flexvol}/lun/{lun}
-// LUN path format: /vol/{flexvol}/{lun}
-func parseInternalIDToLunPath(internalID string) (string, error) {
-	// Find the flexvol section
-	_, reminder, ok := strings.Cut(internalID, "/flexvol/")
+// parseInternalID converts Trident internalID to the PV's SVM and the LUN
+// path used for LunGetByName.
+// AFF    /svm/{svm}/flexvol/{flexvol}/lun/{lun} -> svm, /vol/{flexvol}/{lun}
+// ASA r2 /svm/{svm}/lun/{lun}                   -> svm, {lun}
+func parseInternalID(internalID string) (svm string, lunPath string, err error) {
+	rest, ok := strings.CutPrefix(internalID, "/svm/")
 	if !ok {
-		return "", fmt.Errorf("invalid internalID format: missing /flexvol/ in %s", internalID)
+		return "", "", fmt.Errorf("invalid internalID format: missing /svm/ in %s", internalID)
+	}
+	svm, rest, ok = strings.Cut(rest, "/")
+	if !ok || svm == "" {
+		return "", "", fmt.Errorf("invalid internalID format: missing SVM name in %s", internalID)
 	}
 
-	// Validate that the remainder contains /lun/
-	if !strings.Contains(reminder, "/lun/") {
-		return "", fmt.Errorf("invalid internalID format: missing /lun/ in %s", internalID)
+	if after, ok := strings.CutPrefix(rest, "flexvol/"); ok {
+		flexVol, lunName, cutOK := strings.Cut(after, "/lun/")
+		if !cutOK || flexVol == "" || lunName == "" {
+			return "", "", fmt.Errorf("invalid internalID format: missing /lun/ in %s", internalID)
+		}
+		return svm, fmt.Sprintf("/vol/%s/%s", flexVol, lunName), nil
 	}
 
-	flexVol, lunName, ok := strings.Cut(reminder, "/lun/")
-	if !ok {
-		return "", fmt.Errorf("invalid internalID format: missing /lun/ in %s", internalID)
+	lunName, ok := strings.CutPrefix(rest, "lun/")
+	if !ok || lunName == "" {
+		return "", "", fmt.Errorf("invalid internalID format: missing /flexvol/ or /lun/ in %s", internalID)
 	}
+	// ASA r2 has no FlexVol layer, so the LUN is addressed by name alone.
+	return svm, lunName, nil
+}
 
-	// Prepend "/vol/" to convert the format
-	return fmt.Sprintf("/vol/%s/%s", flexVol, lunName), nil
+// ensureSVMScope rejects a resolve when the PV's SVM is not the SVM the
+// ONTAP client is configured to use. LunGetByName is scoped by ONTAP_SVM:
+// accepting a name/path from another SVM would map a same-named LUN in the
+// configured SVM and offload onto the wrong disk.
+func (c *NetappClonner) ensureSVMScope(pvSVM string) error {
+	if pvSVM == "" {
+		return fmt.Errorf("internalID has an empty SVM")
+	}
+	if c.svm == "" {
+		return fmt.Errorf("ONTAP_SVM is not set; required to authorize LUN resolve against PV SVM %q", pvSVM)
+	}
+	if c.svm != pvSVM {
+		return fmt.Errorf("PV SVM %q does not match configured ONTAP_SVM %q", pvSVM, c.svm)
+	}
+	return nil
 }
 
 func (c *NetappClonner) ResolvePVToLUN(pv populator.PersistentVolume) (populator.LUN, error) {
@@ -196,15 +221,18 @@ func (c *NetappClonner) ResolvePVToLUN(pv populator.PersistentVolume) (populator
 
 	var lunPath string
 
-	// Check for ontap-san-economy storage class (has internalID with full path)
+	// Check for ontap-san-economy / ASA r2 (has internalID with SVM + LUN path)
 	if internalID, ok := pv.VolumeAttributes["internalID"]; ok {
-		c.log.V(2).Info("using economy storage class path resolution", "pv", pv.Name, "internal_id", internalID)
-		parsedPath, err := parseInternalIDToLunPath(internalID)
+		c.log.V(2).Info("using internalID path resolution", "pv", pv.Name, "internal_id", internalID)
+		pvSVM, parsedPath, err := parseInternalID(internalID)
 		if err != nil {
 			return populator.LUN{}, fmt.Errorf("failed to parse internalID for PV %s: %w", pv.Name, err)
 		}
+		if err := c.ensureSVMScope(pvSVM); err != nil {
+			return populator.LUN{}, fmt.Errorf("refusing LUN resolve for PV %s: %w", pv.Name, err)
+		}
 		lunPath = parsedPath
-		c.log.V(2).Info("parsed LUN path from internalID", "lun_path", lunPath)
+		c.log.V(2).Info("parsed LUN path from internalID", "svm", pvSVM, "lun_path", lunPath)
 	} else {
 		// Standard ontap-san storage class - uses dedicated FlexVol with lun0
 		internalName, ok := pv.VolumeAttributes["internalName"]

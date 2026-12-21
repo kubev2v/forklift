@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -217,12 +218,14 @@ func downloadRetries(ctx context.Context, cfg *config, progress *prometheus.Gaug
 }
 
 func applyDownloadAuth(req *http.Request, forceBasic bool) error {
+	// HTTPS only: cleartext would expose env/URL credentials and allow
+	// unauthenticated image substitution on the path.
 	if req.URL == nil || !strings.EqualFold(req.URL.Scheme, "https") {
 		scheme := ""
 		if req.URL != nil {
 			scheme = req.URL.Scheme
 		}
-		return fmt.Errorf("refusing to send Prism credentials over %q (HTTPS required)", scheme)
+		return fmt.Errorf("refusing Prism download over %q (HTTPS required)", scheme)
 	}
 	if !forceBasic {
 		if cookie := os.Getenv("Cookie"); cookie != "" {
@@ -259,13 +262,15 @@ func downloadOnce(ctx context.Context, cfg *config, progress *prometheus.GaugeVe
 			TLSHandshakeTimeout:   httpDialTimeout,
 			ResponseHeaderTimeout: httpResponseHeaderTimeout,
 		},
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		CheckRedirect: func(redir *http.Request, via []*http.Request) error {
 			if len(via) >= 10 {
 				return errors.New("stopped after 10 redirects")
 			}
-			if req.URL == nil || !strings.EqualFold(req.URL.Scheme, "https") {
+			if redir.URL == nil || !strings.EqualFold(redir.URL.Scheme, "https") {
 				return fmt.Errorf("refusing redirect to non-HTTPS URL")
 			}
+			// Drop URL userinfo so a cleartext→HTTPS hop cannot carry it.
+			redir.URL.User = nil
 			return nil
 		},
 	}
@@ -300,11 +305,46 @@ func downloadOnce(ctx context.Context, cfg *config, progress *prometheus.GaugeVe
 	if err != nil {
 		return err
 	}
-	if read == 0 {
-		return fmt.Errorf("download returned empty body")
+	if err := verifyDownloadSize(read, resp.Header.Get("Content-Length"), cfg.pvcSize); err != nil {
+		return err
 	}
 	klog.Infof("Download complete: %d bytes in %v", read, time.Since(start).Round(time.Millisecond))
 	return nil
+}
+
+// verifyDownloadSize requires read == Content-Length, or pvc-size if unset.
+// Short reads wrap io.ErrUnexpectedEOF for retry.
+func verifyDownloadSize(read int64, contentLength string, pvcSize int64) error {
+	if read == 0 {
+		return fmt.Errorf("download returned empty body")
+	}
+	want, err := expectedDownloadBytes(contentLength, pvcSize)
+	if err != nil {
+		return err
+	}
+	if read == want {
+		return nil
+	}
+	if read < want {
+		return fmt.Errorf("download truncated: got %d bytes, want %d: %w", read, want, io.ErrUnexpectedEOF)
+	}
+	return fmt.Errorf("download oversized: got %d bytes, want %d", read, want)
+}
+
+func expectedDownloadBytes(contentLength string, pvcSize int64) (int64, error) {
+	if contentLength != "" {
+		n, err := strconv.ParseInt(contentLength, 10, 64)
+		if err != nil {
+			return 0, fmt.Errorf("invalid Content-Length %q: %w", contentLength, err)
+		}
+		if n > 0 {
+			return n, nil
+		}
+	}
+	if pvcSize > 0 {
+		return pvcSize, nil
+	}
+	return 0, fmt.Errorf("no Content-Length or pvc-size to validate download size")
 }
 
 func copyBodyToVolume(

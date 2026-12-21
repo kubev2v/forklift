@@ -56,10 +56,10 @@ spec:
                 type: string
               url:
                 description: |-
-                  URL is the HTTP(S) download endpoint for the catalog image
+                  URL is the HTTPS download endpoint for the catalog image
                   (Prism Element v3 /file, or a resolved Prism Central entity_download URL).
                 minLength: 1
-                pattern: ^https?://
+                pattern: ^https://
                 type: string
             required:
             - diskSizeBytes
