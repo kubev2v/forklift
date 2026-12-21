@@ -4,7 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/kubev2v/forklift/cmd/vsphere-copy-offload-populator/internal/populator"
 	"github.com/kubev2v/forklift/cmd/vsphere-copy-offload-populator/internal/vmware"
@@ -20,6 +23,7 @@ type mockVantaraClient struct {
 	connectErr               error
 	disconnectErr            error
 	getLdevResp              *LdevResponse
+	getLdevResponses         []*LdevResponse
 	getLdevErr               error
 	addPathErr               error
 	deletePathErr            error
@@ -60,6 +64,9 @@ func (m *mockVantaraClient) Disconnect() error {
 
 func (m *mockVantaraClient) GetLdev(ldevId string) (*LdevResponse, error) {
 	m.getLdevCallCount++
+	if len(m.getLdevResponses) > 0 {
+		return m.getLdevResponses[min(m.getLdevCallCount-1, len(m.getLdevResponses)-1)], m.getLdevErr
+	}
 	return m.getLdevResp, m.getLdevErr
 }
 
@@ -210,34 +217,83 @@ func TestCurrentMappedGroups(t *testing.T) {
 	}
 }
 
-// TestGetNaaID tests NAA ID retrieval
 func TestGetNaaID(t *testing.T) {
-	mock := &mockVantaraClient{
-		getLdevResp: &LdevResponse{
-			LdevId: 100,
-			NaaId:  "60060E8012345678",
-		},
+	const validNAA = "60060e8006cf2e000000cf2e00000000"
+	apiErr := errors.New("Hitachi API unavailable")
+	tests := []struct {
+		name      string
+		responses []*LdevResponse
+		apiErr    error
+		wantNAA   string
+		wantError string
+		wantCalls int
+		wantDelay time.Duration
+	}{
+		{name: "valid lowercase", responses: []*LdevResponse{{NaaId: validNAA}}, wantNAA: validNAA, wantCalls: 1},
+		{name: "valid uppercase", responses: []*LdevResponse{{NaaId: strings.ToUpper(validNAA)}}, wantNAA: strings.ToUpper(validNAA), wantCalls: 1},
+		{name: "persistent empty", responses: []*LdevResponse{{}}, wantError: "empty naaId", wantCalls: 5, wantDelay: 15 * time.Second},
+		{name: "nil response", responses: []*LdevResponse{nil}, wantError: "empty LDEV response", wantCalls: 5, wantDelay: 15 * time.Second},
+		{name: "short", responses: []*LdevResponse{{NaaId: "60060"}}, wantError: "got 5 characters", wantCalls: 5, wantDelay: 15 * time.Second},
+		{name: "provider only", responses: []*LdevResponse{{NaaId: "60060e"}}, wantError: "got 6 characters", wantCalls: 5, wantDelay: 15 * time.Second},
+		{name: "truncated", responses: []*LdevResponse{{NaaId: validNAA[:31]}}, wantError: "got 31 characters", wantCalls: 5, wantDelay: 15 * time.Second},
+		{name: "too long", responses: []*LdevResponse{{NaaId: validNAA + "0"}}, wantError: "got 33 characters", wantCalls: 5, wantDelay: 15 * time.Second},
+		{name: "non hex", responses: []*LdevResponse{{NaaId: validNAA[:31] + "z"}}, wantError: "expected hexadecimal digits", wantCalls: 5, wantDelay: 15 * time.Second},
+		{name: "wrong prefix", responses: []*LdevResponse{{NaaId: "50060e80" + validNAA[8:]}}, wantError: "expected Vantara prefix", wantCalls: 5, wantDelay: 15 * time.Second},
+		{name: "naa prefix", responses: []*LdevResponse{{NaaId: "naa." + validNAA}}, wantError: "got 36 characters", wantCalls: 5, wantDelay: 15 * time.Second},
+		{name: "whitespace", responses: []*LdevResponse{{NaaId: validNAA[:31] + " "}}, wantError: "expected hexadecimal digits", wantCalls: 5, wantDelay: 15 * time.Second},
+		{name: "empty then valid", responses: []*LdevResponse{{}, {NaaId: validNAA}}, wantNAA: validNAA, wantCalls: 2, wantDelay: time.Second},
+		{name: "malformed then valid", responses: []*LdevResponse{{NaaId: validNAA[:31] + "z"}, {NaaId: validNAA}}, wantNAA: validNAA, wantCalls: 2, wantDelay: time.Second},
+		{name: "valid on last attempt", responses: []*LdevResponse{{}, {}, {}, {}, {NaaId: validNAA}}, wantNAA: validNAA, wantCalls: 5, wantDelay: 15 * time.Second},
+		{name: "API failure", apiErr: apiErr, wantError: apiErr.Error(), wantCalls: 1},
 	}
 
-	cloner := VantaraCloner{
-		client: mock,
-		log:    logger.New("vantara"),
-	}
-
-	lun := populator.LUN{
-		LDeviceID: "100",
-	}
-
-	result := cloner.GetNaaID(lun)
-
-	if result.ProviderID != "60060E" {
-		t.Errorf("Expected ProviderID=60060E, got %s", result.ProviderID)
-	}
-	if result.SerialNumber != "8012345678" {
-		t.Errorf("Expected SerialNumber=8012345678, got %s", result.SerialNumber)
-	}
-	if result.NAA != "naa.60060E8012345678" {
-		t.Errorf("Expected NAA=naa.60060E8012345678, got %s", result.NAA)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Exercise the real retry delays without waiting on wall-clock time.
+			synctest.Test(t, func(t *testing.T) {
+				mock := &mockVantaraClient{getLdevResponses: tt.responses, getLdevErr: tt.apiErr}
+				cloner := VantaraCloner{client: mock, log: logger.New("vantara")}
+				lun := populator.LUN{LDeviceID: "100", Name: "target", Protocol: "fc", NAA: "stale", ProviderID: "stale", SerialNumber: "stale"}
+				start := time.Now()
+				result, err := cloner.GetNaaID(lun)
+				if mock.getLdevCallCount != tt.wantCalls {
+					t.Errorf("GetLdev calls = %d, want %d", mock.getLdevCallCount, tt.wantCalls)
+				}
+				if elapsed := time.Since(start); elapsed != tt.wantDelay {
+					t.Errorf("retry delay = %v, want %v", elapsed, tt.wantDelay)
+				}
+				if tt.wantError != "" {
+					if err == nil {
+						t.Fatal("expected an error")
+					}
+					for _, detail := range []string{"LDEV 100", tt.wantError} {
+						if !strings.Contains(err.Error(), detail) {
+							t.Errorf("error %q does not contain %q", err, detail)
+						}
+					}
+					if tt.apiErr != nil && !errors.Is(err, tt.apiErr) {
+						t.Errorf("error %v does not wrap API error %v", err, tt.apiErr)
+					}
+					if tt.apiErr == nil && (!strings.Contains(err.Error(), "after 5 attempts") || !strings.Contains(err.Error(), "LU paths")) {
+						t.Errorf("missing retry count or diagnostic guidance: %v", err)
+					}
+					if result != (populator.LUN{}) {
+						t.Errorf("returned a partial LUN on error: %+v", result)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatalf("GetNaaID() failed: %v", err)
+				}
+				want := lun
+				want.ProviderID = tt.wantNAA[:6]
+				want.SerialNumber = tt.wantNAA[6:]
+				want.NAA = "naa." + tt.wantNAA
+				if result != want {
+					t.Errorf("LUN = %+v, want %+v", result, want)
+				}
+			})
+		})
 	}
 }
 
@@ -246,7 +302,7 @@ func TestMap(t *testing.T) {
 	mock := &mockVantaraClient{
 		getLdevResp: &LdevResponse{
 			LdevId: 100,
-			NaaId:  "60060E8012345678",
+			NaaId:  "60060E8006CF2E000000CF2E00000000",
 		},
 	}
 
@@ -286,9 +342,26 @@ func TestMap(t *testing.T) {
 	}
 
 	// Verify NAA ID was set
-	if result.NAA != "naa.60060E8012345678" {
+	if result.NAA != "naa.60060E8006CF2E000000CF2E00000000" {
 		t.Errorf("Expected NAA to be set, got %s", result.NAA)
 	}
+}
+
+func TestMapNaaIDFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		mock := &mockVantaraClient{getLdevResp: &LdevResponse{}}
+		cloner := VantaraCloner{client: mock, log: logger.New("vantara")}
+		lun := populator.LUN{LDeviceID: "100"}
+		mappingContext := populator.MappingContext{"hostGroupIds": []string{"CL1-A,1"}}
+
+		result, err := cloner.Map("xcopy-ig", lun, mappingContext)
+		if err == nil || !strings.Contains(err.Error(), "LDEV 100 after 5 attempts") {
+			t.Fatalf("expected NAA retrieval error from Map(), got %v", err)
+		}
+		if result != (populator.LUN{}) {
+			t.Errorf("returned a partial LUN on error: %+v", result)
+		}
+	})
 }
 
 // TestMapInvalidHostGroupId tests Map with invalid format
