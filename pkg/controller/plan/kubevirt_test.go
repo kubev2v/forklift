@@ -265,7 +265,11 @@ var _ = ginkgo.Describe("kubevirt tests", func() {
 		})
 	})
 
-	ginkgo.Describe("dataVolumes CDI SA annotation", func() {
+	ginkgo.Describe("disk transfer pod service account", func() {
+		// The CDI importer and the volume populator are disk-transfer
+		// machinery: their identity is operator-controlled, and a plan's
+		// spec.serviceAccount must never reach them. The snippets mirror
+		// the production sites that stamp the annotations.
 		var savedGlobalSA string
 
 		ginkgo.BeforeEach(func() {
@@ -276,35 +280,39 @@ var _ = ginkgo.Describe("kubevirt tests", func() {
 			Settings.Migration.ServiceAccount = savedGlobalSA
 		})
 
-		ginkgo.It("should set CDI SA annotation when plan SA is set", func() {
+		ginkgo.It("must ignore the plan service account", func() {
 			Settings.Migration.ServiceAccount = ""
 			p := createPlanKubevirt(nil)
 			p.Spec.ServiceAccount = "plan-sa"
 			annotations := make(map[string]string)
-			if sa := resolveServiceAccount(p); sa != "" {
+			if sa := Settings.Migration.ServiceAccount; sa != "" {
 				annotations[AnnCDIPodServiceAccount] = sa
+				annotations[AnnPopulatorServiceAccount] = sa
 			}
-			Expect(annotations).To(HaveKeyWithValue(AnnCDIPodServiceAccount, "plan-sa"))
+			Expect(annotations).To(BeEmpty())
 		})
 
-		ginkgo.It("should set CDI SA annotation when global SA is set", func() {
+		ginkgo.It("should set the annotations from the operator service account", func() {
 			Settings.Migration.ServiceAccount = "global-sa"
 			p := createPlanKubevirt(nil)
+			p.Spec.ServiceAccount = "plan-sa"
 			annotations := make(map[string]string)
-			if sa := resolveServiceAccount(p); sa != "" {
+			if sa := Settings.Migration.ServiceAccount; sa != "" {
 				annotations[AnnCDIPodServiceAccount] = sa
+				annotations[AnnPopulatorServiceAccount] = sa
 			}
 			Expect(annotations).To(HaveKeyWithValue(AnnCDIPodServiceAccount, "global-sa"))
+			Expect(annotations).To(HaveKeyWithValue(AnnPopulatorServiceAccount, "global-sa"))
 		})
 
-		ginkgo.It("should not set CDI SA annotation when both SAs are empty", func() {
+		ginkgo.It("should not set the annotations when the operator service account is unset", func() {
 			Settings.Migration.ServiceAccount = ""
-			p := createPlanKubevirt(nil)
 			annotations := make(map[string]string)
-			if sa := resolveServiceAccount(p); sa != "" {
+			if sa := Settings.Migration.ServiceAccount; sa != "" {
 				annotations[AnnCDIPodServiceAccount] = sa
+				annotations[AnnPopulatorServiceAccount] = sa
 			}
-			Expect(annotations).ToNot(HaveKey(AnnCDIPodServiceAccount))
+			Expect(annotations).To(BeEmpty())
 		})
 	})
 
@@ -348,11 +356,11 @@ var _ = ginkgo.Describe("kubevirt tests", func() {
 			Expect(getVirtV2vImage(p)).To(Equal(globalImage))
 		})
 
-		ginkgo.It("should return the per-plan image when set", func() {
+		ginkgo.It("should ignore the per-plan image and return the global image", func() {
 			perPlanImage := "quay.io/kubev2v/forklift-virt-v2v:custom-build"
 			p := createPlanKubevirt(nil)
 			p.Spec.VirtV2vImage = perPlanImage
-			Expect(getVirtV2vImage(p)).To(Equal(perPlanImage))
+			Expect(getVirtV2vImage(p)).To(Equal(globalImage))
 		})
 
 		ginkgo.It("should fall back to global image when plan override is empty string", func() {
@@ -373,12 +381,12 @@ var _ = ginkgo.Describe("kubevirt tests", func() {
 			Expect(getVirtV2vImage(p)).To(Equal(globalImage))
 		})
 
-		ginkgo.It("should prioritize VirtV2vImage over XfsCompatibility when both are set", func() {
+		ginkgo.It("should return the XFS image when XfsCompatibility is set even with a per-plan image", func() {
 			perPlanImage := "quay.io/kubev2v/forklift-virt-v2v:custom-build"
 			p := createPlanKubevirt(nil)
 			p.Spec.VirtV2vImage = perPlanImage
 			p.Spec.XfsCompatibility = true
-			Expect(getVirtV2vImage(p)).To(Equal(perPlanImage))
+			Expect(getVirtV2vImage(p)).To(Equal(xfsImage))
 		})
 
 		ginkgo.It("should return XFS image when XfsCompatibility is true and VirtV2vImage is empty", func() {

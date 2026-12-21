@@ -72,31 +72,31 @@ spec:
         - name: LOG_LEVEL
           value: "{{ controller_log_level }}"
 {% endif %}
-{% if controller_precopy_interval is number %}
+{% if controller_precopy_interval is defined and controller_precopy_interval is number %}
         - name: PRECOPY_INTERVAL
           value: "{{ controller_precopy_interval }}"
 {% endif %}
-{% if controller_vddk_job_active_deadline_sec is number %}
+{% if controller_vddk_job_active_deadline_sec is defined and controller_vddk_job_active_deadline_sec is number %}
         - name: VDDK_JOB_ACTIVE_DEADLINE
           value: "{{ controller_vddk_job_active_deadline_sec }}"
 {% endif %}
-{% if controller_snapshot_removal_timeout_minuts is number %}
+{% if controller_snapshot_removal_timeout_minuts is defined and controller_snapshot_removal_timeout_minuts is number %}
         - name: SNAPSHOT_REMOVAL_TIMEOUT_MINUTES
           value: "{{ controller_snapshot_removal_timeout_minuts }}"
 {% endif %}
-{% if controller_snapshot_status_check_rate_seconds is number %}
+{% if controller_snapshot_status_check_rate_seconds is defined and controller_snapshot_status_check_rate_seconds is number %}
         - name: SNAPSHOT_STATUS_CHECK_RATE_SECONDS
           value: "{{ controller_snapshot_status_check_rate_seconds }}"
 {% endif %}
-{% if controller_cleanup_retries is number %}
+{% if controller_cleanup_retries is defined and controller_cleanup_retries is number %}
         - name: CLEANUP_RETRIES
           value: "{{ controller_cleanup_retries }}"
 {% endif %}
-{% if controller_snapshot_removal_check_retries is number %}
+{% if controller_snapshot_removal_check_retries is defined and controller_snapshot_removal_check_retries is number %}
         - name: SNAPSHOT_REMOVAL_CHECK_RETRIES
           value: "{{ controller_snapshot_removal_check_retries }}"
 {% endif %}
-{% if controller_max_vm_inflight is number %}
+{% if controller_max_vm_inflight is defined and controller_max_vm_inflight is number %}
         - name: MAX_VM_INFLIGHT
           value: "{{ controller_max_vm_inflight }}"
 {% endif %}
@@ -104,19 +104,19 @@ spec:
         - name: VDDK_IMAGE
           value: "{{ vddk_image }}"
 {% endif %}
-{% if controller_tls_connection_timeout_sec is number %}
+{% if controller_tls_connection_timeout_sec is defined and controller_tls_connection_timeout_sec is number %}
         - name: TLS_CONNECTION_TIMEOUT
           value: "{{ controller_tls_connection_timeout_sec }}"
 {% endif %}
-{% if controller_max_concurrent_reconciles is number %}
+{% if controller_max_concurrent_reconciles is defined and controller_max_concurrent_reconciles is number %}
         - name: MAX_CONCURRENT_RECONCILES
           value: "{{ controller_max_concurrent_reconciles }}"
 {% endif %}
-{% if controller_max_parent_backing_retries is number %}
+{% if controller_max_parent_backing_retries is defined and controller_max_parent_backing_retries is number %}
         - name: MAX_PARENT_BACKING_RETRIES
           value: "{{ controller_max_parent_backing_retries }}"
 {% endif %}
-{% if controller_migration_service_account is string and controller_migration_service_account|length > 0 %}
+{% if controller_migration_service_account is defined and controller_migration_service_account|length > 0 %}
         - name: MIGRATION_SERVICE_ACCOUNT
           value: "{{ controller_migration_service_account }}"
 {% endif %}
@@ -155,42 +155,42 @@ spec:
         - name: CDI_EXPORT_TOKEN_TTL
           value: "{{ controller_cdi_export_token_ttl }}"
 {% endif %}
-{% if controller_filesystem_overhead is number %}
+{% if controller_filesystem_overhead is defined and controller_filesystem_overhead is number %}
         - name: FILESYSTEM_OVERHEAD
           value: "{{ controller_filesystem_overhead }}"
 {% endif %}
         - name: BLOCK_OVERHEAD
           value: "{{ controller_block_overhead }}"
-{% if controller_vsphere_incremental_backup|bool %}
+{% if controller_vsphere_incremental_backup is defined and controller_vsphere_incremental_backup|bool %}
         - name: FEATURE_VSPHERE_INCREMENTAL_BACKUP
           value: "true"
 {% endif %}
-{% if feature_copy_offload|bool %}
+{% if feature_copy_offload is defined and feature_copy_offload|bool %}
         - name: FEATURE_COPY_OFFLOAD
           value: "true"
 {% endif %}
 
-{% if controller_ovirt_warm_migration|bool %}
+{% if controller_ovirt_warm_migration is defined and controller_ovirt_warm_migration|bool %}
         - name: FEATURE_OVIRT_WARM_MIGRATION
           value: "true"
 {% endif %}
-{% if controller_static_udn_ip_addresses|bool %}
+{% if controller_static_udn_ip_addresses is defined and controller_static_udn_ip_addresses|bool %}
         - name: FEATURE_STATIC_UDN_IP_ADDRESSES
           value: "true"
 {% endif %}
-{% if controller_retain_precopy_importer_pods|bool %}
+{% if controller_retain_precopy_importer_pods is defined and controller_retain_precopy_importer_pods|bool %}
         - name: FEATURE_RETAIN_PRECOPY_IMPORTER_PODS
           value: "true"
 {% endif %}
-{% if controller_retain_populator_pods|bool %}
+{% if controller_retain_populator_pods is defined and controller_retain_populator_pods|bool %}
         - name: FEATURE_RETAIN_POPULATOR_PODS
           value: "true"
 {% endif %}
-{% if feature_xfs_repair_ignore|bool %}
+{% if feature_xfs_repair_ignore is defined and feature_xfs_repair_ignore|bool %}
         - name: FEATURE_XFS_REPAIR_IGNORE
           value: "true"
 {% endif %}
-{% if feature_ocp_live_migration|bool %}
+{% if feature_ocp_live_migration is defined and feature_ocp_live_migration|bool %}
         - name: FEATURE_OCP_LIVE_MIGRATION
           value: "true"
 {% endif %}
@@ -198,11 +198,11 @@ spec:
         - name: FEATURE_VMWARE_SYSTEM_SERIAL_NUMBER
           value: "true"
 {% endif %}
-{% if feature_vsphere_vmware_driver_removal|bool %}
+{% if feature_vsphere_vmware_driver_removal is defined and feature_vsphere_vmware_driver_removal|bool %}
         - name: FEATURE_VSPHERE_VMWARE_DRIVER_REMOVAL
           value: "true"
 {% endif %}
-{% if feature_windows_registry_network_config|bool %}
+{% if feature_windows_registry_network_config is defined and feature_windows_registry_network_config|bool %}
         - name: FEATURE_WINDOWS_REGISTRY_NETWORK_CONFIG
           value: "true"
 {% endif %}
@@ -311,11 +311,11 @@ spec:
           value: {{ ova_provider_server_fqin }}
         - name: HYPERV_PROVIDER_SERVER_IMAGE
           value: {{ hyperv_provider_server_fqin }}
-{% if feature_ova_appliance_management|bool %}
+{% if feature_ova_appliance_management is defined and feature_ova_appliance_management|bool %}
         - name: FEATURE_OVF_APPLIANCE_MANAGEMENT
           value: "true"
 {% endif %}
-{% if feature_validation|bool %}
+{% if feature_validation is defined and feature_validation|bool %}
         - name: POLICY_AGENT_URL
           value: "https://{{ validation_service_name }}.{{ app_namespace }}.svc.cluster.local:8181"
         - name: POLICY_AGENT_CA
@@ -369,7 +369,7 @@ spec:
           name: profiler
         - mountPath: /var/run/secrets/{{ inventory_tls_secret_name }}
           name: {{ inventory_service_name }}-serving-cert
-{% if feature_validation|bool %}
+{% if feature_validation is defined and feature_validation|bool %}
         - name: {{ validation_tls_secret_name }}
           mountPath: /var/run/secrets/{{ validation_tls_secret_name }}
 {% endif %}
@@ -379,7 +379,7 @@ spec:
         secret:
           defaultMode: 420
           secretName: {{ inventory_tls_secret_name }}
-{% if feature_validation|bool %}
+{% if feature_validation is defined and feature_validation|bool %}
       - name: {{ validation_tls_secret_name }}
         secret:
           secretName: {{ validation_tls_secret_name }}
