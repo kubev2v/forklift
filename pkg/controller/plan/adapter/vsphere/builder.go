@@ -2661,7 +2661,7 @@ func (r *Builder) mergeSecrets(migrationSecret, migrationSecretNS, storageVendor
 	// clone method consumes it, so no other method receives it. Strip keys on
 	// the non-ssh path so an update of a secret written by an older release
 	// (or a prior ssh run) does not keep them via maps.Copy.
-	deliverSSH := r.Source.Provider.Type() == api.VSphere && !nfsCopy && r.esxiCloneMethod() == api.ESXiCloneMethodSSH
+	deliverSSH := r.Source.Provider.Type() == api.VSphere && r.esxiCloneMethod() == api.ESXiCloneMethodSSH
 	if deliverSSH {
 		err := r.addSSHKeysToSecret(dst)
 		if err != nil {

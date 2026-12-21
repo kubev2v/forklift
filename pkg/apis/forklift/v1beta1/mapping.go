@@ -375,7 +375,6 @@ func (r *StorageMap) IsUsingOffloadPlugin() bool {
 			continue
 		}
 		if plugin.VSphereXcopyPluginConfig != nil ||
-			plugin.VSphereNfsCopyPluginConfig != nil ||
 			plugin.CsiVolumeImport != nil {
 			return true
 		}
@@ -401,9 +400,6 @@ func (r *StorageMap) OffloadSecretRefs() (names []string) {
 			continue
 		}
 		if c := plugin.VSphereXcopyPluginConfig; c != nil {
-			add(c.SecretRef)
-		}
-		if c := plugin.VSphereNfsCopyPluginConfig; c != nil {
 			add(c.SecretRef)
 		}
 		if c := plugin.CsiVolumeImport; c != nil {
