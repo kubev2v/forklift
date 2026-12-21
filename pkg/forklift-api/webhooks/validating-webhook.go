@@ -24,6 +24,10 @@ func ServeMigrationCreate(resp http.ResponseWriter, req *http.Request, client cl
 	validating_webhooks.Serve(resp, req, &admitters.MigrationAdmitter{Client: client})
 }
 
+func ServeConversionCreate(resp http.ResponseWriter, req *http.Request, client client.Client) {
+	validating_webhooks.Serve(resp, req, &admitters.ConversionAdmitter{Client: client})
+}
+
 func ServeStorageMapCreate(resp http.ResponseWriter, req *http.Request, client client.Client) {
 	validating_webhooks.Serve(resp, req, &admitters.StorageMapAdmitter{Client: client})
 }

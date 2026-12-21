@@ -109,7 +109,8 @@ func (admitter *SecretAdmitter) validateProviderSecret() *admissionv1.AdmissionR
 					},
 				}
 			} else {
-				log.Info("Connection test failed, yet passing", "status", status, "error", err.Error())
+				// Connection errors can embed the secret's credentials.
+				log.Info("Connection test failed, yet passing", "status", status, "error", util.RedactSecret(err.Error(), &admitter.secret))
 			}
 		} else {
 			log.Info("Test succeeded, passing")

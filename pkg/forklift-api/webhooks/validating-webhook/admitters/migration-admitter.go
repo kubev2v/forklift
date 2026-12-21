@@ -81,6 +81,13 @@ func (admitter *MigrationAdmitter) Admit(ar *admissionv1.AdmissionReview) *admis
 		}
 	}
 
+	// Check whether the user has permission to read the secrets the
+	// migration sets in motion.
+	err = validatePlanSecretAccess(ar.Request, admitter.Client, &admitter.plan, &sourceProvider, &destinationProvider)
+	if err != nil {
+		log.Error(err, "Unable to access secrets")
+		return util.ToAdmissionResponseError(err)
+	}
 	// Plan admission may have skipped secret reviews when the map was missing
 	// or did not yet offload. Re-check the live map here and require the
 	// migration to be stamped with that map's resourceVersion so a later map
