@@ -109,6 +109,14 @@ settings:
 **Image resolution order:**
 1. Provider-level `vddkInitImage` setting (if specified)
 2. Global `VDDK_IMAGE` from ForkliftController (fallback)
+3. Copy appliance when enabled for the plan (disks are exported over NBD; no streaming image is used)
+4. Global `GO_NFC_IMAGE` from ForkliftController (go-nfc fallback)
+
+The setting accepts either a VDDK image or the go-nfc image (which provides the nbdkit NFC plugin); the payload copied into `/opt` is detected at runtime by the conversion pod and the CDI importer.
+
+**Without a VDDK image:** when no VDDK image is configured, the go-nfc image (`GO_NFC_IMAGE`, shipped in the operator bundle) resolves through the `vddkImage` setting and streams source disks over the vSphere NFC protocol instead of the VDDK transport, for conversions, deep inspection, and CDI disk imports — warm migrations included. When the copy appliance feature is enabled for the plan, the appliance streams the disks instead and the go-nfc fallback does not apply.
+
+**Without any streaming image:** when neither a VDDK nor a go-nfc image is configured, conversion pods fall back to the legacy libvirt HTTPS transport (slower, no sidecar). Deep inspection still requires a streaming image.
 
 See the [VMware VDDK documentation](https://developer.vmware.com/web/sdk/7.0/vddk) for building the container image.
 
@@ -251,6 +259,11 @@ kubectl get nodes -o jsonpath='{.items[*].metadata.labels.topology\.kubernetes\.
 |---------|----------|--------|---------|-------------|
 | `prismType` | No | "central" or "element" | Probe endpoint | Prism Central or Prism Element, if not specified forklift probes the endpoint |
 | `clusterUuid` | No | UUID | None | If Prism Central is managing multiple clusters, inventory targets only the given cluster |
+| `diskTransferMethod` | No | "http" or "nfs" | "http" | Choose how disks are transferred from Nutanix, over HTTP or NFS |
+
+### NFS Transfers
+
+When the default HTTP method is used to transfer disks, Nutanix may start returning error code 429 or 503 with a small number of concurrent downloads. The limit has been observed to be around two for Prism Central, and ten for Prism Element. To move more disks at a time, configure the NFS populator transfer method by setting "spec.settings.diskTransferMethod" to "nfs" in the Nutanix provider. In order for this to work, the Prism Element cluster must have an external IP configured, and must allow the IP addresses of any OpenShift node that may run a populator pod. Gather IP addresses from the nodes in the OpenShift cluster, and add them to the Nutanix allow list, for example "Settings" -> "Security" -> "Filesystem allowlists" in the Prism UI. Note that it is possible to configure allowed IP addresses per-storage container on the Nutanix side, if it is desirable to restrict access to only certain VMs or disks.
 
 ---
 
@@ -269,5 +282,6 @@ kubectl get nodes -o jsonpath='{.items[*].metadata.labels.topology\.kubernetes\.
 | `winrmPort` | - | - | - | - | - | - | Opt | - |
 | `prismType` | - | - | - | - | - | - | - | Opt |
 | `clusterUuid` | - | - | - | - | - | - | - | Opt |
+| `diskTransferMethod` | - | - | - | - | - | - | - | Opt |
 
 **Legend:** Yes = Supported, Opt = Optional, **Req** = Required, - = Not applicable

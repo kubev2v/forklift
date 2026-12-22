@@ -17,7 +17,7 @@ import (
 	core "k8s.io/api/core/v1"
 	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/client-go/tools/record"
+	"k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -29,7 +29,7 @@ const (
 
 // Base reconciler.
 type Reconciler struct {
-	record.EventRecorder
+	events.EventRecorder
 	client.Client
 	Log logging.LevelLogger
 }
@@ -82,10 +82,13 @@ func (r *Reconciler) Record(object runtime.Object, cnd libcnd.Conditions) {
 		default:
 			event = core.EventTypeNormal
 		}
-		r.Event(
+		r.Eventf(
 			object,
+			nil,
 			event,
 			cnd.Type,
+			"Reconcile",
+			"%s",
 			cnd.Message)
 	}
 	for _, cnd := range explain.Added {

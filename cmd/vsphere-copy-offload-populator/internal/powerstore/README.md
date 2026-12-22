@@ -96,3 +96,38 @@ Testing validated OCP MTV VM migrations using XCOPY with PowerStore VMFS datasto
   - OpenShift Virtualization: 4.19.15
   - Migration Toolkit for Virtualization Operator: 2.10.5
 - PowerStore version: 4.4.0.x
+
+## Multi-Appliance Clusters (Co-location) - PowerStoreOS 5.2.0.0 and later
+
+On a PowerStore cluster with more than one appliance, the migration target volume should be created on the same appliance as the source datastore volume (VMFS or vVol) so that XCOPY can run as an array-side copy. This is achieved by passing a co-location hint to the PowerStore Resource Balancer when the volume is created.
+
+### How it works
+
+1. MTV places the `volume.csi.k8s.io/affinity-source-naa` label (the NAA of the source datastore volume) on the destination PVC and propagates it to the prime PVC, which is the PVC the CSI driver actually provisions (MTV-6225).
+2. The Dell CSI PowerStore driver reads the label through the `csi-metadata-retriever` sidecar, resolves the NAA to a PowerStore volume ID, and sends `co_locate_resource_id` in the `CreateVolume` request.
+3. The PowerStore Resource Balancer uses this hint on a **best-effort basis** to place the new volume on the same appliance as the source volume. If co-location cannot be honored (for example, due to capacity or appliance limits), Forklift automatically falls back to standard host-based copy so the migration still completes.
+
+### Requirements
+
+- MTV with the MTV-6225 fix (label propagation to the prime PVC), targeted for MTV 5.0.1, and `FEATURE_COPY_OFFLOAD` enabled.
+- Dell CSI PowerStore driver with co-location support. The Dell CSM release that includes it will follow the official PowerStore release.
+- The `csi-metadata-retriever` sidecar deployed with the driver, with `CSI_RETRIEVER_ENDPOINT` set. Without it the driver cannot read the affinity label.
+
+### Validation results
+
+The co-location chain (MTV label on prime PVC, retriever sidecar, CSI NAA to `co_locate_resource_id`, PowerStore Resource Balancer placement) was validated on two 2-appliance PowerStore clusters. Validation used pre-release MTV and CSI builds, because the GA releases at the time did not include the required fixes.
+
+| Cluster | Appliances | Protocol | Source volume | Migration target volume | Result |
+|---|---|---|---|---|---|
+| Cluster 1 (ESXi 8.0.3, 8 GB VMDK) | A1 + A2 | iSCSI | on A1 | on A1 | PASS, `xcopyUsed=1` |
+| Cluster 2 (PowerStoreOS 5.2.0.0, ESXi 8.0.3, 15 GB VMDK) | A1 + A2 | iSCSI | on A1 | on A1 | PASS, `xcopyUsed=1` |
+
+All four migration phases (Initialize, DiskTransfer, ImageConversion, VirtualMachineCreation) completed on Cluster 1.
+
+To verify placement on your own cluster:
+
+- Check that the prime PVC carries the `volume.csi.k8s.io/affinity-source-naa` label.
+- Check that the PowerStore volume-create job contains `co_locate_resource_id`.
+- Confirm the source datastore volume and the new `csivol-*` volume report the same appliance in PowerStore Manager.
+
+The fixes above must be present in the CSI PowerStore and MTV GA releases you deploy.

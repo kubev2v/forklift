@@ -1,0 +1,43 @@
+---
+lockfileVersion: 1
+lockfileVendor: redhat
+arches:
+- arch: x86_64
+  packages:
+  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/appstream/os/Packages/l/liburing-2.12-1.el9.x86_64.rpm
+    repoid: rhel-9-for-x86_64-appstream-rpms
+    size: 43322
+    checksum: sha256:54e8d74fbffb7ff58d19257f68ccf65cb41212715146a18c83d0756782bd1399
+    name: liburing
+    evr: 2.12-1.el9
+    sourcerpm: liburing-2.12-1.el9.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/appstream/os/Packages/q/qemu-img-10.1.0-24.el9_9.1.x86_64.rpm
+    repoid: rhel-9-for-x86_64-appstream-rpms
+    size: 2681416
+    checksum: sha256:1d1c7571259505be17a1d1c14ea2b5d1b8bdec7a2dd9cd3ddc25370b744f9d90
+    name: qemu-img
+    evr: 17:10.1.0-24.el9_9.1
+    sourcerpm: qemu-kvm-10.1.0-24.el9_9.1.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/baseos/os/Packages/l/libaio-0.3.112-1.el9.x86_64.rpm
+    repoid: rhel-9-for-x86_64-baseos-rpms
+    size: 29498
+    checksum: sha256:7ac7da1d39186d5952cd260ffa3edf69fa2d23ad3731877b539d9717d959dcf2
+    name: libaio
+    evr: 0.3.112-1.el9
+    sourcerpm: libaio-0.3.112-1.el9.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/baseos/os/Packages/n/numactl-libs-2.0.19-3.el9.x86_64.rpm
+    repoid: rhel-9-for-x86_64-baseos-rpms
+    size: 31071
+    checksum: sha256:dcf66dcbdacd6d030f240de129ba1e939c30ed4217ccf40d36dcaebb3aa9e728
+    name: numactl-libs
+    evr: 2.0.19-3.el9
+    sourcerpm: numactl-2.0.19-3.el9.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/baseos/os/Packages/t/tar-1.34-13.el9_8.x86_64.rpm
+    repoid: rhel-9-for-x86_64-baseos-rpms
+    size: 914200
+    checksum: sha256:913d84cd94463e3f0400d80c6742a2974eeab6445ac71ff9eb802a70779c146f
+    name: tar
+    evr: 2:1.34-13.el9_8
+    sourcerpm: tar-1.34-13.el9_8.src.rpm
+  source: []
+  module_metadata: []

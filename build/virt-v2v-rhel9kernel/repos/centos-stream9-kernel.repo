@@ -1,0 +1,30 @@
+# CentOS Stream 9 repos for the `rhel9kernel` stage, layered on top of UBI 9:
+# BaseOS has kernel-core + kernel-modules-core (CONFIG_XFS_SUPPORT_V4=y),
+# AppStream has qemu-img and libguestfs-winsupport, CRB has libguestfs-devel and
+# libguestfs-xfs.
+[cs9-baseos]
+name=CentOS Stream 9 - BaseOS
+baseurl=https://mirror.stream.centos.org/9-stream/BaseOS/$basearch/os/
+gpgcheck=1
+repo_gpgcheck=0
+gpgkey=https://www.centos.org/keys/RPM-GPG-KEY-CentOS-Official-SHA256
+enabled=1
+skip_if_unavailable=0
+
+[cs9-appstream]
+name=CentOS Stream 9 - AppStream
+baseurl=https://mirror.stream.centos.org/9-stream/AppStream/$basearch/os/
+gpgcheck=1
+repo_gpgcheck=0
+gpgkey=https://www.centos.org/keys/RPM-GPG-KEY-CentOS-Official-SHA256
+enabled=1
+skip_if_unavailable=0
+
+[cs9-crb]
+name=CentOS Stream 9 - CRB
+baseurl=https://mirror.stream.centos.org/9-stream/CRB/$basearch/os/
+gpgcheck=1
+repo_gpgcheck=0
+gpgkey=https://www.centos.org/keys/RPM-GPG-KEY-CentOS-Official-SHA256
+enabled=1
+skip_if_unavailable=0

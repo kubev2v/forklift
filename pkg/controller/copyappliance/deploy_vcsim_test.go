@@ -13,7 +13,7 @@ import (
 // reportGuestNICs replaces what the simulated VM's guest has told vCenter. The
 // simulator never populates an address of its own, so a test that needs one
 // reaches past the API to the object the API reads.
-func reportGuestNICs(t *testing.T, model *simulator.Model, vm *object.VirtualMachine, nics ...types.GuestNicInfo) {
+func reportGuestNICs(t testing.TB, model *simulator.Model, vm *object.VirtualMachine, nics ...types.GuestNicInfo) {
 	t.Helper()
 	simulated, ok := model.Map().Get(vm.Reference()).(*simulator.VirtualMachine)
 	if !ok {
@@ -76,7 +76,7 @@ func TestWaitForNetworkAgainstSimulatedVCenter(t *testing.T) {
 		}
 	})
 
-	t.Run("an appliance is done once the guest reports an address", func(t *testing.T) {
+	t.Run("a reported address is accepted only once Tools is running", func(t *testing.T) {
 		ctx, model, client := simulatedVCenter(t)
 		applianceContext, vm := simulatedAppliance(t, ctx, client)
 		runner := DeployRunner{context: applianceContext}
@@ -84,6 +84,12 @@ func TestWaitForNetworkAgainstSimulatedVCenter(t *testing.T) {
 			guestNIC("VM Network", "00:50:56:01:02:03", "192.0.2.10"))
 
 		done, err := runner.WaitForNetwork(ctx)
+		if err != nil || done || len(applianceContext.Appliance.Status.Addresses) != 0 {
+			t.Fatalf("before Tools is running: done=%t addresses=%v err=%v", done, applianceContext.Appliance.Status.Addresses, err)
+		}
+		guest := model.Map().Get(vm.Reference()).(*simulator.VirtualMachine).Guest
+		guest.ToolsRunningStatus = string(types.VirtualMachineToolsRunningStatusGuestToolsRunning)
+		done, err = runner.WaitForNetwork(ctx)
 
 		if err != nil {
 			t.Fatalf("WaitForNetwork: %v", err)

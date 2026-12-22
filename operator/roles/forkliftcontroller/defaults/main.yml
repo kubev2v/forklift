@@ -13,6 +13,7 @@ api_image_fqin: "{{ lookup( 'env', 'API_IMAGE') or lookup( 'env', 'RELATED_IMAGE
 populator_controller_image_fqin: "{{ lookup( 'env', 'POPULATOR_CONTROLLER_IMAGE') or lookup( 'env', 'RELATED_IMAGE_POPULATOR_CONTROLLER') }}"
 populator_ovirt_image_fqin: "{{ lookup( 'env', 'OVIRT_POPULATOR_IMAGE') or lookup( 'env', 'RELATED_IMAGE_RHV_POPULATOR') }}"
 populator_openstack_image_fqin: "{{ lookup( 'env', 'OPENSTACK_POPULATOR_IMAGE') or lookup( 'env', 'RELATED_IMAGE_OPENSTACK_POPULATOR') }}"
+populator_nutanix_http_image_fqin: "{{ lookup( 'env', 'NUTANIX_HTTP_POPULATOR_IMAGE') or lookup( 'env', 'RELATED_IMAGE_NUTANIX_HTTP_POPULATOR') }}"
 populator_vsphere_copy_offload_image_fqin: "{{ lookup( 'env', 'VSPHERE_COPY_OFFLOAD_POPULATOR_IMAGE') or lookup( 'env', 'RELATED_IMAGE_VSPHERE_COPY_OFFLOAD_POPULATOR') }}"
 populator_nutanix_nfs_image_fqin: "{{ lookup( 'env', 'NUTANIX_NFS_POPULATOR_IMAGE') or lookup( 'env', 'RELATED_IMAGE_NUTANIX_NFS_POPULATOR') }}"
 must_gather_image_fqin: "{{ lookup( 'env', 'MUST_GATHER_IMAGE') or lookup( 'env', 'RELATED_IMAGE_MUST_GATHER') }}"
@@ -20,11 +21,11 @@ virt_v2v_image_fqin: "{{ lookup( 'env', 'VIRT_V2V_IMAGE') or lookup( 'env', 'REL
 virt_v2v_image_xfs_fqin: "{{ lookup( 'env', 'VIRT_V2V_IMAGE_XFS') or lookup( 'env', 'RELATED_IMAGE_VIRT_V2V_XFS') }}"
 deep_inspection_image_fqin: "{{ lookup( 'env', 'DEEP_INSPECTION_IMAGE') or lookup( 'env', 'RELATED_IMAGE_DEEP_INSPECTION') }}"
 deep_inspection_image_xfs_fqin: "{{ lookup( 'env', 'DEEP_INSPECTION_IMAGE_XFS') or lookup( 'env', 'RELATED_IMAGE_DEEP_INSPECTION_XFS') }}"
+go_nfc_image_fqin: "{{ lookup( 'env', 'GO_NFC_IMAGE') or lookup( 'env', 'RELATED_IMAGE_GO_NFC') }}"
 ova_provider_server_fqin: "{{ lookup( 'env', 'OVA_PROVIDER_SERVER_IMAGE') or lookup( 'env', 'RELATED_IMAGE_OVA_PROVIDER_SERVER') }}"
 hyperv_provider_server_fqin: "{{ lookup( 'env', 'HYPERV_PROVIDER_SERVER_IMAGE') or lookup( 'env', 'RELATED_IMAGE_HYPERV_PROVIDER_SERVER') }}"
 ova_proxy_fqin: "{{ lookup( 'env', 'OVA_PROXY_IMAGE') or lookup( 'env', 'RELATED_IMAGE_OVA_PROXY') }}"
 copy_appliance_template_builder_image_fqin: "{{ lookup( 'env', 'COPY_APPLIANCE_TEMPLATE_BUILDER_IMAGE') or lookup( 'env', 'RELATED_IMAGE_COPY_APPLIANCE_TEMPLATE_BUILDER') or 'quay.io/kubev2v/copy-appliance-template-builder:latest' }}"
-copy_appliance_container_image_fqin: "{{ lookup( 'env', 'COPY_APPLIANCE_CONTAINER_IMAGE') or lookup( 'env', 'RELATED_IMAGE_COPY_APPLIANCE_CONTAINER') }}"
 feature_copy_appliance: false
 
 # Computed names derived from app_name (internal to Ansible, not CRD fields).

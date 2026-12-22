@@ -45,6 +45,7 @@ type PodConfig struct {
 	TargetNamespace            string
 	Image                      string
 	XfsCompatibility           bool
+	Fstrim                     bool
 	ConversionTempStorageClass string
 	ConversionTempStorageSize  string
 	TransferNetwork            *core.ObjectReference
@@ -52,6 +53,14 @@ type PodConfig struct {
 	ConvertorLabels            map[string]string
 	ServiceAccount             string
 
+	// VDDKImage carries the disk-streaming init image resolved from the
+	// vddkImage setting chain: Conversion spec.vddkImage, the provider
+	// spec.settings.vddkInitImage setting, the global VDDK_IMAGE, with
+	// GO_NFC_IMAGE as the go-nfc fallback (see settings.GetStreamingImage;
+	// a plan served by the copy appliance resolves to no image). The
+	// image may hold either the VDDK library or the nbdkit NFC plugin; the
+	// payload is detected at runtime. When empty, conversions stream over
+	// the legacy libvirt https transport without a sidecar.
 	VDDKImage      string
 	LocalMigration bool
 
@@ -100,6 +109,7 @@ func PodConfigFromSpec(conversion *api.Conversion) PodConfig {
 		TargetNamespace:  ns,
 		Image:            conversion.Spec.Image,
 		XfsCompatibility: conversion.Spec.XfsCompatibility,
+		Fstrim:           conversion.Spec.Fstrim,
 		VDDKImage:        conversion.Spec.VDDKImage,
 		LocalMigration:   conversion.Spec.LocalMigration,
 	}
@@ -144,9 +154,11 @@ func PodConfigFromSpec(conversion *api.Conversion) PodConfig {
 // PodConfigFromPlan builds a PodConfig from an api.Plan.
 func PodConfigFromPlan(p *api.Plan) PodConfig {
 	return PodConfig{
-		TargetNamespace:            p.Spec.TargetNamespace,
-		Image:                      p.Spec.VirtV2vImage,
+		TargetNamespace: p.Spec.TargetNamespace,
+		// The plan-level image override is rejected at admission and
+		// ignored here; pods run the cluster-configured image.
 		XfsCompatibility:           p.Spec.XfsCompatibility,
+		Fstrim:                     p.Spec.Fstrim,
 		ConversionTempStorageClass: p.Spec.ConversionTempStorageClass,
 		ConversionTempStorageSize:  p.Spec.ConversionTempStorageSize,
 		TransferNetwork:            p.Spec.TransferNetwork,

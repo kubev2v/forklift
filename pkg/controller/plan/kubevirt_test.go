@@ -15,10 +15,12 @@ import (
 	"github.com/kubev2v/forklift/pkg/controller/plan/adapter"
 	planbase "github.com/kubev2v/forklift/pkg/controller/plan/adapter/base"
 	plancontext "github.com/kubev2v/forklift/pkg/controller/plan/context"
+	"github.com/kubev2v/forklift/pkg/controller/plan/util"
 	hvmodel "github.com/kubev2v/forklift/pkg/controller/provider/model/hyperv"
 	webbase "github.com/kubev2v/forklift/pkg/controller/provider/web/base"
 	hvweb "github.com/kubev2v/forklift/pkg/controller/provider/web/hyperv"
 	"github.com/kubev2v/forklift/pkg/lib/logging"
+	"github.com/kubev2v/forklift/pkg/settings"
 	ginkgo "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	v1 "k8s.io/api/core/v1"
@@ -26,8 +28,10 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 	cnv "kubevirt.io/api/core/v1"
+	cdi "kubevirt.io/containerized-data-importer-api/pkg/apis/core/v1beta1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
@@ -365,7 +369,11 @@ var _ = ginkgo.Describe("kubevirt tests", func() {
 		})
 	})
 
-	ginkgo.Describe("dataVolumes CDI SA annotation", func() {
+	ginkgo.Describe("disk transfer pod service account", func() {
+		// The CDI importer and the volume populator are disk-transfer
+		// machinery: their identity is operator-controlled, and a plan's
+		// spec.serviceAccount must never reach them. The snippets mirror
+		// the production sites that stamp the annotations.
 		var savedGlobalSA string
 
 		ginkgo.BeforeEach(func() {
@@ -376,35 +384,39 @@ var _ = ginkgo.Describe("kubevirt tests", func() {
 			Settings.ServiceAccount = savedGlobalSA
 		})
 
-		ginkgo.It("should set CDI SA annotation when plan SA is set", func() {
+		ginkgo.It("must ignore the plan service account", func() {
 			Settings.ServiceAccount = ""
 			p := createPlanKubevirt(nil)
 			p.Spec.ServiceAccount = "plan-sa"
 			annotations := make(map[string]string)
-			if sa := resolveServiceAccount(p); sa != "" {
+			if sa := Settings.ServiceAccount; sa != "" {
 				annotations[AnnCDIPodServiceAccount] = sa
+				annotations[AnnPopulatorServiceAccount] = sa
 			}
-			Expect(annotations).To(HaveKeyWithValue(AnnCDIPodServiceAccount, "plan-sa"))
+			Expect(annotations).To(BeEmpty())
 		})
 
-		ginkgo.It("should set CDI SA annotation when global SA is set", func() {
+		ginkgo.It("should set the annotations from the operator service account", func() {
 			Settings.ServiceAccount = "global-sa"
 			p := createPlanKubevirt(nil)
+			p.Spec.ServiceAccount = "plan-sa"
 			annotations := make(map[string]string)
-			if sa := resolveServiceAccount(p); sa != "" {
+			if sa := Settings.ServiceAccount; sa != "" {
 				annotations[AnnCDIPodServiceAccount] = sa
+				annotations[AnnPopulatorServiceAccount] = sa
 			}
 			Expect(annotations).To(HaveKeyWithValue(AnnCDIPodServiceAccount, "global-sa"))
+			Expect(annotations).To(HaveKeyWithValue(AnnPopulatorServiceAccount, "global-sa"))
 		})
 
-		ginkgo.It("should not set CDI SA annotation when both SAs are empty", func() {
+		ginkgo.It("should not set the annotations when the operator service account is unset", func() {
 			Settings.ServiceAccount = ""
-			p := createPlanKubevirt(nil)
 			annotations := make(map[string]string)
-			if sa := resolveServiceAccount(p); sa != "" {
+			if sa := Settings.ServiceAccount; sa != "" {
 				annotations[AnnCDIPodServiceAccount] = sa
+				annotations[AnnPopulatorServiceAccount] = sa
 			}
-			Expect(annotations).ToNot(HaveKey(AnnCDIPodServiceAccount))
+			Expect(annotations).To(BeEmpty())
 		})
 	})
 
@@ -448,11 +460,11 @@ var _ = ginkgo.Describe("kubevirt tests", func() {
 			Expect(getVirtV2vImage(p)).To(Equal(globalImage))
 		})
 
-		ginkgo.It("should return the per-plan image when set", func() {
+		ginkgo.It("should ignore the per-plan image and return the global image", func() {
 			perPlanImage := "quay.io/kubev2v/forklift-virt-v2v:custom-build"
 			p := createPlanKubevirt(nil)
 			p.Spec.VirtV2vImage = perPlanImage
-			Expect(getVirtV2vImage(p)).To(Equal(perPlanImage))
+			Expect(getVirtV2vImage(p)).To(Equal(globalImage))
 		})
 
 		ginkgo.It("should fall back to global image when plan override is empty string", func() {
@@ -473,12 +485,12 @@ var _ = ginkgo.Describe("kubevirt tests", func() {
 			Expect(getVirtV2vImage(p)).To(Equal(globalImage))
 		})
 
-		ginkgo.It("should prioritize VirtV2vImage over XfsCompatibility when both are set", func() {
+		ginkgo.It("should return the XFS image when XfsCompatibility is set even with a per-plan image", func() {
 			perPlanImage := "quay.io/kubev2v/forklift-virt-v2v:custom-build"
 			p := createPlanKubevirt(nil)
 			p.Spec.VirtV2vImage = perPlanImage
 			p.Spec.XfsCompatibility = true
-			Expect(getVirtV2vImage(p)).To(Equal(perPlanImage))
+			Expect(getVirtV2vImage(p)).To(Equal(xfsImage))
 		})
 
 		ginkgo.It("should return XFS image when XfsCompatibility is true and VirtV2vImage is empty", func() {
@@ -1501,6 +1513,46 @@ var _ = ginkgo.Describe("kubevirt tests", func() {
 					"full|/hyperv/base.vhdx||/dev/block1"))
 		})
 
+		ginkgo.It("runs the warm copy pod on the operator service account, never the plan's", func() {
+			disks := []hvmodel.Disk{
+				{Base: hvmodel.Base{ID: "disk-0"}},
+				{Base: hvmodel.Base{ID: "disk-1"}},
+			}
+			kv := newWarmCopyKubevirt(disks, []string{"disk-1", "disk-0"})
+			kv.Plan.Spec.ServiceAccount = "plan-sa"
+			vm := newWarmVM(0, []plan.DiskDelta{
+				parentDelta,
+				{Disk: "disk-1", DeltaID: `{"diskPaths":{"Parent":"\\\\hyperv.example\\share\\data.vhdx"}}`},
+			})
+
+			saved := Settings.ServiceAccount
+			defer func() { Settings.ServiceAccount = saved }()
+			Settings.ServiceAccount = ""
+			pod, err := kv.buildHyperVWarmCopyPod(vm)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(pod.Spec.ServiceAccountName).To(BeEmpty())
+		})
+
+		ginkgo.It("uses the configured operator service account for the warm copy pod", func() {
+			disks := []hvmodel.Disk{
+				{Base: hvmodel.Base{ID: "disk-0"}},
+				{Base: hvmodel.Base{ID: "disk-1"}},
+			}
+			kv := newWarmCopyKubevirt(disks, []string{"disk-1", "disk-0"})
+			kv.Plan.Spec.ServiceAccount = "plan-sa"
+			vm := newWarmVM(0, []plan.DiskDelta{
+				parentDelta,
+				{Disk: "disk-1", DeltaID: `{"diskPaths":{"Parent":"\\\\hyperv.example\\share\\data.vhdx"}}`},
+			})
+
+			saved := Settings.ServiceAccount
+			defer func() { Settings.ServiceAccount = saved }()
+			Settings.ServiceAccount = "global-sa"
+			pod, err := kv.buildHyperVWarmCopyPod(vm)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(pod.Spec.ServiceAccountName).To(Equal("global-sa"))
+		})
+
 		ginkgo.It("fails when a PVC names a disk the inventory does not have", func() {
 			disks := []hvmodel.Disk{{Base: hvmodel.Base{ID: "disk-0"}}}
 			kv := newWarmCopyKubevirt(disks, []string{"disk-9"})
@@ -1829,11 +1881,18 @@ func createKubeVirtWithTransferNetwork(nad *k8snet.NetworkAttachmentDefinition, 
 }
 
 var _ = ginkgo.Describe("EnsurePVCInitPod", func() {
+	var savedSA string
+
 	ginkgo.BeforeEach(func() {
 		Settings.VirtV2vContainerRequestsCpu = "100m"
 		Settings.VirtV2vContainerRequestsMemory = "128Mi"
 		Settings.VirtV2vContainerLimitsCpu = "1"
 		Settings.VirtV2vContainerLimitsMemory = "512Mi"
+		savedSA = Settings.ServiceAccount
+	})
+
+	ginkgo.AfterEach(func() {
+		Settings.ServiceAccount = savedSA
 	})
 
 	newPVC := func(name string, phase v1.PersistentVolumeClaimPhase) *v1.PersistentVolumeClaim {
@@ -1910,6 +1969,28 @@ var _ = ginkgo.Describe("EnsurePVCInitPod", func() {
 		kv := newKV()
 		Expect(kv.EnsurePVCInitPod(vm, []*v1.PersistentVolumeClaim{bound1, bound2})).To(Succeed())
 		Expect(listPods(kv)).To(BeEmpty())
+	})
+
+	ginkgo.It("runs the PVC-init pod on the operator service account, never the plan's", func() {
+		pending := newPVC("pvc-sa", v1.ClaimPending)
+		kv := newKV()
+		kv.Plan.Spec.ServiceAccount = "plan-sa"
+		Settings.ServiceAccount = ""
+		Expect(kv.EnsurePVCInitPod(vm, []*v1.PersistentVolumeClaim{pending})).To(Succeed())
+		pods := listPods(kv)
+		Expect(pods).To(HaveLen(1))
+		Expect(pods[0].Spec.ServiceAccountName).To(BeEmpty())
+	})
+
+	ginkgo.It("uses the configured operator service account for the PVC-init pod", func() {
+		pending := newPVC("pvc-sa", v1.ClaimPending)
+		kv := newKV()
+		kv.Plan.Spec.ServiceAccount = "plan-sa"
+		Settings.ServiceAccount = "global-sa"
+		Expect(kv.EnsurePVCInitPod(vm, []*v1.PersistentVolumeClaim{pending})).To(Succeed())
+		pods := listPods(kv)
+		Expect(pods).To(HaveLen(1))
+		Expect(pods[0].Spec.ServiceAccountName).To(Equal("global-sa"))
 	})
 })
 
@@ -2117,3 +2198,140 @@ type fakeDomainXMLBuilder struct {
 func (f *fakeDomainXMLBuilder) DomainXML(_ ref.Ref, _ []*v1.PersistentVolumeClaim) (string, error) {
 	return f.xml, nil
 }
+
+type fakeEnsureVMBuilder struct {
+	adapter.Builder
+}
+
+func (fakeEnsureVMBuilder) PreferenceName(_ ref.Ref, _ *v1.ConfigMap) (string, error) {
+	return "", nil
+}
+
+func (fakeEnsureVMBuilder) TemplateLabels(_ ref.Ref) (map[string]string, error) {
+	return map[string]string{"template": "test"}, nil
+}
+
+func (fakeEnsureVMBuilder) SourceVMLabelsAndAnnotations(_ ref.Ref, _ *v1beta1.TagMapping) (map[string]string, map[string]string, map[string]string, error) {
+	return nil, nil, nil, nil
+}
+
+func (fakeEnsureVMBuilder) VirtualMachine(_ ref.Ref, _ *cnv.VirtualMachineSpec, _ []*v1.PersistentVolumeClaim, _ bool, _ bool) error {
+	return nil
+}
+
+func (fakeEnsureVMBuilder) ConfigMaps(_ ref.Ref) ([]v1.ConfigMap, error) { return nil, nil }
+func (fakeEnsureVMBuilder) Secrets(_ ref.Ref) ([]v1.Secret, error)       { return nil, nil }
+
+type fakeEnsureVMEnsurer struct {
+	adapter.Ensurer
+}
+
+func (fakeEnsureVMEnsurer) SharedConfigMaps(_ *plan.VMStatus, _ []v1.ConfigMap) error {
+	return nil
+}
+
+func (fakeEnsureVMEnsurer) SharedSecrets(_ *plan.VMStatus, _ []v1.Secret) error {
+	return nil
+}
+
+func newDiskPVC(name, namespace, vmID, migrationUID string) *v1.PersistentVolumeClaim {
+	return &v1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      name,
+			Namespace: namespace,
+			Labels: map[string]string{
+				kMigration: migrationUID,
+				kVM:        vmID,
+			},
+			Annotations: map[string]string{
+				planbase.AnnDiskSource: name,
+			},
+		},
+	}
+}
+
+var _ = ginkgo.Describe("EnsureVM", func() {
+	ginkgo.It("sets a VirtualMachine owner reference and the migration-done label on migrated PVCs", func() {
+		scheme := runtime.NewScheme()
+		_ = v1.AddToScheme(scheme)
+		_ = cnv.AddToScheme(scheme)
+		_ = cdi.AddToScheme(scheme)
+
+		targetNS := "target-ns"
+		planNS := "plan-ns"
+
+		mgmtClient := fake.NewClientBuilder().WithScheme(scheme).Build()
+		destClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+			newDiskPVC("disk-0", targetNS, "vm-1", "test"),
+			newDiskPVC("disk-1", targetNS, "vm-1", "test"),
+		).Build()
+
+		hvType := v1beta1.HyperV
+		srcProvider := &v1beta1.Provider{
+			ObjectMeta: metav1.ObjectMeta{Name: "hyperv", Namespace: planNS},
+			Spec:       v1beta1.ProviderSpec{Type: &hvType},
+		}
+		destProvider := &v1beta1.Provider{
+			ObjectMeta: metav1.ObjectMeta{Name: "host", Namespace: "dest-ns"},
+		}
+
+		migration := createMigration() // UID "test"
+		p := createPlanKubevirt(nil)
+		p.ObjectMeta = metav1.ObjectMeta{Name: "hv-plan", Namespace: planNS, UID: "plan-uid"}
+		p.Spec.TargetNamespace = targetNS
+		p.Provider.Source = srcProvider
+
+		windowsWaitForReboot := settings.Settings.WindowsWaitForReboot
+		settings.Settings.WindowsWaitForReboot = false
+		defer func() { settings.Settings.WindowsWaitForReboot = windowsWaitForReboot }()
+
+		kv := &KubeVirt{
+			Context: &plancontext.Context{
+				Client: mgmtClient,
+				Destination: plancontext.Destination{
+					Client:   destClient,
+					Provider: destProvider,
+				},
+				Log:       KubeVirtLog,
+				Migration: migration,
+				Plan:      p,
+				Source: plancontext.Source{
+					Provider: srcProvider,
+					Secret: &v1.Secret{
+						Data: map[string][]byte{"smbUrl": []byte("//hyperv.example/share")},
+					},
+					Inventory: &hypervInventoryStub{
+						vm: &hvweb.VM{
+							VM1: hvweb.VM1{
+								Disks: []hvmodel.Disk{{SMBPath: "//hyperv/system.vhdx"}},
+							},
+						},
+					},
+				},
+			},
+			Builder: fakeEnsureVMBuilder{},
+			Ensurer: fakeEnsureVMEnsurer{},
+		}
+
+		vm := &plan.VMStatus{}
+		vm.ID = "vm-1"
+		vm.Name = "my-vm"
+		vm.Ref = ref.Ref{ID: "vm-1", Name: "my-vm", Namespace: "source"}
+
+		Expect(kv.EnsureVM(vm)).To(Succeed())
+
+		created := &cnv.VirtualMachine{}
+		Expect(destClient.Get(context.TODO(), types.NamespacedName{Name: "my-vm", Namespace: targetNS}, created)).To(Succeed())
+
+		for _, name := range []string{"disk-0", "disk-1"} {
+			pvc := &v1.PersistentVolumeClaim{}
+			Expect(destClient.Get(context.TODO(), types.NamespacedName{Name: name, Namespace: targetNS}, pvc)).To(Succeed())
+			Expect(pvc.OwnerReferences).To(HaveLen(1))
+			Expect(pvc.OwnerReferences[0].Kind).To(Equal(util.VirtualMachineKind))
+			Expect(pvc.OwnerReferences[0].Name).To(Equal("my-vm"))
+			Expect(pvc.Labels).To(HaveKeyWithValue(kMigrationDone, string(migration.UID)))
+			Expect(pvc.Labels).To(HaveKeyWithValue(kMigration, string(migration.UID)))
+			Expect(pvc.Labels).To(HaveKeyWithValue(kVM, "vm-1"))
+		}
+	})
+})

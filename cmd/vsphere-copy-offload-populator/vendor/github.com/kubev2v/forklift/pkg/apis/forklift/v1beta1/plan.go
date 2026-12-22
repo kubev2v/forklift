@@ -153,8 +153,16 @@ type PlanSpec struct {
 	// - false (default): copy the source MAC when one is available and the
 	//   destination network allows it
 	// - true: do not set macAddress. KubeVirt assigns a MAC
+	// Mutually exclusive with regenerateNicMacAddress.
 	// +optional
 	SkipNicMacAddress bool `json:"skipNicMacAddress,omitempty"`
+	// RegenerateNicMacAddress, when true, makes MTV generate a new LAA MAC per
+	// NIC before conversion, pin it on the target VM, and remap static-IP /
+	// guest NIC config from the source MAC to the new MAC.
+	// Mutually exclusive with skipNicMacAddress.
+	// Supported for providers that preserve source NIC MACs / static IPs.
+	// +optional
+	RegenerateNicMacAddress bool `json:"regenerateNicMacAddress,omitempty"`
 	// SkipNicPciAddress controls whether the source NIC PCI address is copied
 	// onto the target VM interface.
 	// Only applicable to vSphere sources. Ignored for other providers (EC2, Hyper-V, oVirt, OpenStack).
@@ -406,10 +414,10 @@ type PlanSpec struct {
 	// execution order. If not specified, no custom scripts are injected.
 	// +optional
 	CustomizationScripts *core.ObjectReference `json:"customizationScripts,omitempty"`
-	// VirtV2vImage overrides the global virt-v2v container image for this plan.
-	// When set, virt-v2v pods created by this plan will use this image instead
-	// of the cluster-wide VIRT_V2V_IMAGE setting.
-	// Use this to run different virt-v2v builds for specific migration scenarios
+	// VirtV2vImage is no longer supported: rejected at admission and
+	// ignored at runtime. Migration pods run the cluster-configured
+	// virt-v2v image (ForkliftController virt_v2v_image_fqin); the field
+	// is retained in the schema only so existing plans can be updated.
 	VirtV2vImage string `json:"virtV2vImage,omitempty"`
 	// XfsCompatibility overrides the global virt-v2v container image for this plan.
 	// When set, virt-v2v pods created by this plan will use the XFS compatible image
@@ -418,6 +426,13 @@ type PlanSpec struct {
 	// Warning: Enabling XFSv4 support will drop support for BTRFS for the specific plan. Ensure that the plan only selects VMs with supported filesystem.
 	// +kubebuilder:default:=false
 	XfsCompatibility bool `json:"xfsCompatibility,omitempty"`
+	// Fstrim runs fstrim on the guest filesystems during conversion, discarding
+	// unused blocks (UNMAP) on the destination volumes. Useful for copy methods
+	// that copy every block of the source disk (XCOPY offload), which otherwise
+	// leave the destination fully allocated. Requires storage that honors
+	// discards; conversion takes longer when enabled.
+	// +optional
+	Fstrim bool `json:"fstrim,omitempty"`
 	// TagMapping configures how vSphere tags are converted to Kubernetes labels on the destination VM.
 	// Only applicable to vSphere sources; ignored for other providers (EC2, Hyper-V, oVirt, OpenStack).
 	// If not specified, all tags become labels (default behavior).
@@ -558,18 +573,28 @@ func (p *Plan) HasNetAppShiftDestination() bool {
 	return p.Status.NetAppShiftDestination
 }
 
+// DestinationHasUdnNetwork reports whether the target namespace is a primary UDN.
+// Lookup errors are treated as non-UDN (false). Prefer DestinationHasUdnNetworkErr
+// when the caller must distinguish errors from a definitive non-UDN result.
 func (r *Plan) DestinationHasUdnNetwork(client k8sclient.Client) bool {
+	has, _ := r.DestinationHasUdnNetworkErr(client)
+	return has
+}
+
+// DestinationHasUdnNetworkErr is like DestinationHasUdnNetwork but propagates
+// namespace/NAD lookup errors instead of treating them as non-UDN.
+func (r *Plan) DestinationHasUdnNetworkErr(client k8sclient.Client) (bool, error) {
 	key := k8sclient.ObjectKey{
 		Name: r.Spec.TargetNamespace,
 	}
 	namespace := &core.Namespace{}
 	err := client.Get(context.TODO(), key, namespace)
 	if err != nil {
-		return false
+		return false, err
 	}
 	_, hasUdnLabel := namespace.Labels[namespaceLabelPrimaryUDN]
 	if !hasUdnLabel {
-		return false
+		return false, nil
 	}
 
 	nadList := &k8snet.NetworkAttachmentDefinitionList{}
@@ -580,13 +605,10 @@ func (r *Plan) DestinationHasUdnNetwork(client k8sclient.Client) bool {
 
 	err = client.List(context.TODO(), nadList, listOpts...)
 	if err != nil {
-		return false
+		return false, err
 	}
 
-	if len(nadList.Items) > 0 {
-		return true
-	}
-	return false
+	return len(nadList.Items) > 0, nil
 }
 
 // +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
@@ -640,14 +662,7 @@ func (r *Plan) IsUsingOffloadPlugin() bool {
 	if r.Map.Storage == nil {
 		return false
 	}
-	dsMapIn := r.Map.Storage.Spec.Map
-	for _, m := range dsMapIn {
-		if m.OffloadPlugin != nil && (m.OffloadPlugin.VSphereXcopyPluginConfig != nil ||
-			m.OffloadPlugin.VSphereNfsCopyPluginConfig != nil || m.OffloadPlugin.CsiVolumeImport != nil) {
-			return true
-		}
-	}
-	return false
+	return r.Map.Storage.IsUsingOffloadPlugin()
 }
 
 // PVCNameTemplateData contains all fields used in PVC naming templates across all providers.

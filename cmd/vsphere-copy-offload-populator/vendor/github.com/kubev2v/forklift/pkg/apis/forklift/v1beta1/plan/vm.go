@@ -268,6 +268,11 @@ type VMStatus struct {
 	// without re-copying disks.
 	// +optional
 	DisksCopied bool `json:"disksCopied,omitempty"`
+	// MacRemap is the persisted old=new MAC map when regenerateNicMacAddress
+	// is set. Written on first allocation and reused so CreateVM pinning and
+	// virt-v2v V2V_macRemap stay aligned across reconciles.
+	// +optional
+	MacRemap string `json:"macRemap,omitempty"`
 
 	// Conditions.
 	libcnd.Conditions `json:",inline"`

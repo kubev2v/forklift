@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -95,6 +96,7 @@ const (
 	Malformed                 = "Malformed"
 	Completed                 = "Completed"
 	Tested                    = "Tested"
+	NotInNamespace            = "NotInNamespace"
 	Started                   = "Started"
 	SkipTLSVerification       = "SkipTLSVerification"
 	CopyApplianceCheckPassed  = "CopyApplianceCheckPassed"
@@ -268,7 +270,7 @@ func (r *Reconciler) validateTLSConnection(provider *api.Provider, secret *core.
 			Status:   True,
 			Reason:   Tested,
 			Category: Critical,
-			Message:  err.Error(),
+			Message:  util.RedactSecret(err.Error(), secret),
 		})
 	}
 }
@@ -319,22 +321,31 @@ func (r *Reconciler) validateSecret(provider *api.Provider) (secret *core.Secret
 		provider.Status.SetCondition(newCnd)
 		return
 	}
-	// NotFound
-	secret = &core.Secret{}
-	key := client.ObjectKey{
-		Namespace: ref.Namespace,
-		Name:      ref.Name,
-	}
-	err = r.Get(context.TODO(), key, secret)
-	if k8serrors.IsNotFound(err) {
-		err = nil
-		newCnd.Reason = NotFound
-		provider.Status.Phase = ValidationFailed
-		provider.Status.SetCondition(newCnd)
-		return
-	}
+	secret, err = r.getSecret(provider)
 	if err != nil {
+		var nsErr *api.SecretNamespaceError
+		if errors.As(err, &nsErr) {
+			provider.Status.Phase = ValidationFailed
+			provider.Status.SetCondition(
+				libcnd.Condition{
+					Type:     SecretNotValid,
+					Status:   True,
+					Reason:   NotInNamespace,
+					Category: Critical,
+					Message:  nsErr.Error(),
+				})
+			err = nil
+			return
+		}
+		if k8serrors.IsNotFound(err) {
+			err = nil
+			newCnd.Reason = NotFound
+			provider.Status.Phase = ValidationFailed
+			provider.Status.SetCondition(newCnd)
+			return
+		}
 		err = liberr.Wrap(err)
+		return
 	}
 	// DataErr
 	keyList := []string{}
@@ -374,7 +385,7 @@ func (r *Reconciler) validateSecret(provider *api.Provider) (secret *core.Secret
 				Status:   True,
 				Reason:   Tested,
 				Category: Critical,
-				Message:  err.Error(),
+				Message:  util.RedactSecret(err.Error(), secret),
 			})
 			err = nil
 			//nolint:nilerr
@@ -507,7 +518,7 @@ func (r *Reconciler) testConnection(provider *api.Provider, secret *core.Secret)
 		// When the status is unauthorized controller stops the reconciliation, so the user account does not get locked.
 		// Providing bad credentials when requesting the token results in 400, and not 401.
 		if status == http.StatusUnauthorized || status == http.StatusBadRequest {
-			setAuthFailureConditions(provider, err)
+			setAuthFailureConditions(provider, secret, err)
 			return nil
 		}
 
@@ -517,7 +528,7 @@ func (r *Reconciler) testConnection(provider *api.Provider, secret *core.Secret)
 			if c, found := r.container.Get(provider); found {
 				if hv, ok := c.(*hypervCollector.Collector); ok && hv.ConnTestFailed() {
 					log.Info("WinRM connection test failed, suppressing (has parity)",
-						"reason", err.Error())
+						"reason", util.RedactSecret(err.Error(), secret))
 					provider.Status.SetCondition(
 						libcnd.Condition{
 							Type:     ConnectionTestSucceeded,
@@ -534,7 +545,7 @@ func (r *Reconciler) testConnection(provider *api.Provider, secret *core.Secret)
 		log.Info(
 			"Connection test failed.",
 			"reason",
-			err.Error())
+			util.RedactSecret(err.Error(), secret))
 		provider.Status.Phase = ConnectionFailed
 		provider.Status.SetCondition(
 			libcnd.Condition{
@@ -544,7 +555,7 @@ func (r *Reconciler) testConnection(provider *api.Provider, secret *core.Secret)
 				Category: Critical,
 				Message: fmt.Sprintf(
 					"Connection test, failed: %s",
-					err.Error()),
+					util.RedactSecret(err.Error(), secret)),
 			})
 	}
 
@@ -1536,8 +1547,9 @@ func (r *Reconciler) setForkliftNotInstalled(provider *api.Provider) {
 
 // setAuthFailureConditions sets ConnectionAuthFailed on the provider.
 // For HyperV, it also sets ConnectionAuthRetry because a 401 may indicate
-// disabled WinRM Basic auth rather than wrong credentials.
-func setAuthFailureConditions(provider *api.Provider, connErr error) {
+// disabled WinRM Basic auth rather than wrong credentials. The message is
+// redacted: connection errors can embed the secret's credentials.
+func setAuthFailureConditions(provider *api.Provider, secret *core.Secret, connErr error) {
 	provider.Status.Phase = ConnectionFailed
 	provider.Status.SetCondition(
 		libcnd.Condition{
@@ -1547,7 +1559,7 @@ func setAuthFailureConditions(provider *api.Provider, connErr error) {
 			Category: Critical,
 			Message: fmt.Sprintf(
 				"Connection auth failed, error: %s",
-				connErr.Error()),
+				util.RedactSecret(connErr.Error(), secret)),
 		})
 	if provider.Type() == api.HyperV {
 		provider.Status.SetCondition(

@@ -24,6 +24,7 @@ const (
 	EnvVmNameName                       = "V2V_vmName"
 	EnvRootDiskName                     = "V2V_RootDisk"
 	EnvStaticIPsName                    = "V2V_staticIPs"
+	EnvMacRemapName                     = "V2V_macRemap"
 	EnvSourceName                       = "V2V_source"
 	EnvDiskPathName                     = "V2V_diskPath"
 	EnvNbdDisksName                     = "V2V_nbdDisks"
@@ -46,6 +47,7 @@ const (
 	EnvSelinuxRelabelExcludeName        = "V2V_selinuxRelabelExclude"
 	EnvXfsCompatibilityName             = "V2V_xfsCompatibility"
 	EnvXfsRepairIgnoreName              = "V2V_xfsRepairIgnore"
+	EnvFstrimName                       = "V2V_fstrim"
 	EnvOverlayEnabledName               = "V2V_overlayEnabled"
 	EnvExcludeDiskBusAddressesName      = "V2V_excludeDiskBusAddresses"
 	EnvSplitVirtCustomizeName           = "V2V_splitVirtCustomize"
@@ -102,6 +104,8 @@ type AppConfig struct {
 	RootDisk string
 	// V2V_staticIPs
 	StaticIPs string
+	// V2V_macRemap — old=new pairs for regenerated NIC MACs
+	MacRemap string
 	// V2V_source
 	Source string
 	// V2V_diskPath
@@ -139,6 +143,9 @@ type AppConfig struct {
 	SelinuxRelabelExclude []string
 	// V2V_xfsCompatibility — use XFS-capable virt-v2v; omit --no-fstrim when true
 	XfsCompatibility bool
+	// V2V_fstrim — omit --no-fstrim so virt-v2v trims guest filesystems,
+	// discarding unused blocks (UNMAP) on the destination volumes
+	Fstrim bool
 	// SupportsNoFstrim is true when the virt-v2v binary supports --no-fstrim
 	// (RHEL-only downstream patch. upstream CentOS/Fedora builds lack this flag)
 	SupportsNoFstrim bool
@@ -181,6 +188,7 @@ func (s *AppConfig) Load() (err error) {
 	flag.StringVar(&s.VmName, "vm-name", os.Getenv(EnvVmNameName), "Original VM name")
 	flag.StringVar(&s.RootDisk, "root-disk", os.Getenv(EnvRootDiskName), "Specify which disk should be converted (default \"first\")")
 	flag.StringVar(&s.StaticIPs, "static-ips", os.Getenv(EnvStaticIPsName), "Preserve static IPs, format <mac:network|bridge|ip:out>_<mac:network|bridge|ip:out>")
+	flag.StringVar(&s.MacRemap, "mac-remap", os.Getenv(EnvMacRemapName), "MAC remap old=new,old2=new2 when regenerateNicMacAddress is set")
 	flag.StringVar(&s.DiskPath, "disk-path", os.Getenv(EnvDiskPathName), "Path to disk(s) - single for OVA, comma-separated for HyperV")
 	flag.StringVar(&s.AccessKeyId, "access-key", AccessKeyId, "Path to the Username for the vSphere")
 	flag.StringVar(&s.SecretKey, "secret-key", SecretKey, "Path to the secret to the vSphere")
@@ -208,6 +216,7 @@ func (s *AppConfig) Load() (err error) {
 	excludeDirs := stringSliceFlag(s.getSelinuxRelabelExclude())
 	flag.Var(&excludeDirs, "selinux-relabel-exclude", "Exclude guest directory from SELinux relabeling (repeatable)")
 	flag.BoolVar(&s.XfsCompatibility, "xfs-compatibility", s.getEnvBool(EnvXfsCompatibilityName, false), "XFS compatibility mode: do not pass --no-fstrim to virt-v2v")
+	flag.BoolVar(&s.Fstrim, "fstrim", s.getEnvBool(EnvFstrimName, false), "Run fstrim on guest filesystems during conversion (do not pass --no-fstrim to virt-v2v)")
 	s.RemoteInspectionDisks = s.getRemoteInspectionDisks()
 	s.NbdDisks = s.getNbdDisks()
 	flag.Parse()

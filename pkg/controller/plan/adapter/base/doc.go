@@ -188,6 +188,8 @@ type Builder interface {
 	AdoptDownloadCookieSecretOwner(dv *cdi.DataVolume) error
 	// Refresh short-lived HTTP import credentials on auth failure (e.g. Nutanix PC cookies).
 	RefreshImportCredentials(dv *cdi.DataVolume) (refreshed bool, err error)
+	// Refresh short-lived populator download credentials on auth failure (e.g. Nutanix PC cookies).
+	RefreshPopulatorCredentials(pvc *core.PersistentVolumeClaim) (refreshed bool, err error)
 	// Build tasks.
 	Tasks(vmRef ref.Ref) ([]*planapi.Task, error)
 	// Build template labels.

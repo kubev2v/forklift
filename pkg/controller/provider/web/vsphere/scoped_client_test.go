@@ -42,6 +42,7 @@ func scopedVCenter(t *testing.T) (*simulator.Model, *simulator.Server) {
 	t.Helper()
 	sim := simulator.VPX()
 	sim.Datacenter = 2
+	sim.Folder = 1 // DC0 is at the root; DC1 is under F0.
 	err := sim.Create()
 	if err != nil {
 		t.Fatalf("create simulator model: %v", err)
@@ -111,7 +112,61 @@ func scopedCollector(t *testing.T, server *simulator.Server, settings map[string
 func TestScopedInventoryVMRefs(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	sim, server := scopedVCenter(t)
-	collector, provider := scopedCollector(t, server, map[string]string{api.Datacenter: "DC0"})
+	client := inventoryClient(t, server, "DC0")
+	dc0VM := simulatorVM(t, sim, "DC0")
+	dc1VM := simulatorVM(t, sim, "DC1")
+
+	t.Run("a VM inside the scoped datacenter resolves", func(t *testing.T) {
+		_, err := client.VM(&ref.Ref{ID: dc0VM.Self.Value})
+		if err != nil {
+			t.Fatalf("resolve the scoped VM by ID: %v", err)
+		}
+		_, err = client.VM(&ref.Ref{Name: dc0VM.Name})
+		if err != nil {
+			t.Fatalf("resolve the scoped VM by name: %v", err)
+		}
+	})
+
+	t.Run("a VM reference outside the scoped datacenter is not found", func(t *testing.T) {
+		_, err := client.VM(&ref.Ref{ID: dc1VM.Self.Value})
+		expectNotFound(t, err)
+		_, err = client.VM(&ref.Ref{Name: dc1VM.Name})
+		expectNotFound(t, err)
+	})
+}
+
+func TestComputeResourceInventoryPath(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	sim, server := scopedVCenter(t)
+	for _, tc := range []struct{ dc, folder, host string }{
+		{"/DC0", "host", "DC0_H0"},
+		{"/F0/DC1", "host/F0", "DC1_H0"},
+	} {
+		for _, scope := range []string{"", tc.dc} {
+			t.Run(tc.host+"/scope="+scope, func(t *testing.T) {
+				client := inventoryClient(t, server, scope)
+				for _, e := range sim.Map().All("ComputeResource") {
+					if e.Entity().Name != tc.host {
+						continue
+					}
+					var cr vsphereweb.Cluster
+					if err := client.Get(&cr, e.Reference().Value); err != nil {
+						t.Fatal(err)
+					}
+					if want := tc.dc + "/" + tc.folder + "/" + tc.host; cr.Path != want {
+						t.Errorf("compute resource path = %q, want %q", cr.Path, want)
+					}
+					return
+				}
+				t.Fatalf("standalone compute resource %s not found", tc.host)
+			})
+		}
+	}
+}
+
+func inventoryClient(t *testing.T, server *simulator.Server, scope string) providerweb.Client {
+	t.Helper()
+	collector, provider := scopedCollector(t, server, map[string]string{api.Datacenter: scope})
 	container := libcontainer.New()
 	err := container.Add(collector)
 	if err != nil {
@@ -146,26 +201,7 @@ func TestScopedInventoryVMRefs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build the inventory client: %v", err)
 	}
-	dc0VM := simulatorVM(t, sim, "DC0")
-	dc1VM := simulatorVM(t, sim, "DC1")
-
-	t.Run("a VM inside the scoped datacenter resolves", func(t *testing.T) {
-		_, err = client.VM(&ref.Ref{ID: dc0VM.Self.Value})
-		if err != nil {
-			t.Fatalf("resolve the scoped VM by ID: %v", err)
-		}
-		_, err = client.VM(&ref.Ref{Name: dc0VM.Name})
-		if err != nil {
-			t.Fatalf("resolve the scoped VM by name: %v", err)
-		}
-	})
-
-	t.Run("a VM reference outside the scoped datacenter is not found", func(t *testing.T) {
-		_, err = client.VM(&ref.Ref{ID: dc1VM.Self.Value})
-		expectNotFound(t, err)
-		_, err = client.VM(&ref.Ref{Name: dc1VM.Name})
-		expectNotFound(t, err)
-	})
+	return client
 }
 
 // waitParity blocks until the collector reports inventory parity, failing

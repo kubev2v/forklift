@@ -28,6 +28,7 @@ const (
 	SnapshotStatusCreating  = libclient.SnapshotStatusCreating
 	SnapshotStatusDeleting  = libclient.SnapshotStatusDeleting
 	SnapshotStatusDeleted   = libclient.SnapshotStatusDeleted
+	SnapshotStatusError     = libclient.SnapshotStatusError
 
 	VolumeStatusAvailable = libclient.VolumeStatusAvailable
 	VolumeStatusInUse     = libclient.VolumeStatusInUse
@@ -212,12 +213,13 @@ func (r *Client) PreTransferActions(vmRef ref.Ref) (ready bool, err error) {
 		return
 	}
 
-	err = r.ensureSnapshotsFromVolumes(vm)
-	if err != nil {
+	ready, err = r.ensureSnapshotsFromVolumes(vm)
+	if err != nil || !ready {
 		return
 	}
 
 	err = r.ensureVolumesFromSnapshots(vm)
+	ready = false
 	return
 }
 
@@ -515,37 +517,13 @@ func (r *Client) createVmSnapshotImage(vm *libclient.VM) (vmImage *libclient.Ima
 		err = liberr.Wrap(err)
 		return
 	}
-	// The vm is image based and we need to create the snapshots of the
-	// volumes attached to it.
 	if imageID, ok := vm.Image["id"]; ok {
-		// Update property for image based
 		imageUpdateOpts := &libclient.ImageUpdateOpts{}
 		imageUpdateOpts.AddImageProperty(forkliftPropertyOriginalImageID, imageID.(string))
 		err = r.Update(vmImage, imageUpdateOpts)
 		if err != nil {
 			err = liberr.Wrap(err)
 			return
-		}
-		for _, attachedVolume := range vm.AttachedVolumes {
-			var volume *libclient.Volume
-			volume, err = r.getVolume(ref.Ref{ID: attachedVolume.ID})
-			if err != nil {
-				err = liberr.Wrap(err)
-				return
-			}
-			switch volume.Status {
-			case VolumeStatusInUse:
-				_, err = r.createSnapshotFromVolume(vm, attachedVolume.ID)
-				if err != nil {
-					err = liberr.Wrap(err)
-					return
-				}
-			default:
-				err = UnexpectedVolumeStatusError
-				r.Log.Error(err, "creating snapshots from volumes",
-					"vm", vm.Name, "volume", volume.Name)
-				return
-			}
 		}
 	}
 
@@ -576,6 +554,10 @@ func (r *Client) getVolumeFromSnapshot(vm *libclient.VM, snapshotID string) (vol
 	snapshot := &libclient.Snapshot{}
 	err = r.Get(snapshot, snapshotID)
 	if err != nil {
+		if r.IsNotFound(err) {
+			err = ResourceNotFoundError
+			return
+		}
 		err = liberr.Wrap(err)
 		return
 	}
@@ -662,7 +644,7 @@ func (r *Client) removeSnapshotFromVolume(vm *libclient.VM, volumeID string) (er
 		return
 	}
 	switch snapshot.Status {
-	case SnapshotStatusAvailable:
+	case SnapshotStatusAvailable, SnapshotStatusError:
 		err = r.Delete(snapshot)
 		if err != nil {
 			err = liberr.Wrap(err)
@@ -818,6 +800,11 @@ func (r *Client) ensureVmSnapshot(vm *libclient.VM) (ready bool, err error) {
 				"vm", vm.Name)
 			return
 		}
+		// The VM's task state was read before the snapshot request was
+		// submitted; volume snapshots must not be created in the same pass.
+		r.Log.Info("the VM snapshot image has been created, waiting for it to be ready...",
+			"vm", vm.Name, "image", vmSnapshotImage.Name)
+		return
 	}
 	switch vmSnapshotImage.Status {
 	case ImageStatusActive:
@@ -1001,22 +988,72 @@ func (r *Client) ensureImageUpToDate(vm *libclient.VM, image *libclient.Image, v
 	return
 }
 
-func (r *Client) ensureSnapshotsFromVolumes(vm *libclient.VM) (err error) {
-	var snapshotsFromVolumes []libclient.Snapshot
-	if snapshotsFromVolumes, err = r.getSnapshotsFromVolumes(vm); err != nil {
-		err = liberr.Wrap(err)
+func (r *Client) ensureSnapshotsFromVolumes(vm *libclient.VM) (ready bool, err error) {
+	if vm.TaskState != "" {
+		r.Log.Info("VM has an active task, waiting before creating volume snapshots...",
+			"vm", vm.Name, "taskState", vm.TaskState)
 		return
 	}
-	for _, snapshot := range snapshotsFromVolumes {
+
+	ready = true
+	for _, attachedVolume := range vm.AttachedVolumes {
+		var snapshot *libclient.Snapshot
+		snapshot, err = r.getSnapshotFromVolume(vm, attachedVolume.ID)
+		if err != nil {
+			if !errors.Is(err, ResourceNotFoundError) {
+				err = liberr.Wrap(err)
+				return
+			}
+			// A ready image for this volume (active, with the original volume
+			// property, e.g. left from a partially completed migration) makes
+			// a new snapshot unnecessary; an image without the property is
+			// rebuilt through the snapshot path.
+			imageName := getImageFromVolumeName(r.Context, vm.ID, attachedVolume.ID)
+			image, imgErr := r.getImage(ref.Ref{Name: imageName})
+			if imgErr != nil && !errors.Is(imgErr, ResourceNotFoundError) {
+				err = liberr.Wrap(imgErr)
+				return
+			}
+			if imgErr == nil && image.Status == ImageStatusActive {
+				if _, ok := image.Properties[forkliftPropertyOriginalVolumeID]; ok {
+					r.Log.Info("the image from the volume already exists, skipping the snapshot creation",
+						"vm", vm.Name, "volumeID", attachedVolume.ID)
+					err = nil
+					continue
+				}
+			}
+			r.Log.Info("creating snapshot from volume",
+				"vm", vm.Name, "volumeID", attachedVolume.ID)
+			_, err = r.createSnapshotFromVolume(vm, attachedVolume.ID)
+			if err != nil {
+				err = liberr.Wrap(err)
+				return
+			}
+			ready = false
+			continue
+		}
 		switch snapshot.Status {
 		case SnapshotStatusCreating:
 			r.Log.Info("the snapshot is still being created, skipping...",
 				"vm", vm.Name, "snapshot", snapshot.Name)
+			ready = false
 		case SnapshotStatusAvailable:
-			err = r.ensureVolumeFromSnapshot(vm, &snapshot)
+			if err = r.ensureVolumeFromSnapshot(vm, snapshot); err != nil {
+				err = liberr.Wrap(err, "vm", vm.Name, "snapshot", snapshot.Name)
+				return
+			}
+		case SnapshotStatusError:
+			r.Log.Info("the snapshot is in error state, deleting for retry...",
+				"vm", vm.Name, "snapshot", snapshot.Name, "volumeID", snapshot.VolumeID)
+			if err = r.Delete(snapshot); err != nil {
+				err = liberr.Wrap(err)
+				return
+			}
+			ready = false
 		case SnapshotStatusDeleted, SnapshotStatusDeleting:
 			r.Log.Info("the snapshot is being deleted, skipping...",
 				"vm", vm.Name, "snapshot", snapshot.Name)
+			ready = false
 		default:
 			err = liberr.New("unexpected snapshot status")
 			r.Log.Error(err, "checking the snapshot",
@@ -1094,7 +1131,10 @@ func (r *Client) ensureVolumesFromSnapshots(vm *libclient.VM) (err error) {
 			r.Log.Info("the volume is still uploading to the image, skipping...",
 				"vm", vm.Name, "volume", volume.Name, "snapshot", volume.SnapshotID)
 		case VolumeStatusAvailable:
-			err = r.ensureImageFromVolume(vm, &volume)
+			if err = r.ensureImageFromVolume(vm, &volume); err != nil {
+				err = liberr.Wrap(err, "vm", vm.Name, "volume", volume.Name)
+				return
+			}
 		case VolumeStatusDeleting:
 			r.Log.Info("the volume is being deleted",
 				"vm", vm.Name, "volume", volume.Name, "snapshot", volume.SnapshotID)

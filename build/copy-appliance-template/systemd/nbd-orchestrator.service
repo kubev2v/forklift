@@ -1,0 +1,16 @@
+[Unit]
+Description=Forklift copy appliance NBD orchestrator
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/pki/nbd/current/orchestrator.env
+
+[Service]
+Type=exec
+EnvironmentFile=/etc/pki/nbd/current/orchestrator.env
+ExecStart=/usr/local/bin/nbd-orchestrator -certs-dir=${NBD_CERTS_DIR} -tls=${NBD_TLS}
+KillMode=control-group
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

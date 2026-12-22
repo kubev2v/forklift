@@ -45,7 +45,7 @@ import (
 	libcnd "github.com/kubev2v/forklift/pkg/lib/condition"
 	liberr "github.com/kubev2v/forklift/pkg/lib/error"
 	libref "github.com/kubev2v/forklift/pkg/lib/ref"
-	"github.com/kubev2v/forklift/pkg/nbd-container/announce"
+	"github.com/kubev2v/forklift/pkg/nbd/announce"
 	"github.com/kubev2v/forklift/pkg/settings"
 	v2vconfig "github.com/kubev2v/forklift/pkg/virt-v2v/config"
 	template "github.com/openshift/api/template/v1"
@@ -121,6 +121,8 @@ const (
 	kVM = "vmID"
 	// VM UUID label — alias for planbase.LabelVMUUID
 	kVmUuid = planbase.LabelVMUUID
+	// migration-done label (value=Migration.UID) — alias for plancontext.LabelMigrationDone
+	kMigrationDone = plancontext.LabelMigrationDone
 	// App label
 	kApp = "forklift.app"
 	// LUKS
@@ -322,7 +324,7 @@ func (r *KubeVirt) resolveConversionResources(vm *plan.VMStatus, podType convctx
 		return
 	}
 
-	res.vddkImage = settings.GetVDDKImage(r.Source.Provider.Spec.Settings)
+	res.vddkImage = settings.GetStreamingImage(r.Source.Provider.Spec.Settings, r.Plan)
 	res.localMigration = r.Destination.Provider.IsHost()
 	res.udn = r.Plan.DestinationHasUdnNetwork(r.Destination)
 
@@ -550,6 +552,7 @@ func (r *KubeVirt) EnsureConversion(vm *plan.VMStatus, conversionType api.Conver
 			},
 			Image:            convctx.GetVirtV2vImage(&resources.podConfig),
 			XfsCompatibility: resources.podConfig.XfsCompatibility,
+			Fstrim:           resources.podConfig.Fstrim,
 			Settings:         envSettings,
 			VDDKImage:        resources.vddkImage,
 			LocalMigration:   resources.localMigration,
@@ -1001,7 +1004,9 @@ func (r *KubeVirt) CreateDeepInspectionConversion(
 
 	useCopyApplianceTemplateNBD := settings.Settings.EnabledForPlan(r.Plan)
 	convSettings := map[string]string{api.SpecSettingsSnapshotMorefKey: snapshotMoref}
-	vddkImage := settings.GetVDDKImage(r.Source.Provider.Spec.Settings)
+	// The copy appliance exports the disks over NBD when enabled, so
+	// GetStreamingImage resolves to no streaming image for those plans.
+	vddkImage := settings.GetStreamingImage(r.Source.Provider.Spec.Settings, r.Plan)
 
 	// Connection secret goes to Plan.Namespace on the management cluster
 	// (DeepInspection pods run there, not on the destination cluster).
@@ -1012,7 +1017,6 @@ func (r *KubeVirt) CreateDeepInspectionConversion(
 			return nil, liberr.Wrap(nbdErr)
 		}
 		convSettings[api.SpecSettingsNbdDisksKey] = strings.Join(nbdURIs, ",")
-		vddkImage = ""
 		if r.Source.Provider.CopyApplianceNbdSsl() {
 			name := r.Source.Provider.Status.CopyApplianceSSHPrivateSecret
 			if name == "" {
@@ -1637,8 +1641,9 @@ func (r *KubeVirt) getVMVolumes(vm *plan.VMStatus) ([]cnv.Volume, error) {
 	return vmCr.Spec.Template.Spec.Volumes, nil
 }
 
-// resolveServiceAccount resolves the ServiceAccount for migration pods.
-// Priority: Plan.Spec.ServiceAccount > Settings.Migration.ServiceAccount > "" (namespace default).
+// resolveServiceAccount resolves the ServiceAccount for conversion and
+// hook pods: the plan override, else the operator setting, else the
+// namespace default.
 func resolveServiceAccount(plan *api.Plan) string {
 	return cmp.Or(plan.Spec.ServiceAccount, Settings.ServiceAccount)
 }
@@ -2148,10 +2153,18 @@ func (r *KubeVirt) EnsureVM(vm *plan.VMStatus) error {
 		return liberr.Wrap(err)
 	}
 
+	migrationDoneUID := ""
+	if r.Migration != nil {
+		migrationDoneUID = string(r.Migration.UID)
+	}
 	for _, pvc := range pvcs {
 		ownerRefs := []meta.OwnerReference{vmOwnerReference(virtualMachine)}
 		pvcCopy := pvc.DeepCopy()
 		pvc.OwnerReferences = ownerRefs
+		if pvc.Labels == nil {
+			pvc.Labels = map[string]string{}
+		}
+		pvc.Labels[kMigrationDone] = migrationDoneUID
 		patch := client.MergeFrom(pvcCopy)
 		err = r.Destination.Patch(context.TODO(), pvc, patch)
 		if err != nil {
@@ -2290,7 +2303,11 @@ func (r *KubeVirt) PopulatorVolumes(vmRef ref.Ref) (pvcs []*core.PersistentVolum
 		return
 	}
 	annotations := ensurer.EnsurePVCAnnotations(nil)
-	if sa := resolveServiceAccount(r.Plan); sa != "" {
+	// The populator pod is disk-transfer machinery: it runs in the
+	// target namespace with the copied provider credentials mounted.
+	// Its identity stays operator-controlled (namespace default when
+	// unset) — never a plan-chosen service account.
+	if sa := Settings.ServiceAccount; sa != "" {
 		annotations[AnnPopulatorServiceAccount] = sa
 	}
 	err = r.createLunDisks(vmRef)
@@ -2800,7 +2817,8 @@ func (r *KubeVirt) createPodToBindPVCs(vm *plan.VMStatus, pvcNames []string) (er
 			},
 		},
 	}
-	if sa := resolveServiceAccount(r.Plan); sa != "" {
+	// Operator-configured service account; never a plan-chosen one.
+	if sa := Settings.ServiceAccount; sa != "" {
 		pod.Spec.ServiceAccountName = sa
 	}
 	convbuilder.SetKvmOnPodSpec(&pod.Spec, shouldRequestKVM(r.Plan.Provider.Source))
@@ -3352,7 +3370,9 @@ func (r *KubeVirt) dataVolumes(vm *plan.VMStatus, secret *core.Secret, configMap
 		annotations[planbase.AnnBindImmediate] = "true"
 	}
 
-	if sa := resolveServiceAccount(r.Plan); sa != "" {
+	// The CDI importer is controller machinery: operator-configured
+	// service account, never a plan-chosen one.
+	if sa := Settings.ServiceAccount; sa != "" {
 		annotations[AnnCDIPodServiceAccount] = sa
 	}
 
@@ -4227,8 +4247,13 @@ func (r *KubeVirt) podVolumeMounts(vmVolumes []cnv.Volume, vddkConfigmap *core.C
 	if vm.LUKS.Name != "" {
 		labels := r.vmLabels(vm.Ref)
 		labels[kLUKS] = "true"
+		// An empty LUKS namespace resolves to the plan namespace.
+		luksNS := vm.LUKS.Namespace
+		if luksNS == "" {
+			luksNS = r.Plan.Namespace
+		}
 		var secret *core.Secret
-		if secret, err = r.ensureSecret(vm.Ref, r.secretLUKS(vm.LUKS.Name, r.Plan.Namespace), labels); err != nil {
+		if secret, err = r.ensureSecret(vm.Ref, r.secretLUKS(vm.LUKS.Name, luksNS), labels); err != nil {
 			err = liberr.Wrap(err)
 			return
 		}
@@ -5296,12 +5321,12 @@ func (r *KubeVirt) destinationClientset() (*kubernetes.Clientset, error) {
 	}
 	var secret *core.Secret
 	if !r.Destination.Provider.IsHost() {
-		ref := r.Destination.Provider.Spec.Secret
 		secret = &core.Secret{}
-		if err := r.Get(context.TODO(), client.ObjectKey{
-			Namespace: ref.Namespace,
-			Name:      ref.Name,
-		}, secret); err != nil {
+		key, err := r.Destination.Provider.SecretKey()
+		if err != nil {
+			return nil, liberr.Wrap(err)
+		}
+		if err := r.Get(context.TODO(), key, secret); err != nil {
 			return nil, liberr.Wrap(err)
 		}
 	}
@@ -5467,7 +5492,8 @@ func (r *KubeVirt) buildHyperVWarmCopyPod(vm *plan.VMStatus) (*core.Pod, error) 
 	if scratchRequest != nil {
 		podSpec.Containers[0].Resources.Requests[core.ResourceEphemeralStorage] = *scratchRequest
 	}
-	if sa := resolveServiceAccount(r.Plan); sa != "" {
+	// Operator-configured service account; never a plan-chosen one.
+	if sa := Settings.ServiceAccount; sa != "" {
 		podSpec.ServiceAccountName = sa
 	}
 
@@ -5831,6 +5857,21 @@ func (r *KubeVirt) loadHosts() (hosts map[string]*api.Host, err error) {
 				err = pErr
 				return
 			}
+		}
+		// Ready can be stale (a cached status), so the binding is
+		// re-verified against the current state before staging credentials.
+		secret := &core.Secret{}
+		if r.Get(
+			context.TODO(),
+			client.ObjectKey{
+				Namespace: host.Spec.Secret.Namespace,
+				Name:      host.Spec.Secret.Name,
+			},
+			secret) != nil {
+			continue
+		}
+		if model.CheckHostBinding(host, r.Source.Provider, secret, m) != nil {
+			continue
 		}
 		ref.ID = m.ID
 		ref.Name = m.Name

@@ -1,0 +1,10 @@
+packages:
+  - qemu-img
+  - tar
+contentOrigin:
+  repofiles:
+    - ./redhat.repo
+context:
+  containerfile:
+    file: ../../build/nutanix-nfs-populator/Containerfile-downstream
+arches: [x86_64]

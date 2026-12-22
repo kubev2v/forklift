@@ -100,6 +100,17 @@ func (r *Builder) PodEnvironment(vmRef ref.Ref, sourceSecret *core.Secret) (env 
 			Value: "ova",
 		})
 
+	srcMACs := make([]string, len(vm.NICs))
+	for i, nic := range vm.NICs {
+		srcMACs[i] = nic.MAC
+	}
+	if remap, remapErr := planbase.MacRemapForPlan(r.Plan, r.Destination.Inventory, vm.ID, vm.ID, srcMACs); remapErr != nil {
+		err = remapErr
+		return
+	} else {
+		env = planbase.AppendMacRemapEnv(env, remap)
+	}
+
 	return
 }
 
@@ -242,6 +253,15 @@ func (r *Builder) mapNetworks(vm *model.VM, object *cnv.VirtualMachineSpec) (err
 		return
 	}
 
+	srcMACs := make([]string, len(vm.NICs))
+	for i, nic := range vm.NICs {
+		srcMACs[i] = nic.MAC
+	}
+	macRemap, err := planbase.MacRemapForPlan(r.Plan, r.Destination.Inventory, vm.ID, vm.ID, srcMACs)
+	if err != nil {
+		return
+	}
+
 	for _, entry := range resolved {
 		nic := entry.NIC
 		mapped := entry.Mapping
@@ -255,7 +275,9 @@ func (r *Builder) mapNetworks(vm *model.VM, object *cnv.VirtualMachineSpec) (err
 			Name:  networkName,
 			Model: Virtio,
 		}
-		if !hasUDN || settings.Settings.UdnSupportsMac {
+		if r.Plan.Spec.RegenerateNicMacAddress {
+			kInterface.MacAddress = planbase.RemappedMAC(nic.MAC, macRemap)
+		} else if !hasUDN || settings.Settings.UdnSupportsMac {
 			kInterface.MacAddress = nic.MAC
 		}
 		switch mapped.Destination.Type {
@@ -682,6 +704,10 @@ func (r *Builder) AdoptDownloadCookieSecretOwner(_ *cdi.DataVolume) error {
 }
 
 func (r *Builder) RefreshImportCredentials(_ *cdi.DataVolume) (bool, error) {
+	return false, nil
+}
+
+func (r *Builder) RefreshPopulatorCredentials(_ *core.PersistentVolumeClaim) (bool, error) {
 	return false, nil
 }
 

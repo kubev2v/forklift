@@ -73,6 +73,14 @@ var _ = ginkgo.Describe("cleanupOrphanedResources", func() {
 		}
 	}
 
+	// labelsWithMigrationDone returns the plan labels plus the migration-done
+	// label set at migration completion.
+	labelsWithMigrationDone := func() map[string]string {
+		l := labels()
+		l[kMigrationDone] = "migration-uid-123"
+		return l
+	}
+
 	ginkgo.Context("orphaned PVC deletion", func() {
 		ginkgo.It("should delete PVCs that have no VirtualMachine owner", func() {
 			pvc := &core.PersistentVolumeClaim{
@@ -113,6 +121,44 @@ var _ = ginkgo.Describe("cleanupOrphanedResources", func() {
 
 			gomega.Expect(objectExists(r.Client, types.NamespacedName{
 				Name: "vm-owned-pvc", Namespace: targetNS,
+			}, &core.PersistentVolumeClaim{})).To(gomega.BeTrue())
+		})
+
+		ginkgo.It("should skip PVCs labeled migration-done even if un-owned", func() {
+			pvc := &core.PersistentVolumeClaim{
+				ObjectMeta: meta.ObjectMeta{
+					Name:      "migrated-pvc",
+					Namespace: targetNS,
+					Labels:    labelsWithMigrationDone(),
+				},
+			}
+			r := newTestReconciler(pvc)
+
+			r.cleanupOrphanedResources(planName, planNamespace)
+
+			gomega.Expect(objectExists(r.Client, types.NamespacedName{
+				Name: "migrated-pvc", Namespace: targetNS,
+			}, &core.PersistentVolumeClaim{})).To(gomega.BeTrue())
+		})
+
+		ginkgo.It("should not touch PVCs of a different plan even if labeled migration-done", func() {
+			pvc := &core.PersistentVolumeClaim{
+				ObjectMeta: meta.ObjectMeta{
+					Name:      "other-plan-labeled-pvc",
+					Namespace: targetNS,
+					Labels: map[string]string{
+						kPlanName:      "other-plan",
+						kPlanNamespace: "other-ns",
+						kMigrationDone: "migration-uid-123",
+					},
+				},
+			}
+			r := newTestReconciler(pvc)
+
+			r.cleanupOrphanedResources(planName, planNamespace)
+
+			gomega.Expect(objectExists(r.Client, types.NamespacedName{
+				Name: "other-plan-labeled-pvc", Namespace: targetNS,
 			}, &core.PersistentVolumeClaim{})).To(gomega.BeTrue())
 		})
 	})
@@ -157,6 +203,23 @@ var _ = ginkgo.Describe("cleanupOrphanedResources", func() {
 
 			gomega.Expect(objectExists(r.Client, types.NamespacedName{
 				Name: "vm-owned-dv", Namespace: targetNS,
+			}, &cdi.DataVolume{})).To(gomega.BeTrue())
+		})
+
+		ginkgo.It("should skip DataVolumes labeled migration-done even if un-owned", func() {
+			dv := &cdi.DataVolume{
+				ObjectMeta: meta.ObjectMeta{
+					Name:      "migrated-dv",
+					Namespace: targetNS,
+					Labels:    labelsWithMigrationDone(),
+				},
+			}
+			r := newTestReconciler(dv)
+
+			r.cleanupOrphanedResources(planName, planNamespace)
+
+			gomega.Expect(objectExists(r.Client, types.NamespacedName{
+				Name: "migrated-dv", Namespace: targetNS,
 			}, &cdi.DataVolume{})).To(gomega.BeTrue())
 		})
 	})
@@ -416,6 +479,24 @@ var _ = ginkgo.Describe("hasVMOwner", func() {
 		ginkgo.Entry("returns false for nil owner list", nil, false),
 		ginkgo.Entry("returns false for empty owner list",
 			[]meta.OwnerReference{}, false),
+	)
+})
+
+var _ = ginkgo.Describe("hasMigrationDoneLabel", func() {
+	ginkgo.DescribeTable("label checks",
+		func(labels map[string]string, expected bool) {
+			gomega.Expect(hasMigrationDoneLabel(labels)).To(gomega.Equal(expected))
+		},
+		ginkgo.Entry("returns true when the label exists (value is the migration UID)",
+			map[string]string{kMigrationDone: "migration-uid-123"}, true),
+		ginkgo.Entry("returns true even with an empty value (presence is what matters)",
+			map[string]string{kMigrationDone: ""}, true),
+		ginkgo.Entry("returns true when set alongside plan labels",
+			map[string]string{kPlanName: "plan", kPlanNamespace: "ns", kMigrationDone: "migration-uid-123"}, true),
+		ginkgo.Entry("returns false when the label is absent",
+			map[string]string{kPlanName: "plan", kPlanNamespace: "ns"}, false),
+		ginkgo.Entry("returns false for nil labels", nil, false),
+		ginkgo.Entry("returns false for empty labels", map[string]string{}, false),
 	)
 })
 

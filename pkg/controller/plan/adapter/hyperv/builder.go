@@ -2,6 +2,7 @@ package hyperv
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"strconv"
@@ -16,6 +17,7 @@ import (
 	model "github.com/kubev2v/forklift/pkg/controller/provider/web/hyperv"
 	liberr "github.com/kubev2v/forklift/pkg/lib/error"
 	libitr "github.com/kubev2v/forklift/pkg/lib/itinerary"
+	"github.com/kubev2v/forklift/pkg/settings"
 	core "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/utils/ptr"
@@ -224,13 +226,37 @@ func (r *Builder) mapInput(object *cnv.VirtualMachineSpec) {
 	}
 }
 
+func (r *Builder) findInterfaceIps(vm *model.VM, nic hyperv.NIC) []string {
+	var interfaceIps []string
+	for _, gn := range vm.GuestNetworks {
+		if !strings.EqualFold(gn.MAC, nic.MAC) {
+			continue
+		}
+		if ip := net.ParseIP(gn.IP); ip != nil && ip.To4() != nil {
+			interfaceIps = append(interfaceIps, gn.IP)
+		}
+	}
+	return interfaceIps
+}
+
 func (r *Builder) mapNetworks(vm *model.VM, object *cnv.VirtualMachineSpec) error {
 	var kNetworks []cnv.Network
 	var kInterfaces []cnv.Interface
+	staticIpInterfaces := make(map[string][]string)
 
 	numNetworks := 0
+	hasUDN := r.Plan.DestinationHasUdnNetwork(r.Destination)
 	pool := planbase.NewNADPool()
 	nicKeys, pairsBySource, err := r.buildNICResolver(vm.NICs)
+	if err != nil {
+		return err
+	}
+
+	srcMACs := make([]string, len(vm.NICs))
+	for i, nic := range vm.NICs {
+		srcMACs[i] = nic.MAC
+	}
+	macRemap, err := planbase.MacRemapForPlan(r.Plan, r.Destination.Inventory, planbase.FirstNonEmpty(vm.UUID, vm.ID), vm.ID, srcMACs)
 	if err != nil {
 		return err
 	}
@@ -252,8 +278,12 @@ func (r *Builder) mapNetworks(vm *model.VM, object *cnv.VirtualMachineSpec) erro
 
 		kNetwork := cnv.Network{Name: networkName}
 		kInterface := cnv.Interface{
-			Name:       networkName,
-			MacAddress: nic.MAC,
+			Name: networkName,
+		}
+		if r.Plan.Spec.RegenerateNicMacAddress {
+			kInterface.MacAddress = planbase.RemappedMAC(nic.MAC, macRemap)
+		} else if !hasUDN || settings.Settings.UdnSupportsMac {
+			kInterface.MacAddress = nic.MAC
 		}
 
 		switch mapped.Destination.Type {
@@ -267,7 +297,19 @@ func (r *Builder) mapNetworks(vm *model.VM, object *cnv.VirtualMachineSpec) erro
 			fallthrough
 		default:
 			kNetwork.Pod = &cnv.PodNetwork{}
-			kInterface.Masquerade = &cnv.InterfaceMasquerade{}
+			if hasUDN {
+				kInterface.Binding = &cnv.PluginBinding{
+					Name: planbase.UdnL2bridge,
+				}
+				if r.Plan.Spec.PreserveStaticIPs {
+					ips := r.findInterfaceIps(vm, nic)
+					if len(ips) > 0 {
+						staticIpInterfaces[networkName] = ips
+					}
+				}
+			} else {
+				kInterface.Masquerade = &cnv.InterfaceMasquerade{}
+			}
 		}
 
 		kNetworks = append(kNetworks, kNetwork)
@@ -276,6 +318,18 @@ func (r *Builder) mapNetworks(vm *model.VM, object *cnv.VirtualMachineSpec) erro
 
 	object.Template.Spec.Networks = kNetworks
 	object.Template.Spec.Domain.Devices.Interfaces = kInterfaces
+
+	if settings.Settings.StaticUdnIpAddresses && hasUDN && r.Plan.Spec.PreserveStaticIPs && len(staticIpInterfaces) > 0 {
+		var staticIpInterfacesAnnotation []byte
+		staticIpInterfacesAnnotation, err = json.Marshal(staticIpInterfaces)
+		if err != nil {
+			return err
+		}
+		if object.Template.ObjectMeta.Annotations == nil {
+			object.Template.ObjectMeta.Annotations = make(map[string]string)
+		}
+		object.Template.ObjectMeta.Annotations[planbase.AnnStaticUdnIp] = string(staticIpInterfacesAnnotation)
+	}
 	return nil
 }
 
@@ -637,6 +691,12 @@ func (r *Builder) PodEnvironment(vmRef ref.Ref, sourceSecret *core.Secret) (env 
 			})
 		}
 	}
+	if remap, remapErr := planbase.MacRemapForPlan(r.Plan, r.Destination.Inventory, planbase.FirstNonEmpty(vm.UUID, vm.ID), vm.ID, macs); remapErr != nil {
+		err = remapErr
+		return
+	} else {
+		env = planbase.AppendMacRemapEnv(env, remap)
+	}
 
 	if vm.Firmware == UEFI {
 		env = append(env, core.EnvVar{Name: "V2V_firmware", Value: "uefi"})
@@ -796,6 +856,10 @@ func (r *Builder) AdoptDownloadCookieSecretOwner(_ *cdi.DataVolume) error {
 }
 
 func (r *Builder) RefreshImportCredentials(_ *cdi.DataVolume) (bool, error) {
+	return false, nil
+}
+
+func (r *Builder) RefreshPopulatorCredentials(_ *core.PersistentVolumeClaim) (bool, error) {
 	return false, nil
 }
 

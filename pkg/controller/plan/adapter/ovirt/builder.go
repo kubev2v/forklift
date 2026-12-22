@@ -176,7 +176,26 @@ func (r *Builder) fetchOVirtCACert() (cert []byte, err error) {
 	return certPEM, nil
 }
 
-func (r *Builder) PodEnvironment(_ ref.Ref, _ *core.Secret) (env []core.EnvVar, err error) {
+func (r *Builder) PodEnvironment(vmRef ref.Ref, _ *core.Secret) (env []core.EnvVar, err error) {
+	if r.Plan == nil || !r.Plan.Spec.RegenerateNicMacAddress {
+		return
+	}
+	vm := &model.Workload{}
+	err = r.Source.Inventory.Find(vm, vmRef)
+	if err != nil {
+		err = liberr.Wrap(err, "vm", vmRef.String())
+		return
+	}
+	srcMACs := make([]string, len(vm.NICs))
+	for i, nic := range vm.NICs {
+		srcMACs[i] = nic.MAC
+	}
+	remap, remapErr := planbase.MacRemapForPlan(r.Plan, r.Destination.Inventory, vm.ID, vm.ID, srcMACs)
+	if remapErr != nil {
+		err = remapErr
+		return
+	}
+	env = planbase.AppendMacRemapEnv(env, remap)
 	return
 }
 
@@ -293,7 +312,7 @@ func (r *Builder) VirtualMachine(vmRef ref.Ref, object *cnv.VirtualMachineSpec, 
 	if err != nil {
 		return
 	}
-	r.mapCloudInit(vm, object)
+	err = r.mapCloudInit(vm, object)
 
 	return
 }
@@ -311,6 +330,15 @@ func (r *Builder) mapNetworks(vm *model.Workload, object *cnv.VirtualMachineSpec
 		return
 	}
 
+	srcMACs := make([]string, len(vm.NICs))
+	for i, nic := range vm.NICs {
+		srcMACs[i] = nic.MAC
+	}
+	macRemap, err := planbase.MacRemapForPlan(r.Plan, r.Destination.Inventory, vm.ID, vm.ID, srcMACs)
+	if err != nil {
+		return
+	}
+
 	for _, entry := range resolved {
 		nic := entry.NIC
 		mapped := entry.Mapping
@@ -325,7 +353,9 @@ func (r *Builder) mapNetworks(vm *model.Workload, object *cnv.VirtualMachineSpec
 			Model: nic.Interface,
 		}
 
-		if !hasUDN || settings.Settings.UdnSupportsMac {
+		if r.Plan.Spec.RegenerateNicMacAddress {
+			kInterface.MacAddress = planbase.RemappedMAC(nic.MAC, macRemap)
+		} else if !hasUDN || settings.Settings.UdnSupportsMac {
 			kInterface.MacAddress = nic.MAC
 		}
 
@@ -360,18 +390,34 @@ func (r *Builder) mapNetworks(vm *model.Workload, object *cnv.VirtualMachineSpec
 
 // mapCloudInit injects a cloud-init volume that pins HWADDR/udev rules for
 // each NIC when preserveStaticIPs is enabled.
-func (r *Builder) mapCloudInit(vm *model.Workload, object *cnv.VirtualMachineSpec) {
+func (r *Builder) mapCloudInit(vm *model.Workload, object *cnv.VirtualMachineSpec) (err error) {
 	if !r.Plan.Spec.PreserveStaticIPs || len(vm.NICs) == 0 {
 		return
 	}
-	// NIC pinning relies on the source MAC being preserved on the destination.
-	// When UDN is active and doesn't support MAC passthrough, the destination
-	// gets a new MAC and our source-MAC-based rules would be wrong.
+	// NIC pinning relies on a known destination MAC. When UDN is active and
+	// doesn't support MAC passthrough (and we are not regenerating), the
+	// destination gets a new MAC and source-MAC-based rules would be wrong.
 	hasUDN := r.Plan.DestinationHasUdnNetwork(r.Destination)
-	if hasUDN && !settings.Settings.UdnSupportsMac {
+	if hasUDN && !settings.Settings.UdnSupportsMac && !r.Plan.Spec.RegenerateNicMacAddress {
 		return
 	}
-	userData := BuildNICPinningUserData(vm.NICs)
+	nics := vm.NICs
+	srcMACs := make([]string, len(vm.NICs))
+	for i, nic := range vm.NICs {
+		srcMACs[i] = nic.MAC
+	}
+	remap, err := planbase.MacRemapForPlan(r.Plan, r.Destination.Inventory, vm.ID, vm.ID, srcMACs)
+	if err != nil {
+		return
+	}
+	if len(remap) > 0 {
+		nics = make([]model.XNIC, len(vm.NICs))
+		copy(nics, vm.NICs)
+		for i := range nics {
+			nics[i].MAC = planbase.RemappedMAC(nics[i].MAC, remap)
+		}
+	}
+	userData := BuildNICPinningUserData(nics)
 	if userData == "" {
 		return
 	}
@@ -396,6 +442,7 @@ func (r *Builder) mapCloudInit(vm *model.Workload, object *cnv.VirtualMachineSpe
 			},
 		},
 	})
+	return
 }
 
 var validMAC = regexp.MustCompile(`^([0-9a-f]{2}:){5}[0-9a-f]{2}$`)
@@ -454,7 +501,8 @@ func BuildNICPinningUserData(nics []model.XNIC) string {
 
 		cmds = append(cmds, fmt.Sprintf(
 			"|\n    for f in $(grep -rl 'IPADDR=%s$' /etc/sysconfig/network-scripts/ifcfg-* 2>/dev/null); do\n"+
-				"      grep -qi HWADDR \"$f\" || echo 'HWADDR=%s' >> \"$f\"\n"+
+				"      sed -i '/^HWADDR=/Id' \"$f\"\n"+
+				"      echo 'HWADDR=%s' >> \"$f\"\n"+
 				"      sed -i '/^DEVICE=/d' \"$f\"\n"+
 				"    done",
 			p.ip, p.mac))
@@ -1200,6 +1248,10 @@ func (r *Builder) AdoptDownloadCookieSecretOwner(_ *cdi.DataVolume) error {
 }
 
 func (r *Builder) RefreshImportCredentials(_ *cdi.DataVolume) (bool, error) {
+	return false, nil
+}
+
+func (r *Builder) RefreshPopulatorCredentials(_ *core.PersistentVolumeClaim) (bool, error) {
 	return false, nil
 }
 

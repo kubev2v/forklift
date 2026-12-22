@@ -52,6 +52,67 @@ func (b *Builder) BuildVirtV2vPod(vm *plan.VMStatus, volumes []core.Volume, volu
 	return
 }
 
+// validateExtraInitContainers rejects extra init containers that set
+// lifecycle.stopSignal. StopSignal requires a pod with a non-empty
+// .spec.os.name, and setting spec.os.name would constrain scheduling of
+// conversion pods, so forklift does not support stopSignal in conversion
+// pods. The caller (API server) would otherwise fail pod creation with a
+// less actionable message.
+func validateExtraInitContainers(containers []core.Container) error {
+	for i := range containers {
+		lifecycle := containers[i].Lifecycle
+		if lifecycle == nil || lifecycle.StopSignal == nil {
+			continue
+		}
+		return fmt.Errorf(
+			"extraInitContainers[%d] (name %q) sets lifecycle.stopSignal, which requires a pod with .spec.os.name set; forklift does not support stopSignal in conversion pods",
+			i,
+			containers[i].Name)
+	}
+	return nil
+}
+
+// streamingSidecar builds the init container that exposes the disk-streaming
+// payload (VDDK library and/or nbdkit plugins) through /opt of the shared
+// scratch volume: both the VDDK image and the go-nfc image copy their
+// payload there at startup.
+func streamingSidecar(name, image string) core.Container {
+	allowPrivilegeEscalation := false
+	return core.Container{
+		Name:            name,
+		Image:           image,
+		ImagePullPolicy: core.PullIfNotPresent,
+		VolumeMounts: []core.VolumeMount{
+			{Name: convctx.VddkVolumeName, MountPath: "/opt"},
+		},
+		Resources: core.ResourceRequirements{
+			Requests: core.ResourceList{
+				core.ResourceCPU:    resource.MustParse("100m"),
+				core.ResourceMemory: resource.MustParse("150Mi"),
+			},
+			Limits: core.ResourceList{
+				core.ResourceCPU:    resource.MustParse("1000m"),
+				core.ResourceMemory: resource.MustParse("500Mi"),
+			},
+		},
+		SecurityContext: &core.SecurityContext{
+			AllowPrivilegeEscalation: &allowPrivilegeEscalation,
+			Capabilities:             &core.Capabilities{Drop: []core.Capability{"ALL"}},
+		},
+	}
+}
+
+// nfcPluginOverlayMount overlays the nbdkit-nfc plugin copied by the sidecar
+// image into the scratch volume on the nbdkit plugin path, without replacing
+// the image's built-in plugin directory.
+func nfcPluginOverlayMount() core.VolumeMount {
+	return core.VolumeMount{
+		Name:      convctx.VddkVolumeName,
+		MountPath: nbdkitNfcPluginMountPath,
+		SubPath:   nbdkitNfcPluginSubPath,
+	}
+}
+
 // GetVirtV2vPodSpec builds the barebones pod spec.
 func (b *Builder) GetVirtV2vPodSpec(vm *plan.VMStatus, volumes []core.Volume, volumeMounts []core.VolumeMount, volumeDevices []core.VolumeDevice, v2vSecret *core.Secret, inPlace bool) (pod *core.Pod, environment []core.EnvVar, err error) {
 	cfg := &b.Config
@@ -63,6 +124,13 @@ func (b *Builder) GetVirtV2vPodSpec(vm *plan.VMStatus, volumes []core.Volume, vo
 
 	if v2vSecret == nil || v2vSecret.Name == "" {
 		err = fmt.Errorf("v2vSecret must be a non-nil secret with a non-empty name")
+		return
+	}
+	// Policy: reject lifecycle.stopSignal in extra init containers instead of
+	// silently setting pod spec.os.name. stopSignal requires a non-empty
+	// spec.os.name, and the OS value affects node scheduling, so conversion
+	// pods must opt out explicitly rather than inherit a surprising OS.
+	if err = validateExtraInitContainers(cfg.ExtraInitContainers); err != nil {
 		return
 	}
 	volumes = append(volumes, core.Volume{
@@ -111,36 +179,13 @@ func (b *Builder) GetVirtV2vPodSpec(vm *plan.VMStatus, volumes []core.Volume, vo
 	}
 
 	initContainers := append([]core.Container(nil), cfg.ExtraInitContainers...)
+	// The vddkImage setting carries either a VDDK image or the go-nfc image
+	// (resolved with the GO_NFC_IMAGE fallback); the payload copied into /opt
+	// is detected at runtime. Without any streaming image the pod falls back
+	// to the legacy libvirt https transport and streams without a sidecar.
 	if cfg.VDDKImage != "" {
-		initContainers = append(initContainers, core.Container{
-			Name:            "vddk-side-car",
-			Image:           cfg.VDDKImage,
-			ImagePullPolicy: core.PullIfNotPresent,
-			VolumeMounts: []core.VolumeMount{
-				{Name: convctx.VddkVolumeName, MountPath: "/opt"},
-			},
-			Resources: core.ResourceRequirements{
-				Requests: core.ResourceList{
-					core.ResourceCPU:    resource.MustParse("100m"),
-					core.ResourceMemory: resource.MustParse("150Mi"),
-				},
-				Limits: core.ResourceList{
-					core.ResourceCPU:    resource.MustParse("1000m"),
-					core.ResourceMemory: resource.MustParse("500Mi"),
-				},
-			},
-			SecurityContext: &core.SecurityContext{
-				AllowPrivilegeEscalation: &allowPrivilegeEscalation,
-				Capabilities:             &core.Capabilities{Drop: []core.Capability{"ALL"}},
-			},
-		})
-		// Sidecar images such as go-nfc copy /opt/nbdkit-nfc-plugin.so; overlay that file
-		// on the nbdkit plugin path without replacing the image's built-in plugin directory.
-		volumeMounts = append(volumeMounts, core.VolumeMount{
-			Name:      convctx.VddkVolumeName,
-			MountPath: nbdkitNfcPluginMountPath,
-			SubPath:   nbdkitNfcPluginSubPath,
-		})
+		initContainers = append(initContainers, streamingSidecar("vddk-side-car", cfg.VDDKImage))
+		volumeMounts = append(volumeMounts, nfcPluginOverlayMount())
 	}
 
 	annotations := map[string]string{}
@@ -270,8 +315,10 @@ func (b *Builder) GetDeepInspectionPodSpec(volumes []core.Volume, volumeMounts [
 			break
 		}
 	}
+	// Deep inspection has no https legacy fallback: it requires a streaming
+	// image (VDDK or go-nfc, resolved through the vddkImage setting).
 	if cfg.VDDKImage == "" && !isHyperV && !useNbd {
-		return nil, fmt.Errorf("VDDK image is required for deep inspection but is not set (Conversion spec.vddkImage or VDDK_IMAGE)")
+		return nil, fmt.Errorf("a disk streaming image is required for deep inspection but none is set (Conversion spec.vddkImage, VDDK_IMAGE or GO_NFC_IMAGE)")
 	}
 
 	runAsUser := int64(1001)
@@ -291,29 +338,11 @@ func (b *Builder) GetDeepInspectionPodSpec(volumes []core.Volume, volumeMounts [
 	}
 
 	var initContainers []core.Container
-	if cfg.VDDKImage != "" && !isHyperV && !useNbd {
-		initContainers = append(initContainers, core.Container{
-			Name:            "vddk-side-car",
-			Image:           cfg.VDDKImage,
-			ImagePullPolicy: core.PullIfNotPresent,
-			VolumeMounts: []core.VolumeMount{
-				{Name: convctx.VddkVolumeName, MountPath: "/opt"},
-			},
-			Resources: core.ResourceRequirements{
-				Requests: core.ResourceList{
-					core.ResourceCPU:    resource.MustParse("100m"),
-					core.ResourceMemory: resource.MustParse("150Mi"),
-				},
-				Limits: core.ResourceList{
-					core.ResourceCPU:    resource.MustParse("1000m"),
-					core.ResourceMemory: resource.MustParse("500Mi"),
-				},
-			},
-			SecurityContext: &core.SecurityContext{
-				AllowPrivilegeEscalation: &allowPrivilegeEscalation,
-				Capabilities:             &core.Capabilities{Drop: []core.Capability{"ALL"}},
-			},
-		})
+	if !isHyperV && !useNbd && cfg.VDDKImage != "" {
+		// Single streaming sidecar: the image carries either the VDDK
+		// library or the nbdkit NFC plugin; the payload is detected at
+		// runtime by the deep inspection tooling.
+		initContainers = append(initContainers, streamingSidecar("vddk-side-car", cfg.VDDKImage))
 	}
 
 	if secret != nil && secret.Name != "" {
@@ -485,6 +514,13 @@ func (b *Builder) BuildV2vPodEnvironment(env []core.EnvVar, vm *plan.VMStatus) (
 				Value: "true",
 			})
 	}
+	if b.Config.Fstrim {
+		env = append(env,
+			core.EnvVar{
+				Name:  "V2V_fstrim",
+				Value: "true",
+			})
+	}
 	if settings.Settings.XfsRepairIgnore {
 		env = append(env,
 			core.EnvVar{
@@ -534,10 +570,10 @@ func (b *Builder) appendDiskEncryptionEnv(env []core.EnvVar) []core.EnvVar {
 }
 
 // NetAppShiftDiskPermsInitContainer returns an init container that runs as root,
-// moves visible directories into .ntaptrash for ONTAP async delete, stages
-// visible files in shift_temp_dir and moves that directory into .ntaptrash,
-// and sets ownership/permissions on NetApp Shift-migrated disk images so that
-// virt-v2v can access them as the QEMU user. Hidden names are left in place.
+// stages visible entries in shift_temp_dir, moves that directory into .ntaptrash
+// for ONTAP async delete, and sets ownership/permissions on NetApp Shift-migrated
+// disk images so that virt-v2v can access them as the QEMU user. Hidden names
+// are left in place.
 func NetAppShiftDiskPermsInitContainer(mounts []core.VolumeMount, image string) core.Container {
 	script := fmt.Sprintf(`
 set -e
@@ -550,11 +586,7 @@ for m in /mnt/disks/disk*; do
       case "$entry" in
         .*|disk.img|shift_temp_dir) continue ;;
       esac
-      if [ -d "$entry" ]; then
-        mv "$entry" .ntaptrash
-      else
-        mv "$entry" "shift_temp_dir/$entry"
-      fi
+      mv "$entry" shift_temp_dir/
     done
     mv shift_temp_dir .ntaptrash
     chown %d:%d disk.img

@@ -25,6 +25,8 @@ relatedImages:
     image: ${OPENSTACK_POPULATOR_IMAGE}
   - name: nutanix_nfs_populator
     image: ${NUTANIX_NFS_POPULATOR_IMAGE}
+  - name: nutanix_http_populator
+    image: ${NUTANIX_HTTP_POPULATOR_IMAGE}
   - name: ui_plugin
     image: ${UI_PLUGIN_IMAGE}
   - name: ova_provider_server
@@ -39,5 +41,5 @@ relatedImages:
     image: ${CLI_DOWNLOAD_IMAGE}
   - name: copy_appliance_template_builder
     image: ${COPY_APPLIANCE_TEMPLATE_BUILDER_IMAGE}
-  - name: copy_appliance_container
-    image: ${NBD_CONTAINER_IMAGE}
+  - name: go_nfc
+    image: ${GO_NFC_IMAGE}

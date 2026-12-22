@@ -149,6 +149,24 @@ $ns"
     fi
 done
 
+# --- Delete admission webhooks first ---
+# forklift-api webhooks use failurePolicy=Fail; delete the configurations
+# before touching CRs so teardown doesn't wedge on a missing api-server.
+header "Deleting Forklift admission webhook configurations"
+
+# Select only Forklift-owned configurations: their webhooks are registered
+# under the forklift.konveyor.io API group (e.g. plans.forklift.konveyor).
+for kind in validatingwebhookconfigurations mutatingwebhookconfigurations; do
+    while IFS= read -r wc; do
+        [[ -n "$wc" ]] || continue
+        echo "  $kind/$wc"
+        found
+        # --ignore-not-found: config may be gone already (race with delete).
+        run_or_dry "$KUBECTL delete '$kind/$wc' --timeout=30s --ignore-not-found=true"
+        cleaned
+    done < <($KUBECTL get "$kind" -o jsonpath='{range .items[*]}{.metadata.name}{" "}{range .webhooks[*]}{.name}{" "}{end}{"\n"}{end}' 2>/dev/null | awk '{ name=$1; $1=""; if ($0 ~ /\.forklift\.konveyor([[:space:]]|$)/) print name }')
+done
+
 # --- Clear finalizers on Forklift CRs ---
 header "Clearing finalizers on Forklift custom resources"
 

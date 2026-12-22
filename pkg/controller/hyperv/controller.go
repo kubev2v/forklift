@@ -31,7 +31,7 @@ func Add(mgr manager.Manager) error {
 	reconciler := &Reconciler{
 		Reconciler: base.Reconciler{
 			Client:        mgr.GetClient(),
-			EventRecorder: mgr.GetEventRecorderFor(Name),
+			EventRecorder: mgr.GetEventRecorder(Name),
 			Log:           log,
 		},
 	}
@@ -164,14 +164,13 @@ func (r *Reconciler) Deploy(ctx context.Context, hyperv *api.HyperVProviderServe
 
 	// Get the provider secret
 	secret := &v1.Secret{}
-	err = r.Get(
-		ctx,
-		types.NamespacedName{
-			Namespace: provider.Spec.Secret.Namespace,
-			Name:      provider.Spec.Secret.Name,
-		},
-		secret,
-	)
+	key, err := provider.SecretKey()
+	if err != nil {
+		log.Error(err, "Failed to get provider secret.")
+		err = liberr.Wrap(err)
+		return
+	}
+	err = r.Get(ctx, key, secret)
 	if err != nil {
 		log.Error(err, "Failed to get provider secret.")
 		err = liberr.Wrap(err)

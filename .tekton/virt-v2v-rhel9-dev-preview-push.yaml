@@ -30,7 +30,7 @@ spec:
   - name: build-source-image
     value: "true"
   - name: prefetch-input
-    value: '[{"type": "rpm", "path": ".konflux/virt-v2v-rhel9/appliance"}, {"type": "rpm", "path": ".konflux/virt-v2v-rhel9/runtime"}, {"type": "rpm", "path": ".konflux/virt-v2v-rhel9/winlegacyiso"}, {"type": "rpm", "path": ".konflux/virt-v2v-rhel9/builder"}]'
+    value: '[{"type": "rpm", "path": ".konflux/virt-v2v-rhel9/runtime"}, {"type": "rpm", "path": ".konflux/virt-v2v-rhel9/winlegacyiso"}, {"type": "rpm", "path": ".konflux/virt-v2v-rhel9/builder"}, {"type": "rpm", "path": ".konflux/virt-v2v-rhel9/rhel9kernel"}]'
   - name: build-args-file
     value: build/release.conf
   - name: build-args
@@ -269,7 +269,7 @@ spec:
         - name: name
           value: buildah-oci-ta
         - name: bundle
-          value: quay.io/konflux-ci/tekton-catalog/task-buildah-oci-ta:0.16.0@sha256:fa3fa7d988c5fda47becc41f940056e25e94713462ca2dbcc04f70f7ef5ca0ff
+          value: quay.io/konflux-ci/tekton-catalog/task-buildah-oci-ta:0.16.1@sha256:d1b574dddd0e435d2588ceb7f66bd3b2b6f72c5a32c4b9ed85afdbaa45de413e
         - name: kind
           value: task
         resolver: bundles

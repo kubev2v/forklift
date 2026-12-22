@@ -15,9 +15,11 @@ import (
 	vspheremodel "github.com/kubev2v/forklift/pkg/controller/provider/model/vsphere"
 	"github.com/kubev2v/forklift/pkg/controller/provider/web"
 	"github.com/kubev2v/forklift/pkg/controller/provider/web/vsphere"
+	"github.com/kubev2v/forklift/pkg/controller/validation"
 	libcnd "github.com/kubev2v/forklift/pkg/lib/condition"
 	liberr "github.com/kubev2v/forklift/pkg/lib/error"
 	"github.com/kubev2v/forklift/pkg/lib/logging"
+	"github.com/kubev2v/forklift/pkg/settings"
 	ginkgo "github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 	core "k8s.io/api/core/v1"
@@ -63,6 +65,21 @@ var _ = ginkgo.Describe("Plan Validations", func() {
 		}
 		fakeClientSet = fake.NewSimpleClientset()
 	})
+
+	ginkgo.DescribeTable("datacenter requirement for an unscoped vSphere source", func(vddk string, blocked bool) {
+		previous := *Settings
+		ginkgo.DeferCleanup(func() { *Settings = previous })
+		Settings.Features.CopyAppliance = true
+		Settings.VddkImage = vddk
+		plan := &api.Plan{}
+		plan.Provider.Source = &api.Provider{Spec: api.ProviderSpec{Type: ptr.To(api.VSphere)}}
+		err := reconciler.validateCopyAppliance(&plancontext.Context{Plan: plan})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(plan.Status.HasCondition(validation.SourceProviderNotValid)).To(gomega.Equal(blocked))
+	},
+		ginkgo.Entry("blocks copy appliance migration", "", true),
+		ginkgo.Entry("permits VDDK migration", "vddk-image", false),
+	)
 
 	ginkgo.Describe("validateOCPVersion", func() {
 		ginkgo.DescribeTable("should validate OpenShift version correctly",
@@ -1287,12 +1304,12 @@ var _ = ginkgo.Describe("Template Validation", func() {
 			Settings.ServiceAccount = savedGlobalSA
 		})
 
-		ginkgo.It("should set plan SA on the VDDK validation job", func() {
+		ginkgo.It("should ignore the plan SA and use the global SA", func() {
 			p := newPlanWithVddkProvider()
 			p.Spec.ServiceAccount = "plan-sa"
-			Settings.ServiceAccount = ""
+			Settings.ServiceAccount = "global-sa"
 			job := createVddkCheckJob(p)
-			gomega.Expect(job.Spec.Template.Spec.ServiceAccountName).To(gomega.Equal("plan-sa"))
+			gomega.Expect(job.Spec.Template.Spec.ServiceAccountName).To(gomega.Equal("global-sa"))
 		})
 
 		ginkgo.It("should fall back to global SA when plan SA is empty", func() {
@@ -1311,12 +1328,12 @@ var _ = ginkgo.Describe("Template Validation", func() {
 			gomega.Expect(job.Spec.Template.Spec.ServiceAccountName).To(gomega.BeEmpty())
 		})
 
-		ginkgo.It("should prefer plan SA over global SA", func() {
+		ginkgo.It("should leave the namespace default SA in place when only the plan SA is set", func() {
 			p := newPlanWithVddkProvider()
 			p.Spec.ServiceAccount = "plan-sa"
-			Settings.ServiceAccount = "global-sa"
+			Settings.ServiceAccount = ""
 			job := createVddkCheckJob(p)
-			gomega.Expect(job.Spec.Template.Spec.ServiceAccountName).To(gomega.Equal("plan-sa"))
+			gomega.Expect(job.Spec.Template.Spec.ServiceAccountName).To(gomega.BeEmpty())
 		})
 	})
 
@@ -1364,14 +1381,14 @@ var _ = ginkgo.Describe("Template Validation", func() {
 			gomega.Expect(validatorContainer.Image).To(gomega.Equal(globalImage))
 		})
 
-		ginkgo.It("should use per-plan virt-v2v image when set", func() {
+		ginkgo.It("should always use the global virt-v2v image and ignore the plan override", func() {
 			perPlanImage := "quay.io/kubev2v/forklift-virt-v2v:custom-build"
 			p := newPlanWithVddkProvider()
 			p.Spec.VirtV2vImage = perPlanImage
 			job := createVddkCheckJob(p)
 
 			validatorContainer := job.Spec.Template.Spec.Containers[0]
-			gomega.Expect(validatorContainer.Image).To(gomega.Equal(perPlanImage))
+			gomega.Expect(validatorContainer.Image).To(gomega.Equal(globalImage))
 		})
 
 		ginkgo.It("should fall back to global image when plan override is empty string", func() {
@@ -1622,89 +1639,6 @@ var _ = ginkgo.Describe("aggregateWarningConcerns", func() {
 	})
 })
 
-var _ = ginkgo.Describe("validateVirtV2vImage", func() {
-	var reconciler *Reconciler
-
-	ginkgo.BeforeEach(func() {
-		reconciler = &Reconciler{
-			base.Reconciler{},
-			nil,
-		}
-	})
-
-	ginkgo.It("should not set condition when VirtV2vImage is empty", func() {
-		plan := &api.Plan{}
-		plan.Spec.VirtV2vImage = ""
-		err := reconciler.validateVirtV2vImage(plan)
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(plan.Status.HasCondition(VirtV2vImageNotValid)).To(gomega.BeFalse())
-	})
-
-	ginkgo.It("should not set condition for a valid fully-qualified image", func() {
-		plan := &api.Plan{}
-		plan.Spec.VirtV2vImage = "quay.io/kubev2v/forklift-virt-v2v:latest"
-		err := reconciler.validateVirtV2vImage(plan)
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(plan.Status.HasCondition(VirtV2vImageNotValid)).To(gomega.BeFalse())
-	})
-
-	ginkgo.It("should not set condition for image with tag and registry port", func() {
-		plan := &api.Plan{}
-		plan.Spec.VirtV2vImage = "registry.example.com:5000/myorg/myimage:v1.2.3"
-		err := reconciler.validateVirtV2vImage(plan)
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(plan.Status.HasCondition(VirtV2vImageNotValid)).To(gomega.BeFalse())
-	})
-
-	ginkgo.It("should set condition for a bare name like 'test'", func() {
-		plan := &api.Plan{}
-		plan.Spec.VirtV2vImage = "test"
-		err := reconciler.validateVirtV2vImage(plan)
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(plan.Status.HasCondition(VirtV2vImageNotValid)).To(gomega.BeTrue())
-	})
-
-	ginkgo.It("should set condition for an invalid reference with spaces", func() {
-		plan := &api.Plan{}
-		plan.Spec.VirtV2vImage = "invalid image name"
-		err := reconciler.validateVirtV2vImage(plan)
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(plan.Status.HasCondition(VirtV2vImageNotValid)).To(gomega.BeTrue())
-	})
-
-	ginkgo.It("should set condition for a bare name with tag", func() {
-		plan := &api.Plan{}
-		plan.Spec.VirtV2vImage = "myimage:latest"
-		err := reconciler.validateVirtV2vImage(plan)
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(plan.Status.HasCondition(VirtV2vImageNotValid)).To(gomega.BeTrue())
-	})
-
-	ginkgo.It("should not set condition for org/image format", func() {
-		plan := &api.Plan{}
-		plan.Spec.VirtV2vImage = "kubev2v/forklift-virt-v2v:custom"
-		err := reconciler.validateVirtV2vImage(plan)
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(plan.Status.HasCondition(VirtV2vImageNotValid)).To(gomega.BeFalse())
-	})
-
-	ginkgo.It("should not set condition for image with double underscore separator", func() {
-		plan := &api.Plan{}
-		plan.Spec.VirtV2vImage = "quay.io/my__org/image:tag"
-		err := reconciler.validateVirtV2vImage(plan)
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(plan.Status.HasCondition(VirtV2vImageNotValid)).To(gomega.BeFalse())
-	})
-
-	ginkgo.It("should not set condition for image with multiple dashes in path", func() {
-		plan := &api.Plan{}
-		plan.Spec.VirtV2vImage = "quay.io/my---image/repo:tag"
-		err := reconciler.validateVirtV2vImage(plan)
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(plan.Status.HasCondition(VirtV2vImageNotValid)).To(gomega.BeFalse())
-	})
-})
-
 var _ = ginkgo.Describe("checkConversionResumable", func() {
 	var reconciler *Reconciler
 
@@ -1933,5 +1867,106 @@ var _ = ginkgo.Describe("hasNfsOffloadDiskNotNFS", func() {
 			vmOnDatastore("ds-vmfs"), storageMapWith("ds-vmfs", nil), inventoryWith(vmfsDS))
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(label).To(gomega.BeEmpty())
+	})
+})
+
+var _ = ginkgo.Describe("validateRegenerateNicMac", func() {
+	udnNS := func(name string) *core.Namespace {
+		return &core.Namespace{
+			ObjectMeta: meta.ObjectMeta{
+				Name:   name,
+				Labels: map[string]string{"k8s.ovn.org/primary-user-defined-network": ""},
+			},
+		}
+	}
+	udnNAD := func(ns string) *k8snet.NetworkAttachmentDefinition {
+		return &k8snet.NetworkAttachmentDefinition{
+			ObjectMeta: meta.ObjectMeta{
+				Name:      "primary-udn",
+				Namespace: ns,
+				Labels:    map[string]string{"k8s.ovn.org/user-defined-network": ""},
+			},
+		}
+	}
+
+	ginkgo.It("blocks unsupported UDN when regenerate is enabled", func() {
+		orig := settings.Settings.UdnSupportsMac
+		settings.Settings.UdnSupportsMac = false
+		defer func() { settings.Settings.UdnSupportsMac = orig }()
+
+		ns := udnNS("udn-target")
+		plan := &api.Plan{Spec: api.PlanSpec{RegenerateNicMacAddress: true, TargetNamespace: ns.Name}}
+		r := createFakeReconciler(ns, udnNAD(ns.Name))
+		err := r.validateRegenerateNicMacUdn(plan)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(plan.Status.HasCondition(RegenerateNicMacUnsupportedUdn)).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("allows regenerate on UDN when UdnSupportsMac is true", func() {
+		orig := settings.Settings.UdnSupportsMac
+		settings.Settings.UdnSupportsMac = true
+		defer func() { settings.Settings.UdnSupportsMac = orig }()
+
+		ns := udnNS("udn-target-ok")
+		plan := &api.Plan{Spec: api.PlanSpec{RegenerateNicMacAddress: true, TargetNamespace: ns.Name}}
+		r := createFakeReconciler(ns, udnNAD(ns.Name))
+		err := r.validateRegenerateNicMacUdn(plan)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(plan.Status.HasCondition(RegenerateNicMacUnsupportedUdn)).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("allows regenerate on non-UDN namespaces", func() {
+		orig := settings.Settings.UdnSupportsMac
+		settings.Settings.UdnSupportsMac = false
+		defer func() { settings.Settings.UdnSupportsMac = orig }()
+
+		ns := &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: "plain-ns"}}
+		plan := &api.Plan{Spec: api.PlanSpec{RegenerateNicMacAddress: true, TargetNamespace: ns.Name}}
+		r := createFakeReconciler(ns)
+		err := r.validateRegenerateNicMacUdn(plan)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(plan.Status.HasCondition(RegenerateNicMacUnsupportedUdn)).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("skips UDN check when regenerate is disabled", func() {
+		orig := settings.Settings.UdnSupportsMac
+		settings.Settings.UdnSupportsMac = false
+		defer func() { settings.Settings.UdnSupportsMac = orig }()
+
+		ns := udnNS("udn-ignored")
+		plan := &api.Plan{Spec: api.PlanSpec{RegenerateNicMacAddress: false, TargetNamespace: ns.Name}}
+		r := createFakeReconciler(ns, udnNAD(ns.Name))
+		err := r.validateRegenerateNicMacUdn(plan)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(plan.Status.HasCondition(RegenerateNicMacUnsupportedUdn)).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("propagates namespace lookup failures", func() {
+		orig := settings.Settings.UdnSupportsMac
+		settings.Settings.UdnSupportsMac = false
+		defer func() { settings.Settings.UdnSupportsMac = orig }()
+
+		plan := &api.Plan{Spec: api.PlanSpec{RegenerateNicMacAddress: true, TargetNamespace: "missing-ns"}}
+		r := createFakeReconciler()
+		err := r.validateRegenerateNicMacUdn(plan)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+
+	ginkgo.It("blocks EC2 source provider", func() {
+		ec2 := api.EC2
+		plan := &api.Plan{Spec: api.PlanSpec{RegenerateNicMacAddress: true}}
+		plan.Provider.Source = &api.Provider{Spec: api.ProviderSpec{Type: &ec2}}
+		r := createFakeReconciler()
+		r.validateRegenerateNicMacProvider(plan)
+		gomega.Expect(plan.Status.HasCondition(RegenerateNicMacUnsupportedProvider)).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("allows vSphere source provider", func() {
+		vsphere := api.VSphere
+		plan := &api.Plan{Spec: api.PlanSpec{RegenerateNicMacAddress: true}}
+		plan.Provider.Source = &api.Provider{Spec: api.ProviderSpec{Type: &vsphere}}
+		r := createFakeReconciler()
+		r.validateRegenerateNicMacProvider(plan)
+		gomega.Expect(plan.Status.HasCondition(RegenerateNicMacUnsupportedProvider)).To(gomega.BeFalse())
 	})
 })

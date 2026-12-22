@@ -25,6 +25,16 @@
       state: "{{ webhook_state }}"
       definition: "{{ lookup('template', 'api/validatingwebhookconfiguration-migrations.yml.j2') }}"
 
+  - name: "Setup storage maps validating webhook configuration"
+    k8s:
+      state: "{{ webhook_state }}"
+      definition: "{{ lookup('template', 'api/validatingwebhookconfiguration-storagemaps.yml.j2') }}"
+
+  - name: "Setup conversions validating webhook configuration"
+    k8s:
+      state: "{{ webhook_state }}"
+      definition: "{{ lookup('template', 'api/validatingwebhookconfiguration-conversions.yml.j2') }}"
+
   - name: "Delete aggregated mutating webhook configurations"
     k8s:
       state: absent
@@ -44,4 +54,9 @@
     k8s:
       state: "{{ webhook_state }}"
       definition: "{{ lookup('template', 'api/mutatingwebhookconfiguration-providers.yml.j2') }}"
+
+  - name: "Setup migrations mutating webhook configuration"
+    k8s:
+      state: "{{ webhook_state }}"
+      definition: "{{ lookup('template', 'api/mutatingwebhookconfiguration-migrations.yml.j2') }}"
 

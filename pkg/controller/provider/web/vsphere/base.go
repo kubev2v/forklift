@@ -55,19 +55,24 @@ type PathBuilder struct {
 	// Database.
 	DB libmodel.DB
 	// Cached names by ID.
-	cache map[model.Ref]*model.Base
+	cache map[model.Ref]model.Model
 }
 
 // Determine object path.
 func (r *PathBuilder) Path(m model.Model) (path string) {
 	var err error
 	if r.cache == nil {
-		r.cache = map[model.Ref]*model.Base{}
+		r.cache = map[model.Ref]model.Model{}
 	}
 	parts := []string{m.GetName()}
+	prefix := ""
 	node := m
 Walk:
 	for {
+		if dc, ok := node.(*model.Datacenter); ok && dc.ScopeParentPath != "" {
+			prefix = strings.TrimSuffix(dc.ScopeParentPath, "/")
+			break
+		}
 		parent := node.GetParent()
 		switch parent.Kind {
 		case model.FolderKind:
@@ -85,7 +90,7 @@ Walk:
 			if b.GetParent().Kind == "" {
 				break Walk
 			}
-			parts = append(parts, b.Name)
+			parts = append(parts, b.GetName())
 			node = b
 		case model.DatacenterKind:
 			b, cached := r.cache[parent]
@@ -96,10 +101,10 @@ Walk:
 				if err != nil {
 					return
 				}
-				b = &m.Base
+				b = m
 				r.cache[parent] = b
 			}
-			parts = append(parts, b.Name)
+			parts = append(parts, b.GetName())
 			node = b
 		case model.ClusterKind:
 			b, cached := r.cache[parent]
@@ -113,7 +118,7 @@ Walk:
 				b = &m.Base
 				r.cache[parent] = b
 			}
-			parts = append(parts, b.Name)
+			parts = append(parts, b.GetName())
 			node = b
 		case model.HostKind:
 			b, cached := r.cache[parent]
@@ -127,7 +132,7 @@ Walk:
 				b = &m.Base
 				r.cache[parent] = b
 			}
-			parts = append(parts, b.Name)
+			parts = append(parts, b.GetName())
 			node = b
 		case model.NetKind:
 			b, cached := r.cache[parent]
@@ -141,7 +146,7 @@ Walk:
 				b = &m.Base
 				r.cache[parent] = b
 			}
-			parts = append(parts, b.Name)
+			parts = append(parts, b.GetName())
 			node = b
 		case model.DsKind:
 			b, cached := r.cache[parent]
@@ -155,7 +160,7 @@ Walk:
 				b = &m.Base
 				r.cache[parent] = b
 			}
-			parts = append(parts, b.Name)
+			parts = append(parts, b.GetName())
 			node = b
 		case model.ResourcePoolKind:
 			b, cached := r.cache[parent]
@@ -169,14 +174,14 @@ Walk:
 				b = &m.Base
 				r.cache[parent] = b
 			}
-			parts = append(parts, b.Name)
+			parts = append(parts, b.GetName())
 			node = b
 		default:
 			break Walk
 		}
 	}
 
-	reversed := []string{""}
+	reversed := []string{prefix}
 	for i := len(parts) - 1; i >= 0; i-- {
 		reversed = append(reversed, parts[i])
 	}
@@ -194,7 +199,7 @@ func (r *PathBuilder) Datacenter(folder *model.Folder) string {
 		return folder.Datacenter
 	}
 	if r.cache == nil {
-		r.cache = map[model.Ref]*model.Base{}
+		r.cache = map[model.Ref]model.Model{}
 	}
 	node := model.Model(folder)
 	for {

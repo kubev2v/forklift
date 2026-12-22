@@ -124,12 +124,15 @@ CONTROLLER_IMAGE ?= $(REGISTRY)/$(REGISTRY_ORG)/forklift-controller:$(REGISTRY_T
 API_IMAGE ?= $(REGISTRY)/$(REGISTRY_ORG)/forklift-api:$(REGISTRY_TAG)
 VALIDATION_IMAGE ?= $(REGISTRY)/$(REGISTRY_ORG)/forklift-validation:$(REGISTRY_TAG)
 VIRT_V2V_IMAGE ?= $(REGISTRY)/$(REGISTRY_ORG)/forklift-virt-v2v:$(REGISTRY_TAG)
-VIRT_V2V_IMAGE_RHEL9 ?= $(VIRT_V2V_IMAGE)
+VIRT_V2V_IMAGE_RHEL9 ?= $(VIRT_V2V_RHEL9KERNEL_IMAGE)
+# RHEL 10 userspace + RHEL 9 kernel (XFSv4 + NFC)
+VIRT_V2V_RHEL9KERNEL_IMAGE ?= $(REGISTRY)/$(REGISTRY_ORG)/forklift-virt-v2v-rhel9kernel:$(REGISTRY_TAG)
 OPERATOR_IMAGE ?= $(REGISTRY)/$(REGISTRY_ORG)/forklift-operator:$(REGISTRY_TAG)
 POPULATOR_CONTROLLER_IMAGE ?= $(REGISTRY)/$(REGISTRY_ORG)/populator-controller:$(REGISTRY_TAG)
 OVIRT_POPULATOR_IMAGE ?= $(REGISTRY)/$(REGISTRY_ORG)/ovirt-populator:$(REGISTRY_TAG)
 OPENSTACK_POPULATOR_IMAGE ?= $(REGISTRY)/$(REGISTRY_ORG)/openstack-populator:$(REGISTRY_TAG)
 NUTANIX_NFS_POPULATOR_IMAGE ?= $(REGISTRY)/$(REGISTRY_ORG)/nutanix-nfs-populator:$(REGISTRY_TAG)
+NUTANIX_HTTP_POPULATOR_IMAGE ?= $(REGISTRY)/$(REGISTRY_ORG)/nutanix-http-populator:$(REGISTRY_TAG)
 OVA_PROVIDER_SERVER_IMAGE ?= $(REGISTRY)/$(REGISTRY_ORG)/forklift-ova-provider-server:$(REGISTRY_TAG)
 HYPERV_PROVIDER_SERVER_IMAGE ?= $(REGISTRY)/$(REGISTRY_ORG)/forklift-hyperv-provider-server:$(REGISTRY_TAG)
 OVA_PROXY_IMAGE ?= $(REGISTRY)/$(REGISTRY_ORG)/forklift-ova-proxy:$(REGISTRY_TAG)
@@ -137,7 +140,6 @@ CLI_DOWNLOAD_IMAGE ?= $(REGISTRY)/$(REGISTRY_ORG)/forklift-cli-download:$(REGIST
 VSPHERE_COPY_OFFLOAD_POPULATOR_IMAGE ?= $(REGISTRY)/$(REGISTRY_ORG)/vsphere-copy-offload-populator:$(REGISTRY_TAG)
 DEEP_INSPECTION_IMAGE ?= $(REGISTRY)/$(REGISTRY_ORG)/forklift-deep-inspection:$(REGISTRY_TAG)
 COPY_APPLIANCE_TEMPLATE_BUILDER_IMAGE ?= $(REGISTRY)/$(REGISTRY_ORG)/copy-appliance-template-builder:$(REGISTRY_TAG)
-NBD_CONTAINER_IMAGE ?= $(REGISTRY)/$(REGISTRY_ORG)/nbd-container:$(REGISTRY_TAG)
 
 ### OLM
 OPERATOR_BUNDLE_IMAGE ?= $(REGISTRY)/$(REGISTRY_ORG)/forklift-operator-bundle:$(REGISTRY_TAG)
@@ -289,7 +291,7 @@ generate-verify: generate ## Verify generated code is up to date
 
 .PHONY: manifests
 manifests: controller-gen ## Generate CRD and webhook manifests
-	$(CONTROLLER_GEN) crd rbac:roleName=manager-role webhook paths="./pkg/apis/..." output:dir=operator/config/crd/bases
+	$(CONTROLLER_GEN) crd:allowDangerousTypes=true rbac:roleName=manager-role webhook paths="./pkg/apis/..." output:dir=operator/config/crd/bases
 
 .PHONY: generate-csv
 generate-csv: operator-sdk ## Generate CSV specDescriptors from Go markers
@@ -382,6 +384,25 @@ push-virt-v2v-image: build-virt-v2v-image
 		$(CONTAINER_CMD) push $(VIRT_V2V_IMAGE)$(PLATFORM_SUFFIX); \
 	fi
 
+build-virt-v2v-rhel9kernel-image: check_container_runtime ensure-virtio-win-legacy
+	# RHEL 10.2 virt-v2v (NFC aware) with the RHEL 9 kernel;
+	# see build/virt-v2v-rhel9kernel/README.md
+	@if [ "$(PLATFORM_ARCH)" != "amd64" ]; then \
+		echo "Notice: virt-v2v image build is only supported on amd64 platform."; \
+		echo "Current platform: $(PLATFORM) - skipping virt-v2v rhel9kernel image build."; \
+	else \
+		$(CONTAINER_CMD) build $(PLATFORM_FLAG) $(BUILD_LABEL_ARGS) \
+			-t $(VIRT_V2V_RHEL9KERNEL_IMAGE)$(PLATFORM_SUFFIX) \
+			-f build/virt-v2v-rhel9kernel/Containerfile .; \
+	fi
+
+push-virt-v2v-rhel9kernel-image: build-virt-v2v-rhel9kernel-image
+	@if [ "$(PLATFORM_ARCH)" != "amd64" ]; then \
+		echo "Notice: virt-v2v image push is only supported on amd64 platform."; \
+	else \
+		$(CONTAINER_CMD) push $(VIRT_V2V_RHEL9KERNEL_IMAGE)$(PLATFORM_SUFFIX); \
+	fi
+
 build-operator-bundle-image: check_container_runtime
 	$(CONTAINER_CMD) build $(PLATFORM_FLAG) $(BUILD_LABEL_ARGS) \
 		-t $(OPERATOR_BUNDLE_IMAGE)$(PLATFORM_SUFFIX) \
@@ -404,9 +425,9 @@ build-operator-bundle-image: check_container_runtime
 		--build-arg HYPERV_PROVIDER_SERVER_IMAGE=$(HYPERV_PROVIDER_SERVER_IMAGE)$(PLATFORM_SUFFIX) \
 		--build-arg OVA_PROXY_IMAGE=$(OVA_PROXY_IMAGE)$(PLATFORM_SUFFIX) \
 		--build-arg VSPHERE_COPY_OFFLOAD_POPULATOR_IMAGE=$(VSPHERE_COPY_OFFLOAD_POPULATOR_IMAGE)$(PLATFORM_SUFFIX) \
+		--build-arg NUTANIX_HTTP_POPULATOR_IMAGE=$(NUTANIX_HTTP_POPULATOR_IMAGE)$(PLATFORM_SUFFIX) \
 		--build-arg VIRT_V2V_IMAGE_RHEL9=$(VIRT_V2V_IMAGE_RHEL9)$(PLATFORM_SUFFIX) \
-		--build-arg COPY_APPLIANCE_TEMPLATE_BUILDER_IMAGE=$(COPY_APPLIANCE_TEMPLATE_BUILDER_IMAGE)$(PLATFORM_SUFFIX) \
-		--build-arg NBD_CONTAINER_IMAGE=$(NBD_CONTAINER_IMAGE)$(PLATFORM_SUFFIX)
+		--build-arg COPY_APPLIANCE_TEMPLATE_BUILDER_IMAGE=$(COPY_APPLIANCE_TEMPLATE_BUILDER_IMAGE)$(PLATFORM_SUFFIX)
 
 push-operator-bundle-image: build-operator-bundle-image
 	$(CONTAINER_CMD) push $(OPERATOR_BUNDLE_IMAGE)$(PLATFORM_SUFFIX)
@@ -468,6 +489,11 @@ build-nutanix-nfs-populator-image: check_container_runtime
 
 push-nutanix-nfs-populator-image: build-nutanix-nfs-populator-image
 	$(CONTAINER_CMD) push $(NUTANIX_NFS_POPULATOR_IMAGE)$(PLATFORM_SUFFIX)
+build-nutanix-http-populator-image: check_container_runtime
+	$(CONTAINER_CMD) build $(PLATFORM_FLAG) $(BUILD_LABEL_ARGS) -t $(NUTANIX_HTTP_POPULATOR_IMAGE)$(PLATFORM_SUFFIX) -f build/nutanix-http-populator/Containerfile .
+
+push-nutanix-http-populator-image: build-nutanix-http-populator-image
+	$(CONTAINER_CMD) push $(NUTANIX_HTTP_POPULATOR_IMAGE)$(PLATFORM_SUFFIX)
 
 build-vsphere-copy-offload-populator-image: check_container_runtime
 	$(CONTAINER_CMD) build $(PLATFORM_FLAG) $(BUILD_LABEL_ARGS) -t $(VSPHERE_COPY_OFFLOAD_POPULATOR_IMAGE)$(PLATFORM_SUFFIX) -f build/vsphere-copy-offload-populator/Containerfile .
@@ -494,12 +520,6 @@ push-copy-appliance-template-builder-image: build-copy-appliance-template-builde
 	else \
 		$(CONTAINER_CMD) push $(COPY_APPLIANCE_TEMPLATE_BUILDER_IMAGE)$(PLATFORM_SUFFIX); \
 	fi
-
-build-nbd-container-image: check_container_runtime ## Build nbdkit container image loaded onto copy appliances
-	$(CONTAINER_CMD) build $(PLATFORM_FLAG) $(BUILD_LABEL_ARGS) -t $(NBD_CONTAINER_IMAGE)$(PLATFORM_SUFFIX) -f build/nbd-container/Containerfile .
-
-push-nbd-container-image: build-nbd-container-image ## Push nbd-container image
-	$(CONTAINER_CMD) push $(NBD_CONTAINER_IMAGE)$(PLATFORM_SUFFIX)
 
 build-ova-provider-server-image: check_container_runtime
 	$(CONTAINER_CMD) build $(PLATFORM_FLAG) $(BUILD_LABEL_ARGS) -t $(OVA_PROVIDER_SERVER_IMAGE)$(PLATFORM_SUFFIX) -f build/ova-provider-server/Containerfile .
@@ -549,12 +569,13 @@ build-all-images: build-api-image \
                   build-validation-image \
                   build-operator-image \
                   build-virt-v2v-image \
+                  build-virt-v2v-rhel9kernel-image \
                   build-populator-controller-image \
                   build-ovirt-populator-image \
                   build-openstack-populator-image\
+                  build-nutanix-http-populator-image\
                   build-vsphere-copy-offload-populator-image\
                   build-copy-appliance-template-builder-image \
-                  build-nbd-container-image \
                   build-ova-provider-server-image \
                   build-hyperv-provider-server-image \
                   build-cli-download-image \
@@ -569,12 +590,13 @@ push-all-images:  push-api-image \
                   push-validation-image \
                   push-operator-image \
                   push-virt-v2v-image \
+                  push-virt-v2v-rhel9kernel-image \
                   push-populator-controller-image \
                   push-ovirt-populator-image \
                   push-openstack-populator-image\
+                  push-nutanix-http-populator-image\
                   push-vsphere-copy-offload-populator-image\
                   push-copy-appliance-template-builder-image \
-                  push-nbd-container-image \
                   push-ova-provider-server-image \
                   push-hyperv-provider-server-image \
                   push-cli-download-image \
@@ -618,6 +640,12 @@ push-virt-v2v-image-manifest:
 		$(VIRT_V2V_IMAGE)-amd64
 	$(CONTAINER_CMD) manifest push $(VIRT_V2V_IMAGE)
 
+push-virt-v2v-rhel9kernel-image-manifest:
+	$(CONTAINER_CMD) manifest rm $(VIRT_V2V_RHEL9KERNEL_IMAGE) || true
+	$(CONTAINER_CMD) manifest create $(VIRT_V2V_RHEL9KERNEL_IMAGE) \
+		$(VIRT_V2V_RHEL9KERNEL_IMAGE)-amd64
+	$(CONTAINER_CMD) manifest push $(VIRT_V2V_RHEL9KERNEL_IMAGE)
+
 push-populator-controller-image-manifest:
 	$(CONTAINER_CMD) manifest rm $(POPULATOR_CONTROLLER_IMAGE) || true
 	$(CONTAINER_CMD) manifest create $(POPULATOR_CONTROLLER_IMAGE) \
@@ -644,6 +672,13 @@ push-vsphere-copy-offload-populator-image-manifest:
 		$(VSPHERE_COPY_OFFLOAD_POPULATOR_IMAGE)-amd64 \
 		$(VSPHERE_COPY_OFFLOAD_POPULATOR_IMAGE)-arm64
 	$(CONTAINER_CMD) manifest push $(VSPHERE_COPY_OFFLOAD_POPULATOR_IMAGE)
+
+push-nutanix-http-populator-image-manifest:
+	$(CONTAINER_CMD) manifest rm $(NUTANIX_HTTP_POPULATOR_IMAGE) || true
+	$(CONTAINER_CMD) manifest create $(NUTANIX_HTTP_POPULATOR_IMAGE) \
+		$(NUTANIX_HTTP_POPULATOR_IMAGE)-amd64 \
+		$(NUTANIX_HTTP_POPULATOR_IMAGE)-arm64
+	$(CONTAINER_CMD) manifest push $(NUTANIX_HTTP_POPULATOR_IMAGE)
 
 push-ova-provider-server-image-manifest:
 	$(CONTAINER_CMD) manifest rm $(OVA_PROVIDER_SERVER_IMAGE) || true
@@ -693,10 +728,12 @@ push-all-images-manifest: push-controller-image-manifest \
                           push-validation-image-manifest \
                           push-operator-image-manifest \
                           push-virt-v2v-image-manifest \
+                          push-virt-v2v-rhel9kernel-image-manifest \
                           push-populator-controller-image-manifest \
                           push-ovirt-populator-image-manifest \
                           push-openstack-populator-image-manifest \
                           push-vsphere-copy-offload-populator-image-manifest \
+                          push-nutanix-http-populator-image-manifest \
                           push-ova-provider-server-image-manifest \
                           push-hyperv-provider-server-image-manifest \
                           push-cli-download-image-manifest \

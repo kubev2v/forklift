@@ -32,10 +32,12 @@ type sshServer struct {
 	addr string
 	// failing names the commands the appliance refuses to run, and dropping
 	// the ones it drops the whole connection on rather than answering.
-	failing  map[string]bool
-	dropping map[string]bool
-	mutex    sync.Mutex
-	ran      []sshCommand
+	failing       map[string]bool
+	dropping      map[string]bool
+	mutex         sync.Mutex
+	rejectSession bool
+	ran           []sshCommand
+	exec          func(string, []byte) error
 }
 
 // sshCommand is one command the appliance was asked to run and everything it
@@ -52,7 +54,7 @@ const commandFailureOutput = "no such file or directory"
 // startSSHServer answers on the loopback address until the test ends, accepting
 // the one key it is given and refusing every other. A nil key refuses all of
 // them, which is the appliance that was built with somebody else's.
-func startSSHServer(t *testing.T, authorized ssh.PublicKey, failing ...string) *sshServer {
+func startSSHServer(t testing.TB, authorized ssh.PublicKey, failing ...string) *sshServer {
 	t.Helper()
 	server := &sshServer{
 		failing:  map[string]bool{},
@@ -135,6 +137,13 @@ func (r *sshServer) serve(conn net.Conn, config *ssh.ServerConfig) {
 	}
 	go ssh.DiscardRequests(reqs)
 	for newChannel := range chans {
+		r.mutex.Lock()
+		reject := r.rejectSession
+		r.mutex.Unlock()
+		if reject {
+			_ = newChannel.Reject(ssh.Prohibited, "session channels disabled")
+			continue
+		}
 		if newChannel.ChannelType() != "session" {
 			_ = newChannel.Reject(ssh.UnknownChannelType, newChannel.ChannelType())
 			continue
@@ -183,7 +192,18 @@ func (r *sshServer) run(command string, channel ssh.Channel) (status uint32, dro
 	r.ran = append(r.ran, sshCommand{command: command, stdin: stdin})
 	refused := r.failing[command]
 	dropped = r.dropping[command]
+	execute := r.exec
 	r.mutex.Unlock()
+	if execute != nil && !refused {
+		if err := execute(command, stdin); err != nil {
+			_, _ = io.WriteString(channel.Stderr(), err.Error())
+			status = 1
+			var exited interface{ ExitCode() int }
+			if errors.As(err, &exited) {
+				status = uint32(exited.ExitCode())
+			}
+		}
+	}
 	if dropped {
 		return
 	}
@@ -198,7 +218,7 @@ func (r *sshServer) run(command string, channel ssh.Channel) (status uint32, dro
 
 // testSigner is a host key. ed25519 because it generates instantly; an RSA key
 // would take longer than everything else in the package put together.
-func testSigner(t *testing.T) ssh.Signer {
+func testSigner(t testing.TB) ssh.Signer {
 	t.Helper()
 	_, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -213,7 +233,7 @@ func testSigner(t *testing.T) ssh.Signer {
 
 // testKeyPair is a private key in the PEM form the secret holds, and the public
 // half the appliance image would have installed.
-func testKeyPair(t *testing.T) (private []byte, public ssh.PublicKey) {
+func testKeyPair(t testing.TB) (private []byte, public ssh.PublicKey) {
 	t.Helper()
 	_, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -234,7 +254,7 @@ func testKeyPair(t *testing.T) (private []byte, public ssh.PublicKey) {
 // to vCenter, so it has no connection. The address's port is ignored: production
 // always dials ApplianceSSHPort, and tests that need a live SSH session use
 // NewSSHClient with the test server's port directly.
-func sshContext(t *testing.T, private []byte, addr string) *ApplianceContext {
+func sshContext(t testing.TB, private []byte, addr string) *ApplianceContext {
 	t.Helper()
 	appliance := testAppliance()
 	host, _, err := net.SplitHostPort(addr)
@@ -368,7 +388,7 @@ func TestSSHClient(t *testing.T) {
 			Data:       map[string][]byte{"public-key": []byte("ssh-ed25519 AAAA")},
 		}
 
-		_, _, err := ac.SSHClient(context.TODO(), sshTimeout)
+		_, _, err := ac.SSHClient(context.TODO())
 		if err == nil {
 			t.Fatal("SSHClient succeeded with no private key in the secret")
 		}
@@ -383,7 +403,7 @@ func TestSSHClient(t *testing.T) {
 		ac := sshContext(t, nil, closedAddr(t))
 		ac.ApplianceSecret = nil
 
-		_, _, err := ac.SSHClient(context.TODO(), sshTimeout)
+		_, _, err := ac.SSHClient(context.TODO())
 		if err == nil {
 			t.Fatal("SSHClient succeeded with no secret at all")
 		}
@@ -393,11 +413,7 @@ func TestSSHClient(t *testing.T) {
 	})
 }
 
-// The timeout SSHClient is given is what the caller is prepared to spend on the
-// transfer the login is for, and LoadImage asks for thirty minutes of it. The
-// reconcile's own context has to be able to end it sooner: otherwise one
-// appliance that accepts connections and then says nothing holds a reconcile
-// worker for the whole half hour.
+// A silent sshd must not hold the reconcile worker past its deadline.
 func TestSSHClientHonoursTheContextDeadline(t *testing.T) {
 	private, _ := testKeyPair(t)
 	addr := silentAddr(t)
@@ -425,8 +441,8 @@ func TestSSHClientHonoursTheContextDeadline(t *testing.T) {
 
 	select {
 	case got := <-finished:
-		if got.err == nil {
-			t.Fatal("Connect succeeded against an appliance that never said anything")
+		if got.err != nil {
+			t.Fatalf("Connect: %v, want to retry a silent sshd", got.err)
 		}
 		if got.ready {
 			t.Error("ready = true, want neither")
@@ -510,7 +526,7 @@ func applianceLogin(t *testing.T, failing ...string) (*ApplianceContext, *sshSer
 // loginAt opens an SSH session to addr with the given private key. Tests use
 // this instead of ApplianceContext.SSHClient so they can reach a listener on a
 // non-standard port without a production injection hook.
-func loginAt(t *testing.T, private []byte, addr string) *SSHClient {
+func loginAt(t testing.TB, private []byte, addr string) *SSHClient {
 	t.Helper()
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -525,9 +541,6 @@ func loginAt(t *testing.T, private []byte, addr string) *SSHClient {
 	ready, err := client.Connect(context.TODO())
 	if err != nil || !ready {
 		t.Fatalf("Connect: (%v, %v)", ready, err)
-	}
-	if err := client.SetTimeout(sshTimeout); err != nil {
-		t.Fatalf("SetTimeout: %v", err)
 	}
 	t.Cleanup(func() { _ = client.Close() })
 	return client
@@ -551,9 +564,6 @@ func TestRunWithStdin(t *testing.T) {
 		}
 	})
 
-	// The image is hundreds of megabytes, which is many times the SSH channel
-	// window. Writing it has to keep pace with the far side reading it rather
-	// than filling the window and stopping.
 	t.Run("a payload larger than one channel window does not stall", func(t *testing.T) {
 		_, server, client := applianceLogin(t)
 		payload := make([]byte, 4<<20)
@@ -589,13 +599,8 @@ func TestRunWithStdin(t *testing.T) {
 	})
 }
 
-// A command the caller asked as a question has two answers, and both of them
-// come back from RunCommand the same way a lost connection does. IsExitError is
-// what tells them apart: reading "no" as a failure would fail every deploy that
-// has not loaded its image yet, which is all of them, and reading a lost
-// connection as "no" would have the caller act on an answer nobody gave.
 func TestIsExitError(t *testing.T) {
-	const command = "podman image exists something"
+	const command = "test -f /etc/pki/nbd/orchestrator.env"
 
 	t.Run("a command that exits zero has nothing to classify", func(t *testing.T) {
 		_, _, client := applianceLogin(t)
@@ -636,18 +641,4 @@ func TestIsExitError(t *testing.T) {
 			t.Errorf("IsExitError(%v) = true, want no answer at all", err)
 		}
 	})
-}
-
-// The setup pod installs the supervisor over a login it already holds, so a
-// missing secret has to be caught before the pod is created rather than after.
-func TestConnectApplianceRequiresASecret(t *testing.T) {
-	private, _ := testKeyPair(t)
-	ac := sshContext(t, private, closedAddr(t))
-	ac.ApplianceSecret = nil
-
-	_, err := connectAppliance(context.TODO(), ac)
-
-	if err == nil {
-		t.Fatal("connectAppliance succeeded with no key to log in with")
-	}
 }

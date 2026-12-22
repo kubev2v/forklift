@@ -2,9 +2,11 @@ package copyappliance
 
 import (
 	"testing"
+	"time"
 
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
-	"github.com/kubev2v/forklift/pkg/nbd-container/runner"
+	libcnd "github.com/kubev2v/forklift/pkg/lib/condition"
+	"github.com/kubev2v/forklift/pkg/nbd/announce"
 	"github.com/vmware/govmomi"
 	"github.com/vmware/govmomi/vim25"
 	"github.com/vmware/govmomi/vim25/types"
@@ -89,6 +91,20 @@ func TestCheckInstance(t *testing.T) {
 	}
 }
 
+func TestExportWaitUsesPersistedTransitionDuringReconcile(t *testing.T) {
+	ac := &ApplianceContext{Appliance: testAppliance()}
+	status := &ac.Appliance.Status
+	status.SetCondition(libcnd.Condition{Type: libcnd.Ready, Status: libcnd.False, Reason: api.PhaseWaitForExports})
+	if ac.exportWaitExpired() {
+		t.Fatal("export wait expired on entry")
+	}
+	status.FindCondition(libcnd.Ready).LastTransitionTime.Time = time.Now().Add(-exportWaitLimit)
+	status.BeginStagingConditions()
+	if !ac.exportWaitExpired() {
+		t.Fatal("staging conditions reset the export wait deadline")
+	}
+}
+
 func TestMatchExports(t *testing.T) {
 	attached := []api.AttachedDisk{
 		{
@@ -102,7 +118,7 @@ func TestMatchExports(t *testing.T) {
 			Serial:   "6000C290-2b72-f55a-2146-435072abcdef01",
 		},
 	}
-	announced := []runner.Export{
+	announced := []announce.Export{
 		{WWID: "36000c2902b72f55a2146435072abcdef01", Port: 10810, Device: "/dev/sdc"},
 		{WWID: "36000c2977d53fad7e8b45194193802f7", Port: 10809, Device: "/dev/sdb"},
 		// Extra export (e.g. something discovery also saw) is ignored.
@@ -127,7 +143,7 @@ func TestMatchExports(t *testing.T) {
 func TestMatchExportsRequiresAMatch(t *testing.T) {
 	_, err := matchExports(
 		[]api.AttachedDisk{{Serial: "6000C297-7d53-fad7-e8b4-5194193802f7", VMDKPath: "[ds] a.vmdk"}},
-		[]runner.Export{{WWID: "36000c2900000000000000000000000000", Port: 10809}},
+		[]announce.Export{{WWID: "36000c2900000000000000000000000000", Port: 10809}},
 	)
 	if err == nil {
 		t.Fatal("matchExports succeeded with no matching export")

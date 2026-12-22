@@ -59,6 +59,11 @@ func (r *Builder) RefreshImportCredentials(_ *cdi.DataVolume) (bool, error) {
 	return false, nil
 }
 
+// RefreshPopulatorCredentials is a no-op for EC2.
+func (r *Builder) RefreshPopulatorCredentials(_ *core.PersistentVolumeClaim) (bool, error) {
+	return false, nil
+}
+
 // ResolveDataVolumeIdentifier is a no-op for EC2 - EC2 doesn't create DataVolumes, so nothing to resolve.
 func (r *Builder) ResolveDataVolumeIdentifier(dv *cdi.DataVolume) string {
 	return ""

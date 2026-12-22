@@ -91,21 +91,32 @@ func applyNICs(nics []libclient.VMNIC) []model.NIC {
 	for _, nic := range nics {
 		addresses := make([]string, 0, len(nic.IPEndpointList))
 		var staticConfigs []model.StaticIPConfig
+		// The v3 list response can report an address twice, once as
+		// ASSIGNED by Nutanix IPAM and once as LEARNED from guest traffic.
+		seenAddresses := map[string]bool{}
+		seenStaticConfigs := map[model.StaticIPConfig]bool{}
 		for _, endpoint := range nic.IPEndpointList {
 			if endpoint.IP == "" {
 				continue
 			}
-			addresses = append(addresses, endpoint.IP)
+			if !seenAddresses[endpoint.IP] {
+				seenAddresses[endpoint.IP] = true
+				addresses = append(addresses, endpoint.IP)
+			}
 			if endpoint.IPType == "STATIC" && endpoint.PrefixLength > 0 {
 				gateway := ""
 				if len(endpoint.GatewayAddressList) > 0 {
 					gateway = endpoint.GatewayAddressList[0]
 				}
-				staticConfigs = append(staticConfigs, model.StaticIPConfig{
+				config := model.StaticIPConfig{
 					IP:      endpoint.IP,
 					Prefix:  endpoint.PrefixLength,
 					Gateway: gateway,
-				})
+				}
+				if !seenStaticConfigs[config] {
+					seenStaticConfigs[config] = true
+					staticConfigs = append(staticConfigs, config)
+				}
 			}
 		}
 

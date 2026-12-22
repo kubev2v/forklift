@@ -721,3 +721,146 @@ func makeVM(networkName string) *cnv.VirtualMachine {
 		},
 	}
 }
+
+var _ = Describe("Ensurer", func() {
+	var (
+		ctx          *plancontext.Context
+		migrationUID = types.UID("migration-uid-1")
+		planUID      = types.UID("plan-uid-1")
+		targetNS     = "target-ns"
+	)
+
+	newEnsurer := func(objects ...client.Object) Ensurer {
+		scheme := runtime.NewScheme()
+		Expect(core.AddToScheme(scheme)).To(Succeed())
+		Expect(cnv.AddToScheme(scheme)).To(Succeed())
+		Expect(cdi.AddToScheme(scheme)).To(Succeed())
+		host := fake.NewClientBuilder().WithScheme(scheme).Build()
+		destination := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build()
+		ctx = &plancontext.Context{
+			Client: host,
+			Plan: &api.Plan{
+				ObjectMeta: meta.ObjectMeta{Name: "plan", Namespace: "plan-ns", UID: planUID},
+				Spec:       api.PlanSpec{TargetNamespace: targetNS},
+			},
+			Migration: &api.Migration{ObjectMeta: meta.ObjectMeta{Name: "test", Namespace: "plan-ns", UID: migrationUID}},
+			Log:       logging.WithName("ensurer-test"),
+		}
+		ctx.Destination = plancontext.Destination{Client: destination}
+		ctx.Labeler = plancontext.Labeler{Context: ctx}
+		return Ensurer{
+			Ensurer:      &ensurer.Ensurer{Context: ctx},
+			SourceClient: destination,
+		}
+	}
+
+	vmStatus := func() *planapi.VMStatus {
+		vm := &planapi.VMStatus{}
+		vm.ID = "vm-1"
+		vm.Name = "vm"
+		vm.Namespace = "source"
+		vm.Ref = ref.Ref{ID: "vm-1", Name: "vm", Namespace: "source"}
+		return vm
+	}
+
+	vmLabels := func() map[string]string {
+		return map[string]string{
+			plancontext.LabelMigration: string(migrationUID),
+			plancontext.LabelPlan:      string(planUID),
+			plancontext.LabelVM:        "vm-1",
+		}
+	}
+
+	targetVM := func() *cnv.VirtualMachine {
+		return &cnv.VirtualMachine{
+			ObjectMeta: meta.ObjectMeta{
+				Name:      "vm",
+				Namespace: targetNS,
+				UID:       types.UID("vm-uid-1"),
+				Labels:    vmLabels(),
+			},
+		}
+	}
+
+	mkDV := func(name string) *cdi.DataVolume {
+		return &cdi.DataVolume{
+			ObjectMeta: meta.ObjectMeta{Name: name, Namespace: targetNS, Labels: vmLabels()},
+		}
+	}
+
+	mkPVC := func(name string) *core.PersistentVolumeClaim {
+		return &core.PersistentVolumeClaim{
+			ObjectMeta: meta.ObjectMeta{Name: name, Namespace: targetNS, Labels: vmLabels()},
+		}
+	}
+
+	It("sets a VirtualMachine owner reference and the migration-done label on DataVolumes and PersistentVolumeClaims", func() {
+		ensurerInst := newEnsurer(
+			targetVM(),
+			mkDV("dv-1"), mkDV("dv-2"),
+			mkPVC("pvc-1"), mkPVC("pvc-2"),
+		)
+		Expect(ensurerInst.EnsureOwnerReferences(vmStatus())).To(Succeed())
+
+		for _, name := range []string{"dv-1", "dv-2"} {
+			dv := &cdi.DataVolume{}
+			Expect(ctx.Destination.Get(context.TODO(), types.NamespacedName{Name: name, Namespace: targetNS}, dv)).To(Succeed())
+			Expect(dv.OwnerReferences).To(HaveLen(1))
+			Expect(dv.OwnerReferences[0].Kind).To(Equal("VirtualMachine"))
+			Expect(dv.OwnerReferences[0].Name).To(Equal("vm"))
+			Expect(dv.OwnerReferences[0].UID).To(Equal(types.UID("vm-uid-1")))
+			Expect(dv.Labels).To(HaveKeyWithValue(plancontext.LabelMigrationDone, string(migrationUID)))
+			Expect(dv.Labels).To(HaveKeyWithValue(plancontext.LabelVM, "vm-1"))
+		}
+		for _, name := range []string{"pvc-1", "pvc-2"} {
+			pvc := &core.PersistentVolumeClaim{}
+			Expect(ctx.Destination.Get(context.TODO(), types.NamespacedName{Name: name, Namespace: targetNS}, pvc)).To(Succeed())
+			Expect(pvc.OwnerReferences).To(HaveLen(1))
+			Expect(pvc.OwnerReferences[0].Kind).To(Equal("VirtualMachine"))
+			Expect(pvc.OwnerReferences[0].Name).To(Equal("vm"))
+			Expect(pvc.OwnerReferences[0].UID).To(Equal(types.UID("vm-uid-1")))
+			Expect(pvc.Labels).To(HaveKeyWithValue(plancontext.LabelMigrationDone, string(migrationUID)))
+			Expect(pvc.Labels).To(HaveKeyWithValue(plancontext.LabelVM, "vm-1"))
+		}
+	})
+
+	It("preserves pre-existing labels when adding the migration-done label", func() {
+		dv := mkDV("dv-keep")
+		dv.Labels["existing"] = "keep"
+		ensurerInst := newEnsurer(targetVM(), dv)
+		Expect(ensurerInst.EnsureOwnerReferences(vmStatus())).To(Succeed())
+
+		got := &cdi.DataVolume{}
+		Expect(ctx.Destination.Get(context.TODO(), types.NamespacedName{Name: "dv-keep", Namespace: targetNS}, got)).To(Succeed())
+		Expect(got.Labels).To(HaveKeyWithValue("existing", "keep"))
+		Expect(got.Labels).To(HaveKeyWithValue(plancontext.LabelMigrationDone, string(migrationUID)))
+	})
+
+	It("does not touch DataVolumes and PersistentVolumeClaims of another VM", func() {
+		otherLabels := vmLabels()
+		otherLabels[plancontext.LabelVM] = "vm-2"
+		dv := mkDV("dv-other")
+		dv.Labels = otherLabels
+		pvc := mkPVC("pvc-other")
+		pvc.Labels = otherLabels
+
+		ensurerInst := newEnsurer(targetVM(), dv, pvc)
+		Expect(ensurerInst.EnsureOwnerReferences(vmStatus())).To(Succeed())
+
+		gotDV := &cdi.DataVolume{}
+		Expect(ctx.Destination.Get(context.TODO(), types.NamespacedName{Name: "dv-other", Namespace: targetNS}, gotDV)).To(Succeed())
+		Expect(gotDV.OwnerReferences).To(BeEmpty())
+		Expect(gotDV.Labels).NotTo(HaveKey(plancontext.LabelMigrationDone))
+
+		gotPVC := &core.PersistentVolumeClaim{}
+		Expect(ctx.Destination.Get(context.TODO(), types.NamespacedName{Name: "pvc-other", Namespace: targetNS}, gotPVC)).To(Succeed())
+		Expect(gotPVC.OwnerReferences).To(BeEmpty())
+		Expect(gotPVC.Labels).NotTo(HaveKey(plancontext.LabelMigrationDone))
+	})
+
+	It("fails when the target VM does not exist", func() {
+		ensurerInst := newEnsurer(mkDV("dv-1"))
+		err := ensurerInst.EnsureOwnerReferences(vmStatus())
+		Expect(err).To(HaveOccurred())
+	})
+})

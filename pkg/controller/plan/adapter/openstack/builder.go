@@ -551,6 +551,22 @@ func (r *Builder) mapNetworks(vm *model.Workload, object *cnv.VirtualMachineSpec
 	staticIpInterfaces := make(map[string][]string)
 
 	hasUDN := r.Plan.DestinationHasUdnNetwork(r.Destination)
+	var srcMACs []string
+	for _, vmAddresses := range vm.Addresses {
+		if nics, ok := vmAddresses.([]interface{}); ok && len(nics) > 0 {
+			if m, ok := nics[0].(map[string]interface{}); ok {
+				if macAddress, ok := m["OS-EXT-IPS-MAC:mac_addr"]; ok {
+					if s, ok := macAddress.(string); ok && s != "" {
+						srcMACs = append(srcMACs, s)
+					}
+				}
+			}
+		}
+	}
+	macRemap, err := planbase.MacRemapForPlan(r.Plan, r.Destination.Inventory, vm.ID, vm.ID, srcMACs)
+	if err != nil {
+		return
+	}
 	numNetworks := 0
 	for vmNetworkName, vmAddresses := range vm.Addresses {
 		if nics, ok := vmAddresses.([]interface{}); ok {
@@ -612,8 +628,11 @@ func (r *Builder) mapNetworks(vm *model.Workload, object *cnv.VirtualMachineSpec
 				kInterface.Model = interfaceModel
 				if m := nic.(map[string]interface{}); ok {
 					if macAddress, ok := m["OS-EXT-IPS-MAC:mac_addr"]; ok {
-						if !hasUDN || settings.Settings.UdnSupportsMac {
-							kInterface.MacAddress = macAddress.(string)
+						srcMAC, _ := macAddress.(string)
+						if r.Plan.Spec.RegenerateNicMacAddress {
+							kInterface.MacAddress = planbase.RemappedMAC(srcMAC, macRemap)
+						} else if !hasUDN || settings.Settings.UdnSupportsMac {
+							kInterface.MacAddress = srcMAC
 						}
 					}
 					if ipType, ok := m["OS-EXT-IPS:type"]; ok {
@@ -902,7 +921,34 @@ func (r *Builder) Secret(_ ref.Ref, in, secret *core.Secret) (err error) {
 	return
 }
 
-func (r *Builder) PodEnvironment(_ ref.Ref, _ *core.Secret) (env []core.EnvVar, err error) {
+func (r *Builder) PodEnvironment(vmRef ref.Ref, _ *core.Secret) (env []core.EnvVar, err error) {
+	if r.Plan == nil || !r.Plan.Spec.RegenerateNicMacAddress {
+		return
+	}
+	vm := &model.Workload{}
+	err = r.Source.Inventory.Find(vm, vmRef)
+	if err != nil {
+		err = liberr.Wrap(err, "vm", vmRef.String())
+		return
+	}
+	var srcMACs []string
+	for _, vmAddresses := range vm.Addresses {
+		if nics, ok := vmAddresses.([]interface{}); ok && len(nics) > 0 {
+			if m, ok := nics[0].(map[string]interface{}); ok {
+				if macAddress, ok := m["OS-EXT-IPS-MAC:mac_addr"]; ok {
+					if s, ok := macAddress.(string); ok && s != "" {
+						srcMACs = append(srcMACs, s)
+					}
+				}
+			}
+		}
+	}
+	remap, remapErr := planbase.MacRemapForPlan(r.Plan, r.Destination.Inventory, vm.ID, vm.ID, srcMACs)
+	if remapErr != nil {
+		err = remapErr
+		return
+	}
+	env = planbase.AppendMacRemapEnv(env, remap)
 	return
 }
 
@@ -1454,6 +1500,10 @@ func (r *Builder) AdoptDownloadCookieSecretOwner(_ *cdi.DataVolume) error {
 }
 
 func (r *Builder) RefreshImportCredentials(_ *cdi.DataVolume) (bool, error) {
+	return false, nil
+}
+
+func (r *Builder) RefreshPopulatorCredentials(_ *core.PersistentVolumeClaim) (bool, error) {
 	return false, nil
 }
 

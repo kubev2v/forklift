@@ -16,7 +16,7 @@ import (
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
 	apisplan "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/plan"
 	refapi "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/ref"
-	hookutil "github.com/kubev2v/forklift/pkg/controller/hook"
+	"github.com/kubev2v/forklift/pkg/controller/copyappliance"
 	"github.com/kubev2v/forklift/pkg/controller/plan/adapter"
 	planbase "github.com/kubev2v/forklift/pkg/controller/plan/adapter/base"
 	plancontext "github.com/kubev2v/forklift/pkg/controller/plan/context"
@@ -58,6 +58,7 @@ const (
 	NetMapPreservingIPsOnPodNetwork = "NetMapPreservingIPsOnPodNetwork"
 	DsMapNotReady                   = "StorageMapNotReady"
 	DsRefNotValid                   = "StorageRefNotValid"
+	OffloadProvidersDisagree        = "OffloadProvidersDisagree"
 	VMRefNotValid                   = "VMRefNotValid"
 	VMNotFound                      = "VMNotFound"
 	VMInstanceTypeNotFound          = "VMInstanceTypeNotFound"
@@ -70,7 +71,6 @@ const (
 	VMMissingGuestIPs               = "VMMissingGuestIPs"
 	VMIpNotMatchingUdnSubnet        = "VMIpNotMatchingUdnSubnet"
 	VMMissingChangedBlockTracking   = "VMMissingChangedBlockTracking"
-	CopyApplianceNotReady           = "CopyApplianceNotReady"
 	CopyApplianceTemplateNotReady   = "CopyApplianceTemplateNotReady"
 	VMHasSnapshots                  = "VMHasSnapshots"
 	VMConsolidationNeeded           = "VMConsolidationNeeded"
@@ -98,7 +98,6 @@ const (
 	LuksAndClevisIncompatibility    = "LuksAndClevisIncompatibility"
 	UnsupportedUdn                  = "UnsupportedUserDefinedNetwork"
 	unsupportedVersion              = "UnsupportedVersion"
-	VirtV2vImageNotValid            = "VirtV2vImageNotValid"
 	VDDKInvalid                     = "VDDKInvalid"
 	ValidatingVDDK                  = "ValidatingVDDK"
 	VDDKInitImageNotReady           = "VDDKInitImageNotReady"
@@ -133,6 +132,18 @@ const (
 	// PreCopyRequiresBlockStorage (Critical) blocks Hyper-V preCopySourceDisks when a mapped
 	// destination StorageClass has no Block claim property on its CDI StorageProfile.
 	PreCopyRequiresBlockStorage = "PreCopyRequiresBlockStorage"
+	// NicMacAddressFlagsConflict (Critical) blocks when both skipNicMacAddress
+	// and regenerateNicMacAddress are set on the plan.
+	NicMacAddressFlagsConflict = "NicMacAddressFlagsConflict"
+	// RegenerateNicMacRequiresConversion (Critical) blocks regenerateNicMacAddress
+	// with skipGuestConversion (RawCopy) because guest remap needs conversion.
+	RegenerateNicMacRequiresConversion = "RegenerateNicMacRequiresConversion"
+	// RegenerateNicMacUnsupportedUdn (Critical) blocks regenerateNicMacAddress when
+	// the destination is a primary UDN without MAC pinning support.
+	RegenerateNicMacUnsupportedUdn = "RegenerateNicMacUnsupportedUdn"
+	// RegenerateNicMacUnsupportedProvider (Critical) blocks regenerateNicMacAddress
+	// for source providers that do not implement MAC regeneration.
+	RegenerateNicMacUnsupportedProvider = "RegenerateNicMacUnsupportedProvider"
 )
 
 // Categories
@@ -203,6 +214,10 @@ func (r *Reconciler) validate(plan *api.Plan) error {
 		return err
 	}
 
+	r.validateNicMacAddressFlags(plan)
+	r.validateRegenerateNicMacAddress(plan)
+	r.validateRegenerateNicMacProvider(plan)
+
 	if err = r.validateNetworkMap(plan); err != nil {
 		return err
 	}
@@ -225,6 +240,10 @@ func (r *Reconciler) validate(plan *api.Plan) error {
 	}
 
 	if err = r.validateUserDefinedNetwork(ctx); err != nil {
+		return err
+	}
+
+	if err = r.validateRegenerateNicMacUdn(plan); err != nil {
 		return err
 	}
 
@@ -261,15 +280,8 @@ func (r *Reconciler) validate(plan *api.Plan) error {
 		return err
 	}
 
-	if err = r.validateVirtV2vImage(plan); err != nil {
+	if err = r.validateVddkImage(plan); err != nil {
 		return err
-	}
-
-	// Skip VDDK validation when VirtV2vImage is invalid to avoid creating unnecessary jobs.
-	if !plan.Status.HasCondition(VirtV2vImageNotValid) {
-		if err = r.validateVddkImage(plan); err != nil {
-			return err
-		}
 	}
 
 	// Validate version only if migration is OCP to OCP
@@ -587,17 +599,19 @@ func (r *Reconciler) validateCopyAppliance(ctx *plancontext.Context) error {
 		return nil
 	}
 
-	if settings.Settings.ContainerImage == "" {
+	provider := plan.Provider.Source
+	if provider == nil {
+		return nil
+	}
+	if _, err := copyappliance.GetDatacenter(provider); err != nil {
 		plan.Status.SetCondition(libcnd.Condition{
-			Type:     CopyApplianceNotReady,
+			Type:     validation.SourceProviderNotValid,
 			Status:   True,
 			Category: api.CategoryCritical,
 			Reason:   NotSet,
-			Message:  "Copy appliance container image is not configured on the ForkliftController.",
+			Message:  err.Error(),
 		})
-	}
-	provider := plan.Provider.Source
-	if provider == nil {
+		//nolint:nilerr
 		return nil
 	}
 	copyApplianceTemplate, err := copyApplianceTemplateForProvider(r.Client, provider)
@@ -698,6 +712,72 @@ func (r *Reconciler) validateTargetNamespace(plan *api.Plan) (err error) {
 		plan.Status.SetCondition(newCnd)
 	}
 	return
+}
+
+// validateNicMacAddressFlags rejects skipNicMacAddress combined with regenerateNicMacAddress.
+func (r *Reconciler) validateNicMacAddressFlags(plan *api.Plan) {
+	if plan.Spec.SkipNicMacAddress && plan.Spec.RegenerateNicMacAddress {
+		plan.Status.SetCondition(libcnd.Condition{
+			Type:     NicMacAddressFlagsConflict,
+			Status:   True,
+			Category: Critical,
+			Reason:   NotValid,
+			Message:  "skipNicMacAddress and regenerateNicMacAddress are mutually exclusive.",
+		})
+	}
+}
+
+// validateRegenerateNicMacAddress rejects RawCopy with regenerateNicMacAddress.
+func (r *Reconciler) validateRegenerateNicMacAddress(plan *api.Plan) {
+	if plan.Spec.RegenerateNicMacAddress && plan.Spec.SkipGuestConversion {
+		plan.Status.SetCondition(libcnd.Condition{
+			Type:     RegenerateNicMacRequiresConversion,
+			Status:   True,
+			Category: Critical,
+			Reason:   NotValid,
+			Message:  "regenerateNicMacAddress requires guest conversion and cannot be used with skipGuestConversion.",
+		})
+	}
+}
+
+// validateRegenerateNicMacProvider rejects regenerateNicMacAddress for source
+// providers that do not implement MAC regeneration.
+func (r *Reconciler) validateRegenerateNicMacProvider(plan *api.Plan) {
+	if !plan.Spec.RegenerateNicMacAddress || plan.Provider.Source == nil {
+		return
+	}
+	switch plan.Provider.Source.Type() {
+	case api.EC2, api.Azure:
+		plan.Status.SetCondition(libcnd.Condition{
+			Type:     RegenerateNicMacUnsupportedProvider,
+			Status:   True,
+			Category: Critical,
+			Reason:   NotSupported,
+			Message:  "regenerateNicMacAddress is not supported for this source provider.",
+		})
+	}
+}
+
+// validateRegenerateNicMacUdn rejects regenerateNicMacAddress on primary UDN
+// destinations when the cluster does not support UDN MAC pinning.
+func (r *Reconciler) validateRegenerateNicMacUdn(plan *api.Plan) error {
+	if !plan.Spec.RegenerateNicMacAddress || settings.Settings.UdnSupportsMac {
+		return nil
+	}
+	hasUDN, err := plan.DestinationHasUdnNetworkErr(r.Client)
+	if err != nil {
+		return liberr.Wrap(err)
+	}
+	if hasUDN {
+		plan.Status.SetCondition(libcnd.Condition{
+			Type:     RegenerateNicMacUnsupportedUdn,
+			Status:   True,
+			Category: Critical,
+			Reason:   NotSupported,
+			Message:  "regenerateNicMacAddress requires UDN MAC address support.",
+		})
+	}
+	return nil
 }
 
 // Validate unsupported User Defined Network configurations in the destination namespace.
@@ -874,9 +954,35 @@ func (r *Reconciler) validateStorageMap(plan *api.Plan) (err error) {
 		})
 	}
 
+	// Admission may have allowed a plan before the map enabled offload, or
+	// before the map existed. The builder resolves offload secretRefs in the
+	// plan source provider's namespace, so a map admitted against a different
+	// provider pair must not proceed to copy those secrets.
+	if mp.IsUsingOffloadPlugin() && !offloadProvidersMatch(plan, mp) {
+		plan.Status.SetCondition(libcnd.Condition{
+			Type:     OffloadProvidersDisagree,
+			Status:   True,
+			Category: api.CategoryCritical,
+			Message:  "Map.Storage configures copy offload for a different provider pair than the plan.",
+		})
+	}
+
 	plan.Map.Storage = mp
 
 	return
+}
+
+// offloadProvidersMatch is true when the storage map's provider pair is the
+// same as the plan's. An empty map source provider is treated as a mismatch.
+func offloadProvidersMatch(plan *api.Plan, storageMap *api.StorageMap) bool {
+	pair := storageMap.Spec.Provider
+	if pair.Source.Name == "" || pair.Source.Namespace == "" {
+		return false
+	}
+	return pair.Source.Namespace == plan.Spec.Provider.Source.Namespace &&
+		pair.Source.Name == plan.Spec.Provider.Source.Name &&
+		pair.Destination.Namespace == plan.Spec.Provider.Destination.Namespace &&
+		pair.Destination.Name == plan.Spec.Provider.Destination.Name
 }
 
 // aggregateCriticalConcerns appends critical-category concerns from an
@@ -2088,7 +2194,7 @@ func (r *Reconciler) validateVddkImage(plan *api.Plan) (err error) {
 		return
 	}
 
-	vddkImage := settings.GetVDDKImage(source.Spec.Settings)
+	vddkImage := settings.GetStreamingImage(source.Spec.Settings, plan)
 	if vddkImage != "" {
 		var job *batchv1.Job
 		if job, err = r.ensureVddkImageValidationJob(plan); err != nil {
@@ -2102,7 +2208,7 @@ func (r *Reconciler) validateVddkImage(plan *api.Plan) (err error) {
 			Status:   True,
 			Reason:   NotSet,
 			Category: api.CategoryCritical,
-			Message:  "VDDK image is required for warm migration. Set it on the source provider or configure a global VDDK image.",
+			Message:  "A disk streaming image (VDDK or go-nfc) is required for warm migration. Set it on the source provider or configure a global VDDK_IMAGE or GO_NFC_IMAGE.",
 		})
 	}
 	if plan.Spec.SkipGuestConversion && vddkImage == "" && !plan.IsUsingOffloadPlugin() {
@@ -2111,7 +2217,7 @@ func (r *Reconciler) validateVddkImage(plan *api.Plan) (err error) {
 			Status:   True,
 			Reason:   NotSet,
 			Category: api.CategoryCritical,
-			Message:  "VDDK image is required for raw copy mode migration. Set it on the source provider or configure a global VDDK image.",
+			Message:  "A disk streaming image (VDDK or go-nfc) is required for raw copy mode migration. Set it on the source provider or configure a global VDDK_IMAGE or GO_NFC_IMAGE.",
 		})
 	}
 
@@ -2146,7 +2252,7 @@ func jobExceedsDeadline(job *batchv1.Job) bool {
 }
 
 func (r *Reconciler) validateVddkImageJob(job *batchv1.Job, plan *api.Plan) (err error) {
-	image := settings.GetVDDKImage(plan.Provider.Source.Spec.Settings)
+	image := settings.GetStreamingImage(plan.Provider.Source.Spec.Settings, plan)
 	vddkInvalid := libcnd.Condition{
 		Type:     VDDKInvalid,
 		Status:   True,
@@ -2333,7 +2439,7 @@ func (r *Reconciler) ensureNamespace(ctx *plancontext.Context) error {
 }
 
 func getVddkImageValidationJobLabels(plan *api.Plan) map[string]string {
-	image := settings.GetVDDKImage(plan.Provider.Source.Spec.Settings)
+	image := settings.GetStreamingImage(plan.Provider.Source.Spec.Settings, plan)
 	sum := md5.Sum([]byte(image))
 	return map[string]string{
 		"plan": string(plan.UID),
@@ -2342,7 +2448,7 @@ func getVddkImageValidationJobLabels(plan *api.Plan) map[string]string {
 }
 
 func createVddkCheckJob(plan *api.Plan) *batchv1.Job {
-	image := settings.GetVDDKImage(plan.Provider.Source.Spec.Settings)
+	image := settings.GetStreamingImage(plan.Provider.Source.Spec.Settings, plan)
 
 	mount := core.VolumeMount{
 		Name:      VddkVolumeName,
@@ -2422,7 +2528,9 @@ func createVddkCheckJob(plan *api.Plan) *batchv1.Job {
 									core.ResourceMemory: resource.MustParse("500Mi"),
 								},
 							},
-							Image: getVirtV2vImage(plan),
+							// Always the operator-configured image;
+							// never a plan-chosen one.
+							Image: Settings.VirtV2vImage,
 							SecurityContext: &core.SecurityContext{
 								AllowPrivilegeEscalation: ptr.To(false),
 								Capabilities: &core.Capabilities{
@@ -2441,19 +2549,20 @@ func createVddkCheckJob(plan *api.Plan) *batchv1.Job {
 			},
 		},
 	}
-	if sa := resolveServiceAccount(plan); sa != "" {
+	// Operator-configured service account, or the namespace default;
+	// never a plan-chosen one.
+	if sa := Settings.ServiceAccount; sa != "" {
 		job.Spec.Template.Spec.ServiceAccountName = sa
 	}
 	return job
 }
 
 func (r *Reconciler) setupSecret(plan *api.Plan) (err error) {
-	key := client.ObjectKey{
-		Namespace: plan.Provider.Source.Spec.Secret.Namespace,
-		Name:      plan.Provider.Source.Spec.Secret.Name,
-	}
-
 	secret := core.Secret{}
+	key, err := plan.Provider.Source.SecretKey()
+	if err != nil {
+		return
+	}
 	err = r.Get(context.TODO(), key, &secret)
 	if err != nil {
 		return
@@ -2767,23 +2876,6 @@ func (r *Reconciler) validatePodSecurity(plan *api.Plan) error {
 			"plan", plan.Name)
 	}
 
-	return nil
-}
-
-func (r *Reconciler) validateVirtV2vImage(plan *api.Plan) error {
-	if plan.Spec.VirtV2vImage == "" {
-		return nil
-	}
-	img := plan.Spec.VirtV2vImage
-	if !hookutil.ReferenceRegexp.MatchString(img) || !strings.Contains(img, "/") {
-		plan.Status.SetCondition(libcnd.Condition{
-			Type:     VirtV2vImageNotValid,
-			Status:   True,
-			Reason:   NotValid,
-			Category: Critical,
-			Message:  "VirtV2vImage is not a valid container image reference. A fully-qualified image is required (e.g. quay.io/kubev2v/forklift-virt-v2v:latest).",
-		})
-	}
 	return nil
 }
 

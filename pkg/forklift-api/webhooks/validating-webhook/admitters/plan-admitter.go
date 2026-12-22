@@ -2,20 +2,26 @@ package admitters
 
 import (
 	"context"
-
-	v1 "k8s.io/api/storage/v1"
-	cnv "kubevirt.io/api/core/v1"
-	"sigs.k8s.io/controller-runtime/pkg/client"
-
 	"encoding/json"
 	"fmt"
 
 	admissionv1 "k8s.io/api/admission/v1beta1"
+	v1 "k8s.io/api/storage/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	cnv "kubevirt.io/api/core/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
 	"github.com/kubev2v/forklift/pkg/forklift-api/webhooks/util"
 	liberr "github.com/kubev2v/forklift/pkg/lib/error"
+	libref "github.com/kubev2v/forklift/pkg/lib/ref"
 )
+
+// secretsGroupResource is used in SubjectAccessReview checks.
+var secretsGroupResource = schema.GroupResource{Resource: "secrets"}
+
+// podsGroupResource is used in SubjectAccessReview checks.
+var podsGroupResource = schema.GroupResource{Resource: "pods"}
 
 type PlanAdmitter struct {
 	Client              client.Client
@@ -80,6 +86,40 @@ func (admitter *PlanAdmitter) validateStorage() error {
 	return nil
 }
 
+// validateStorageMapAccess requires the requester to hold get on the storage
+// map the plan references, and requires a map that configures copy offload to
+// name the same providers as the plan and grant get on its offload secrets.
+//
+// A plan can still be admitted when the map is missing or does not yet
+// offload. Migration admission re-checks the live map so a later offload
+// enablement cannot deliver secrets the migration author cannot read.
+func (admitter *PlanAdmitter) validateStorageMapAccess(ar *admissionv1.AdmissionReview) error {
+	mapRef := admitter.plan.Spec.Map.Storage
+	if !libref.RefSet(&mapRef) {
+		// A conversion-only plan has no map, and the plan controller reports
+		// any other unset reference as a condition.
+		return nil
+	}
+
+	storageMapGR, err := api.GetGroupResource(&api.StorageMap{})
+	if err != nil {
+		return err
+	}
+	err = util.PermitUser(ar.Request, admitter.Client, storageMapGR, mapRef.Name, mapRef.Namespace, util.Get)
+	if err != nil {
+		log.Error(err, "Unable to access the storage map")
+		return err
+	}
+
+	_, _, err = authorizePlanOffloadCredentials(ar.Request, admitter.Client, &admitter.plan)
+	if err != nil {
+		log.Error(err, "Plan author cannot use the storage map for copy offload", "storageMap", mapRef.Name)
+		return err
+	}
+
+	return nil
+}
+
 func (admitter *PlanAdmitter) validateWarmMigrations() error {
 	providerType := admitter.sourceProvider.Type()
 	if providerType == api.OpenStack && admitter.plan.IsWarm() {
@@ -107,6 +147,110 @@ func (admitter *PlanAdmitter) validateLUKS() error {
 		err := liberr.New(fmt.Sprintf("migration of encrypted disks from source provider of type %s is not supported", providerType))
 		log.Error(err, "Provider type (non-VSphere & non-OVA) does not support LUKS")
 		return err
+	}
+
+	return nil
+}
+
+// podOverridesChanged reports whether the request introduces or changes
+// the plan-level pod overrides. Unchanged overrides are not re-validated.
+func (admitter *PlanAdmitter) podOverridesChanged(request *admissionv1.AdmissionRequest) bool {
+	current := admitter.plan.Spec
+	if request.Operation == admissionv1.Create {
+		return current.VirtV2vImage != "" || current.ServiceAccount != ""
+	}
+	if request.Operation != admissionv1.Update {
+		return false
+	}
+	previous := api.Plan{}
+	if err := json.Unmarshal(request.OldObject.Raw, &previous); err != nil {
+		return true // fail closed
+	}
+	return previous.Spec.VirtV2vImage != current.VirtV2vImage ||
+		previous.Spec.ServiceAccount != current.ServiceAccount
+}
+
+// validatePodOverrides gates the plan-level pod overrides:
+// spec.virtV2vImage is rejected — pods always run the cluster-configured
+// image — and spec.serviceAccount requires the requesting user to be able
+// to create pods in the plan's and target namespaces.
+func (admitter *PlanAdmitter) validatePodOverrides(request *admissionv1.AdmissionRequest) error {
+	spec := admitter.plan.Spec
+	if spec.VirtV2vImage != "" {
+		return liberr.New(
+			"spec.virtV2vImage is no longer supported: migration pods run the cluster-configured " +
+				"virt-v2v image. An administrator can configure it with virt_v2v_image_fqin " +
+				"on the ForkliftController CR. Remove spec.virtV2vImage from the plan.")
+	}
+	if spec.ServiceAccount != "" {
+		for _, namespace := range []string{spec.TargetNamespace, admitter.plan.Namespace} {
+			err := util.PermitUser(request, admitter.Client, podsGroupResource, "", namespace, util.Create)
+			if err != nil {
+				return liberr.Wrap(err, "spec.serviceAccount requires the requesting user to be able to create pods in the plan's and target namespaces")
+			}
+		}
+	}
+	return nil
+}
+
+// validatePlanSecretAccess enforces that the requesting user can read
+// every secret the migration uses on their behalf: the credentials of
+// the source provider and of a remote destination provider, the per-VM
+// LUKS secrets, and — when the destination is this cluster — the secrets
+// of the target namespace where the controller copies them.
+func validatePlanSecretAccess(
+	request *admissionv1.AdmissionRequest,
+	cl client.Client,
+	plan *api.Plan,
+	sourceProvider, destinationProvider *api.Provider,
+) error {
+	// Secret copies land in the target namespace of this cluster only when
+	// the destination is the host cluster; a remote destination is governed
+	// by its own RBAC which a local SubjectAccessReview cannot evaluate.
+	if destinationProvider.IsHost() {
+		err := util.PermitUser(
+			request,
+			cl,
+			secretsGroupResource,
+			"",
+			plan.Spec.TargetNamespace,
+			util.Get)
+		if err != nil {
+			return err
+		}
+	}
+
+	if err := validateProviderSecretAccess(request, cl, sourceProvider); err != nil {
+		return err
+	}
+
+	// A remote destination's credentials are also read by the controller,
+	// to drive the destination cluster; a host destination references no
+	// secret and is skipped.
+	if err := validateProviderSecretAccess(request, cl, destinationProvider); err != nil {
+		return err
+	}
+
+	for _, vm := range plan.Spec.VMs {
+		if vm.LUKS.Name == "" {
+			continue
+		}
+		// The controller resolves a LUKS reference without a namespace to
+		// the plan's namespace; mirror that resolution here.
+		namespace := vm.LUKS.Namespace
+		if namespace == "" {
+			namespace = plan.Namespace
+		}
+		err := util.PermitUser(
+			request,
+			cl,
+			secretsGroupResource,
+			vm.LUKS.Name,
+			namespace,
+			util.Get)
+		if err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -188,6 +332,29 @@ func (admitter *PlanAdmitter) Admit(ar *admissionv1.AdmissionReview) *admissionv
 				log.Error(err, "Unable to access VM")
 				return util.ToAdmissionResponseError(err)
 			}
+		}
+	}
+
+	err = admitter.validateStorageMapAccess(ar)
+	if err != nil {
+		return util.ToAdmissionResponseError(err)
+	}
+
+	// Check whether the user has permission to read the secrets referenced
+	// by the plan and the secrets of the target namespace the plan copies
+	// them to.
+	err = validatePlanSecretAccess(ar.Request, admitter.Client, &admitter.plan, &admitter.sourceProvider, &admitter.destinationProvider)
+	if err != nil {
+		log.Error(err, "Unable to access secrets")
+		return util.ToAdmissionResponseError(err)
+	}
+
+	// Validate the plan-level pod overrides.
+	if admitter.podOverridesChanged(ar.Request) {
+		err = admitter.validatePodOverrides(ar.Request)
+		if err != nil {
+			log.Error(err, "Invalid plan pod overrides")
+			return util.ToAdmissionResponseError(err)
 		}
 	}
 

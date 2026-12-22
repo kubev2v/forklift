@@ -19,47 +19,20 @@ import (
 // Name of the controller, used for its logger and its event source.
 const Name = "copy-appliance"
 
-// ApplianceContainerImageName is where the image is filed in the appliance's
-// podman store. Deliberately not the cluster pull spec: the appliance has no
-// reason to carry the in-cluster registry's hostname, and a digest reference
-// cannot be a tag in a docker archive.
-const ApplianceContainerImageName = "localhost/forklift-copy-appliance"
-
-// AppliancePodmanLoadCommand reads a docker archive on its standard input and
-// adds what it finds to the appliance's podman store.
-const AppliancePodmanLoadCommand = "/usr/local/bin/copy-appliance-template-podman load"
-
 // An appliance is cloned under the name its CR was given, and vCenter rejects a
 // VM name over 80 characters. The API server appends a ~5-char suffix to a
 // GenerateName, so the prefixes below stay well short of that. Nothing reads
 // these names back; appliances are found by their labels.
 const (
-	rootResourcePool = "Resources"
-	appliancePrefix  = "forklift-copy-"
-	checkPrefix      = "forklift-copy-check-"
+	appliancePrefix = "forklift-copy-"
+	checkPrefix     = "forklift-copy-check-"
 )
 
-// Paths for the nbd-orchestrator. The controller image and the appliance both
-// keep the binary at orchestratorBinary (see build/forklift-controller/Containerfile).
 const (
-	orchestratorBinary  = "/usr/local/bin/nbd-orchestrator"
-	orchestratorUnit    = "nbd-orchestrator.service"
-	orchestratorService = "/etc/systemd/system/" + orchestratorUnit
-	applianceCertsDir   = "/etc/pki/nbd"
-	// Staging beside the destination: cannot overwrite a running binary, and a
-	// rename from /tmp would keep a label systemd will not execute.
-	orchestratorStaging = "/usr/local/bin/.nbd-orchestrator.tmp"
-
-	// applianceAnnouncePort is the port the orchestrator serves its export list
-	// on. The appliance image is built with this port alone.
+	orchestratorUnit      = "nbd-orchestrator.service"
+	applianceCertsDir     = "/etc/pki/nbd"
 	applianceAnnouncePort = "8443"
-	applianceBasePort     = 10809
 )
-
-// setupBinary is the appliance setup entry point in the controller image,
-// which the setup pod runs in place of the image's own entry point (see
-// build/forklift-controller/Containerfile).
-const setupBinary = "/usr/local/bin/copy-appliance-setup"
 
 // sshPrivateKeyData is the key the appliance's SSH secret holds its private key
 // under. It matches the name the provider's SSH key secrets use.
@@ -69,9 +42,6 @@ const sshPrivateKeyData = "private-key"
 // not sit on an appliance that is not answering; the step is re-entered on the
 // next pass.
 const sshTimeout = 30 * time.Second
-
-// SSHFileTransferTimeout bounds image load and similar long SSH transfers.
-const SSHFileTransferTimeout = 30 * time.Minute
 
 // ApplianceSSHPort is the port sshd listens on in the appliance image.
 const ApplianceSSHPort = "22"

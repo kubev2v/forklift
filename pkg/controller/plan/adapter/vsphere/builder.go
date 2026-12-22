@@ -13,7 +13,6 @@ import (
 	"net"
 	liburl "net/url"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -35,7 +34,7 @@ import (
 	libitr "github.com/kubev2v/forklift/pkg/lib/itinerary"
 	libref "github.com/kubev2v/forklift/pkg/lib/ref"
 	"github.com/kubev2v/forklift/pkg/lib/util"
-	"github.com/kubev2v/forklift/pkg/nbd-container/announce"
+	"github.com/kubev2v/forklift/pkg/nbd/announce"
 	"github.com/kubev2v/forklift/pkg/settings"
 	"github.com/kubev2v/forklift/pkg/storage/resolver"
 	"github.com/kubev2v/forklift/pkg/templateutil"
@@ -327,6 +326,12 @@ func (r *Builder) PodEnvironment(vmRef ref.Ref, sourceSecret *core.Secret) (env 
 			env = append(env, core.EnvVar{Name: "V2V_preserveStaticIPs", Value: "true"})
 		}
 		env = append(env, core.EnvVar{Name: "V2V_staticIPs", Value: macsToIps})
+	}
+	if remap, remapErr := planbase.MacRemapForPlan(r.Plan, r.Destination.Inventory, planbase.FirstNonEmpty(vm.UUID, vm.ID), vm.ID, macs); remapErr != nil {
+		err = remapErr
+		return
+	} else {
+		env = planbase.AppendMacRemapEnv(env, remap)
 	}
 
 	// Only collect Pod-network MACs for masquerade interfaces on IPv6-enabled
@@ -631,6 +636,10 @@ func (r *Builder) getSourceDetails(vm *model.VM, sourceSecret *core.Secret) (lib
 				path = parent.Path
 			}
 		}
+		if path == "" {
+			err = fmt.Errorf("empty vCenter inventory path for host %q (parent %q)", vm.Host, host.Parent.ID)
+			return
+		}
 		var url *liburl.URL
 		if url, err = liburl.Parse(r.Source.Provider.Spec.URL); err != nil {
 			err = liberr.Wrap(err)
@@ -855,7 +864,7 @@ func (r *Builder) DataVolumes(vmRef ref.Ref, secret *core.Secret, _ *core.Config
 				Blank: &cdi.DataVolumeBlankImage{},
 			}
 		} else {
-			vddkImage := settings.GetVDDKImage(r.Source.Provider.Spec.Settings)
+			vddkImage := settings.GetStreamingImage(r.Source.Provider.Spec.Settings, r.Plan)
 			uuid := vm.UUID
 			if canUseInstanceUUID && vm.InstanceUUID != "" {
 				uuid = vm.InstanceUUID
@@ -1084,6 +1093,15 @@ func (r *Builder) mapNetworks(vm *model.VM, object *cnv.VirtualMachineSpec) (err
 		return
 	}
 
+	srcMACs := make([]string, len(vm.NICs))
+	for i, nic := range vm.NICs {
+		srcMACs[i] = nic.MAC
+	}
+	macRemap, err := planbase.MacRemapForPlan(r.Plan, r.Destination.Inventory, planbase.FirstNonEmpty(vm.UUID, vm.ID), vm.ID, srcMACs)
+	if err != nil {
+		return
+	}
+
 	for i, nic := range vm.NICs {
 		pair, allocated := planbase.AllocateNetwork(pool, pairsBySource[nicKeys[i]])
 		var mapped *api.NetworkPair
@@ -1115,7 +1133,9 @@ func (r *Builder) mapNetworks(vm *model.VM, object *cnv.VirtualMachineSpec) (err
 			Model: interfaceModel,
 		}
 
-		if !r.Plan.Spec.SkipNicMacAddress && (!hasUDN || settings.Settings.UdnSupportsMac) {
+		if r.Plan.Spec.RegenerateNicMacAddress {
+			kInterface.MacAddress = planbase.RemappedMAC(nic.MAC, macRemap)
+		} else if !r.Plan.Spec.SkipNicMacAddress && (!hasUDN || settings.Settings.UdnSupportsMac) {
 			kInterface.MacAddress = nic.MAC
 		}
 
@@ -1548,6 +1568,21 @@ func (r *Builder) loadHosts() (err error) {
 				return
 			}
 		}
+		// Ready can be stale (a cached status), so the binding is
+		// re-verified against the current state before staging credentials.
+		secret := &core.Secret{}
+		if r.Get(
+			context.TODO(),
+			client.ObjectKey{
+				Namespace: host.Spec.Secret.Namespace,
+				Name:      host.Spec.Secret.Name,
+			},
+			secret) != nil {
+			continue
+		}
+		if model.CheckHostBinding(host, r.Source.Provider, secret, m) != nil {
+			continue
+		}
 		ref.ID = m.ID
 		ref.Name = m.Name
 		hostMap[ref.ID] = host
@@ -1628,6 +1663,13 @@ func (r *Builder) resolveHostCredentials(hostID string) (address string, user, p
 		}
 		return
 	}
+	// Re-verify the binding at staging time; the address was verified at
+	// load time, so only the generation, secret namespace and provider key
+	// are re-checked here (nil inventory host).
+	if bErr := model.CheckHostBinding(hostDef, r.Source.Provider, hostSecret, nil); bErr != nil {
+		err = &HostCredentialsError{HostID: hostID, Reason: bErr.Error()}
+		return
+	}
 	user, password = hostSecret.Data["user"], hostSecret.Data["password"]
 	if len(user) == 0 || len(password) == 0 {
 		err = &HostCredentialsError{
@@ -1663,7 +1705,12 @@ func (r *Builder) addHostCredentialsToSecret(secret *core.Secret, hostID string)
 	return nil
 }
 
-// Find host CR secret.
+// Find host CR secret. The returned secret carries the credentials a host
+// connection would use: the host secret's own values. Only the source
+// provider secret of an ESXi endpoint provider (sdkEndpoint=esxi) can
+// supply missing keys; for vCenter providers the provider secret
+// authenticates to vCenter, not to ESXi, so the host secret alone is used.
+// The stored secret is left unchanged.
 func (r *Builder) hostSecret(host *api.Host) (secret *core.Secret, err error) {
 	ref := host.Spec.Secret
 	secret = &core.Secret{}
@@ -1674,9 +1721,13 @@ func (r *Builder) hostSecret(host *api.Host) (secret *core.Secret, err error) {
 			Name:      ref.Name,
 		},
 		secret)
-	err = liberr.Wrap(err)
-
-	return
+	if err != nil {
+		return nil, liberr.Wrap(err)
+	}
+	if r.Source.Provider.Spec.Settings[api.SDK] == api.ESXI {
+		secret = util.SecretWithFallback(secret, r.Source.Secret, "user", "password", "insecureSkipVerify")
+	}
+	return secret, nil
 }
 
 // Find host in the inventory.
@@ -1700,6 +1751,46 @@ func (r *Builder) LunPersistentVolumes(vmRef ref.Ref) (pvs []core.PersistentVolu
 func (r *Builder) LunPersistentVolumeClaims(vmRef ref.Ref) (pvcs []core.PersistentVolumeClaim, err error) {
 	// do nothing
 	return
+}
+
+// offloadProvidersMatch is true when the storage map's provider pair matches
+// the plan. Empty map source provider is a mismatch.
+func (r *Builder) offloadProvidersMatch() bool {
+	pair := r.Map.Storage.Spec.Provider
+	if pair.Source.Name == "" || pair.Source.Namespace == "" {
+		return false
+	}
+	return pair.Source.Namespace == r.Plan.Spec.Provider.Source.Namespace &&
+		pair.Source.Name == r.Plan.Spec.Provider.Source.Name &&
+		pair.Destination.Namespace == r.Plan.Spec.Provider.Destination.Namespace &&
+		pair.Destination.Name == r.Plan.Spec.Provider.Destination.Name
+}
+
+// ensureOffloadCredentialAuthorization refuses to copy array credentials when
+// the storage map's provider pair disagrees with the plan, or when the live
+// map no longer matches the version the migration was authorized against.
+func (r *Builder) ensureOffloadCredentialAuthorization() error {
+	if r.Map.Storage == nil || !r.Map.Storage.IsUsingOffloadPlugin() {
+		return nil
+	}
+	if !r.offloadProvidersMatch() {
+		return liberr.New("storage map configures copy offload for a different provider pair than the plan")
+	}
+	// Maps loaded from the API always carry a resourceVersion. Bind the copy
+	// to that version when present so a map change after admission cannot
+	// deliver newly referenced secrets.
+	if r.Migration == nil || r.Map.Storage.ResourceVersion == "" {
+		return nil
+	}
+	want := api.AuthorizedStorageMapVersion(r.Map.Storage)
+	got := ""
+	if r.Migration.Annotations != nil {
+		got = r.Migration.Annotations[api.AnnAuthorizedStorageMapVersion]
+	}
+	if got != want {
+		return liberr.New("storage map changed since this migration was authorized; create a new migration")
+	}
+	return nil
 }
 
 // FIXME rgolan - the behaviour needs to be per disk hense this method is flawed. Needs a bigger change.
@@ -1734,6 +1825,10 @@ func (r *Builder) SupportsVolumePopulators() bool {
 // PopulatorVolumes creates PVC in case the their are needed for the disks
 // in context, and according to the offload plugin configuration in the StorageMap
 func (r *Builder) PopulatorVolumes(vmRef ref.Ref, annotations map[string]string, secretName string) (pvcs []*core.PersistentVolumeClaim, err error) {
+	if err = r.ensureOffloadCredentialAuthorization(); err != nil {
+		return
+	}
+
 	vm := &model.VM{}
 	err = r.Source.Inventory.Find(vm, vmRef)
 	if err != nil {
@@ -1775,6 +1870,27 @@ func (r *Builder) PopulatorVolumes(vmRef ref.Ref, annotations map[string]string,
 	dsNaaMap := make(map[string]string)
 
 	rdmMapped := r.rdmStorageMappings(dsMapIn, sortedDisks, naaPrefixes)
+
+	// Warm offload PVC markers must use the same checkpoint id CDI will see on
+	// the DataVolume (transfer-client MoRef when Host CRs are present).
+	warmCheckpoint := ""
+	if r.Plan.IsWarm() {
+		if v := r.getPlanVMStatus(vm); v != nil && v.Warm != nil && len(v.Warm.Precopies) > 0 {
+			warmCheckpoint = v.Warm.Precopies[len(v.Warm.Precopies)-1].Snapshot
+			if strings.TrimSpace(warmCheckpoint) != "" {
+				vsphereClient := &Client{Context: r.Context}
+				if err = vsphereClient.connect(); err != nil {
+					return
+				}
+				hostsFn := func() (map[string]*api.Host, error) { return r.hosts, nil }
+				warmCheckpoint, err = vsphereClient.checkpointIDForTransfer(vmRef, warmCheckpoint, hostsFn)
+				vsphereClient.Close()
+				if err != nil {
+					return
+				}
+			}
+		}
+	}
 
 	for i := range dsMapIn {
 		mapped := &dsMapIn[i]
@@ -1949,18 +2065,16 @@ func (r *Builder) PopulatorVolumes(vmRef ref.Ref, annotations map[string]string,
 					pvc.Annotations[planbase.AnnImportBackingFile] = baseVolume(disk.File, r.Plan.IsWarm())
 					pvc.Annotations[planbase.AnnUUID] = uuid
 					pvc.Annotations[planbase.AnnThumbprint] = thumbprint
-					pvc.Annotations[planbase.AnnVddkInitImageURL] = settings.GetVDDKImage(r.Source.Provider.Spec.Settings)
+					pvc.Annotations[planbase.AnnVddkInitImageURL] = settings.GetStreamingImage(r.Source.Provider.Spec.Settings, r.Plan)
 					pvc.Annotations[planbase.AnnPodPhase] = "Succeeded"
 					pvc.Annotations[planbase.AnnSource] = "vddk"
 
-					n := len(v.Warm.Precopies)
-					if n > 0 { // Should be 1 at this point
-						snapshot := v.Warm.Precopies[n-1].Snapshot
+					if warmCheckpoint != "" {
 						pvc.Annotations[planbase.AnnFinalCheckpoint] = "false"
-						pvc.Annotations[planbase.AnnCurrentCheckpoint] = snapshot
+						pvc.Annotations[planbase.AnnCurrentCheckpoint] = warmCheckpoint
 						pvc.Annotations[planbase.AnnPreviousCheckpoint] = ""
 
-						copied := fmt.Sprintf("%s.%s", planbase.AnnCheckpointsCopied, snapshot)
+						copied := fmt.Sprintf("%s.%s", planbase.AnnCheckpointsCopied, warmCheckpoint)
 						pvc.Annotations[copied] = "xcopy-initial-offload"                // Any value should work here
 						pvc.Annotations[planbase.AnnImportPod] = "xcopy-initial-offload" // Should match above
 					}
@@ -2619,21 +2733,31 @@ func (r *Builder) mergeSecrets(migrationSecret, migrationSecretNS, storageVendor
 		}
 	}
 
-	// Add controller-level settings for host leases (copy offload)
-	if settings.Settings.HostLeaseNamespace != "" {
-		dst.Data["HOST_LEASE_NAMESPACE"] = []byte(settings.Settings.HostLeaseNamespace)
-	}
+	// The worker takes its ESXi rescan lock in the namespace it runs in. It
+	// used to take it in the namespace Forklift is installed in, which meant
+	// granting a tenant ServiceAccount write on the operator's leases.
+	// Rescans are therefore serialized per target namespace rather than
+	// cluster-wide.
+	dst.Data["HOST_LEASE_NAMESPACE"] = []byte(migrationSecretNS)
 	if settings.Settings.HostLeaseDurationSeconds != "" {
 		dst.Data["HOST_LEASE_DURATION_SECONDS"] = []byte(settings.Settings.HostLeaseDurationSeconds)
 	}
 
-	// Add SSH keys for vSphere providers
-	if r.Source.Provider.Type() == api.VSphere {
+	// The provider's SSH private key reaches the ESXi hosts, and this secret
+	// is readable by anyone with access to the target namespace. Only the ssh
+	// clone method consumes it, so no other method receives it. Strip keys on
+	// the non-ssh path so an update of a secret written by an older release
+	// (or a prior ssh run) does not keep them via maps.Copy.
+	deliverSSH := r.Source.Provider.Type() == api.VSphere && !nfsCopy && r.esxiCloneMethod() == api.ESXiCloneMethodSSH
+	if deliverSSH {
 		err := r.addSSHKeysToSecret(dst)
 		if err != nil {
 			r.Log.Error(err, "Failed to add SSH keys to secret", "secret", dst.Name)
 			// Continue without SSH keys - this will fall back to VIB method or fail gracefully
 		}
+	} else {
+		delete(dst.Data, "SSH_PRIVATE_KEY")
+		delete(dst.Data, "SSH_PUBLIC_KEY")
 	}
 
 	if err := controllerutil.SetOwnerReference(pvc, dst, r.Scheme()); err != nil {
@@ -2653,6 +2777,10 @@ func (r *Builder) mergeSecrets(migrationSecret, migrationSecretNS, storageVendor
 		}
 	} else {
 		maps.Copy(existing.Data, dst.Data)
+		if !deliverSSH {
+			delete(existing.Data, "SSH_PRIVATE_KEY")
+			delete(existing.Data, "SSH_PUBLIC_KEY")
+		}
 		if err := controllerutil.SetOwnerReference(pvc, existing, r.Scheme()); err != nil {
 			return fmt.Errorf("failed to set owner reference: %w", err)
 		}
@@ -2664,6 +2792,14 @@ func (r *Builder) mergeSecrets(migrationSecret, migrationSecretNS, storageVendor
 	return nil
 }
 
+// ensurePopulatorServiceAccount creates the identity the offload worker pod
+// runs as, in the namespace the plan targets, together with the permissions
+// the worker needs there.
+//
+// Nothing here may grant that identity access to the namespace Forklift is
+// installed in. A user who can run a pod in the target namespace can run it as
+// this ServiceAccount, so every permission below is one that user already
+// holds in their own namespace.
 func (r *Builder) ensurePopulatorServiceAccount(namespace string) error {
 	r.Log.Info("Ensuring a ServiceAccount for the volume-populator SA")
 	sa := core.ServiceAccount{
@@ -2695,7 +2831,19 @@ func (r *Builder) ensurePopulatorServiceAccount(namespace string) error {
 		},
 	}
 	err = r.Destination.Create(context.TODO(), &role, &client.CreateOptions{})
-	if err != nil && !k8serr.IsAlreadyExists(err) {
+	if k8serr.IsAlreadyExists(err) {
+		// Namespaces that already have the older PVC-only role must pick up
+		// lease verbs after upgrade. Create ignores the new rules, so update.
+		existing := &rbacv1.Role{}
+		if err = r.Destination.Get(context.TODO(), client.ObjectKey{
+			Name: role.Name, Namespace: namespace,
+		}, existing); err != nil {
+			return err
+		}
+		existing.Rules = role.Rules
+		err = r.Destination.Update(context.TODO(), existing)
+	}
+	if err != nil {
 		return err
 	}
 
@@ -2724,145 +2872,8 @@ func (r *Builder) ensurePopulatorServiceAccount(namespace string) error {
 		return err
 	}
 
-	// Create or update Role in openshift-mtv namespace for cross-namespace lease + secret access
-	desiredRules := []rbacv1.PolicyRule{
-		{
-			APIGroups: []string{"coordination.k8s.io"},
-			Resources: []string{"leases"},
-			Verbs:     []string{"get", "list", "watch", "create", "update"},
-		},
-		{
-			APIGroups:     []string{""},
-			Resources:     []string{"secrets"},
-			Verbs:         []string{"get", "update", "patch"},
-			ResourceNames: []string{storageArraySecretName},
-		},
-	}
-	updatedMtvRole := &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: "populator-lease-reader", Namespace: storageArraySecretNSName}}
-	_, err = controllerutil.CreateOrPatch(
-		context.TODO(),
-		r.Destination.Client,
-		updatedMtvRole, func() error {
-			updatedMtvRole.Rules = desiredRules
-			return nil
-		})
-	if err != nil {
-		return err
-	}
-
-	// Create RoleBinding in openshift-mtv namespace
-	mtvBinding := rbacv1.RoleBinding{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "populator-lease-reader-binding",
-			Namespace: storageArraySecretNSName,
-		},
-		Subjects: []rbacv1.Subject{
-			{
-				Kind:      "ServiceAccount",
-				Name:      "populator",
-				Namespace: namespace,
-			},
-		},
-		RoleRef: rbacv1.RoleRef{
-			Kind:     "Role",
-			Name:     "populator-lease-reader",
-			APIGroup: "rbac.authorization.k8s.io",
-		},
-	}
-
-	updatedMtvBinding := &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: mtvBinding.Name, Namespace: mtvBinding.Namespace}}
-	_, err = controllerutil.CreateOrPatch(
-		context.TODO(),
-		r.Destination.Client,
-		updatedMtvBinding, func() error {
-			if updatedMtvBinding.CreationTimestamp.IsZero() {
-				updatedMtvBinding.Subjects = mtvBinding.Subjects
-				updatedMtvBinding.RoleRef = mtvBinding.RoleRef
-			} else {
-				if !slices.Contains(updatedMtvBinding.Subjects, mtvBinding.Subjects[0]) {
-					updatedMtvBinding.Subjects = append(updatedMtvBinding.Subjects, mtvBinding.Subjects[0])
-				}
-			}
-			return nil
-		})
-	if err != nil {
-		return err
-	}
-
-	// Pre-create the shared storage-array-secret so populator pods can
-	// cache FlashSystem auth tokens in it via Patch.
-	storageSecret := &core.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      storageArraySecretName,
-			Namespace: storageArraySecretNSName,
-		},
-		Data: map[string][]byte{},
-	}
-	if err := r.Destination.Create(context.TODO(), storageSecret, &client.CreateOptions{}); err != nil && !k8serr.IsAlreadyExists(err) {
-		return err
-	}
-
-	clusterRole := rbacv1.ClusterRole{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "populator-pv-reader",
-		},
-		Rules: []rbacv1.PolicyRule{
-			{
-				APIGroups: []string{""},
-				Resources: []string{"persistentvolumes"},
-				Verbs:     []string{"get"},
-			},
-		},
-	}
-
-	err = r.Destination.Create(context.TODO(), &clusterRole, &client.CreateOptions{})
-	if err != nil && !k8serr.IsAlreadyExists(err) {
-		return err
-	}
-	crBinding := rbacv1.ClusterRoleBinding{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "populator-pv-reader-binding",
-		},
-		Subjects: []rbacv1.Subject{
-			{
-				Kind:      "ServiceAccount",
-				Name:      "populator",
-				Namespace: namespace,
-			},
-		},
-		RoleRef: rbacv1.RoleRef{
-			Kind:     "ClusterRole",
-			Name:     "populator-pv-reader",
-			APIGroup: "rbac.authorization.k8s.io",
-		},
-	}
-
-	deploy := &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: crBinding.Name}}
-	_, err = controllerutil.CreateOrPatch(
-		context.TODO(),
-		r.Destination.Client,
-		deploy, func() error {
-			if deploy.CreationTimestamp.IsZero() {
-				deploy.Subjects = crBinding.Subjects
-				deploy.RoleRef = crBinding.RoleRef
-			} else {
-				if !slices.Contains(deploy.Subjects, crBinding.Subjects[0]) {
-					deploy.Subjects = append(deploy.Subjects, crBinding.Subjects[0])
-				}
-			}
-			return nil
-		})
-	if err != nil {
-		return err
-	}
-
 	return nil
 }
-
-const (
-	storageArraySecretName   = "storage-array-secret"
-	storageArraySecretNSName = "openshift-mtv"
-)
 
 // addSSHKeysToSecret adds SSH keys from provider controller to the migration secret
 func (r *Builder) addSSHKeysToSecret(secret *core.Secret) error {
@@ -2977,6 +2988,10 @@ func (r *Builder) ensureXCopyVolumePopulator(vp *api.VSphereXcopyVolumePopulator
 // CsiImportPVCs creates PVCs for disks that have CsiVolumeImport configured.
 // VMDK disks are skipped (handled by DataVolumes via VDDK or PopulatorVolumes via xcopy).
 func (r *Builder) CsiImportPVCs(vmRef ref.Ref, pvcLabels map[string]string) (pvcs []core.PersistentVolumeClaim, err error) {
+	if err = r.ensureOffloadCredentialAuthorization(); err != nil {
+		return
+	}
+
 	vm := &model.VM{}
 	if err = r.Source.Inventory.Find(vm, vmRef); err != nil {
 		err = liberr.Wrap(err, "vm", vmRef.String())
@@ -3133,6 +3148,10 @@ func (r *Builder) AdoptDownloadCookieSecretOwner(_ *cdi.DataVolume) error {
 }
 
 func (r *Builder) RefreshImportCredentials(_ *cdi.DataVolume) (bool, error) {
+	return false, nil
+}
+
+func (r *Builder) RefreshPopulatorCredentials(_ *core.PersistentVolumeClaim) (bool, error) {
 	return false, nil
 }
 

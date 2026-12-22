@@ -7,9 +7,11 @@ import "sort"
 type SettingType string
 
 const (
-	TypeString SettingType = "string"
-	TypeBool   SettingType = "bool"
-	TypeInt    SettingType = "int"
+	TypeString      SettingType = "string"
+	TypeBool        SettingType = "bool"
+	TypeInt         SettingType = "int"
+	TypeFloat       SettingType = "float"
+	TypeStringSlice SettingType = "string-slice"
 )
 
 // SettingCategory represents the category of a setting.

@@ -9,11 +9,11 @@ import (
 	"time"
 
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
+	libcnd "github.com/kubev2v/forklift/pkg/lib/condition"
 	liberr "github.com/kubev2v/forklift/pkg/lib/error"
 	"github.com/kubev2v/forklift/pkg/lib/logging"
 	libvsphere "github.com/kubev2v/forklift/pkg/lib/vsphere"
-	"github.com/kubev2v/forklift/pkg/nbd-container/announce"
-	"github.com/kubev2v/forklift/pkg/nbd-container/runner"
+	"github.com/kubev2v/forklift/pkg/nbd/announce"
 	"github.com/vmware/govmomi"
 	"github.com/vmware/govmomi/fault"
 	"github.com/vmware/govmomi/find"
@@ -39,18 +39,32 @@ type ApplianceContext struct {
 	VCenter         *govmomi.Client
 	Log             logging.LevelLogger
 	// NbdSsl requires mutual TLS on nbdkit exports (provider copyApplianceNbdSsl).
-	NbdSsl     bool
-	finder     *find.Finder
-	folder     *object.Folder
-	datacenter *object.Datacenter
+	NbdSsl        bool
+	finder        *find.Finder
+	folder        *object.Folder
+	templateMoRef string
+}
+
+// GetDatacenter returns the provider setting required for copy appliance placement.
+func GetDatacenter(provider *api.Provider) (string, error) {
+	name := provider.Setting(api.Datacenter)
+	if name == "" {
+		return "", liberr.New("copy appliances require spec.settings.datacenter on the source provider", "provider", provider.Name)
+	}
+	return name, nil
 }
 
 // NewApplianceContext connects to the source vCenter and resolves the
-// appliance's datacenter and inventory folder. The caller owns the returned
+// provider's datacenter and the appliance's inventory folder. The caller owns the returned
 // context and must Close it.
-func NewApplianceContext(ctx context.Context, appliance *api.CopyAppliance, provider *api.Provider, secret, applianceSecret *core.Secret, log logging.LevelLogger) (ac *ApplianceContext, err error) {
+func NewApplianceContext(ctx context.Context, appliance *api.CopyAppliance, templateMoRef string, provider *api.Provider, secret, applianceSecret *core.Secret, log logging.LevelLogger) (ac *ApplianceContext, err error) {
+	name, err := GetDatacenter(provider)
+	if err != nil {
+		return
+	}
 	ac = &ApplianceContext{
 		Appliance:       appliance,
+		templateMoRef:   templateMoRef,
 		Secret:          secret,
 		ApplianceSecret: applianceSecret,
 		Log:             log,
@@ -67,19 +81,14 @@ func NewApplianceContext(ctx context.Context, appliance *api.CopyAppliance, prov
 		err = liberr.Wrap(err)
 		return
 	}
-	s, err := libvsphere.NewSession(ctx, ac.VCenter, false)
+	ac.finder = find.NewFinder(ac.VCenter.Client, false)
+	dc, err := ac.finder.Datacenter(ctx, name)
 	if err != nil {
 		err = liberr.Wrap(err)
 		return
 	}
-	ac.finder = s.Finder
-	ac.datacenter, err = ac.finder.DatacenterOrDefault(ctx, ac.Appliance.Spec.Datacenter)
-	if err != nil {
-		err = liberr.Wrap(err)
-		return
-	}
-	ac.finder.SetDatacenter(ac.datacenter)
-	ac.folder, err = ac.finder.FolderOrDefault(ctx, ac.Appliance.Spec.Folder)
+	ac.finder.SetDatacenter(dc)
+	ac.folder, err = ac.finder.Folder(ctx, ac.Appliance.Spec.Folder.ID)
 	if err != nil {
 		err = liberr.Wrap(err)
 		return
@@ -136,25 +145,24 @@ func (r *ApplianceContext) CheckInstance() (err error) {
 func (r *ApplianceContext) CloneVM(ctx context.Context) (task *object.Task, err error) {
 	// A concurrent reconcile may already have created the VM. Adopt it instead
 	// of starting a second CloneVM_Task (DuplicateName / permission races).
-	if existing, findErr := r.finder.VirtualMachine(ctx, r.Appliance.Spec.Folder+"/"+r.Appliance.Name); findErr == nil {
+	if existing, findErr := r.finder.VirtualMachine(ctx, r.folder.InventoryPath+"/"+r.Appliance.Name); findErr == nil {
 		r.Appliance.Status.MoRef = existing.Reference().Value
 		r.Log.Info("Adopting existing appliance VM.", "name", r.Appliance.Name, "moref", r.Appliance.Status.MoRef)
 		return
 	}
 
-	pool, err := r.finder.ResourcePool(ctx, r.Appliance.Spec.ResourcePool)
+	template, err := r.finder.VirtualMachine(ctx, r.templateMoRef)
 	if err != nil {
-		err = liberr.Wrap(err)
+		err = liberr.Wrap(err, "template", r.templateMoRef)
 		return
 	}
-	ds, err := r.finder.Datastore(ctx, r.Appliance.Spec.Datastore)
+	pool, err := r.clonePool(ctx, template)
 	if err != nil {
-		err = liberr.Wrap(err)
 		return
 	}
-	template, err := r.finder.VirtualMachine(ctx, r.Appliance.Spec.Template)
+	ds, err := r.finder.Datastore(ctx, r.Appliance.Spec.Datastore.ID)
 	if err != nil {
-		err = liberr.Wrap(err, "template", r.Appliance.Spec.Template)
+		err = liberr.Wrap(err)
 		return
 	}
 	encrypted, profiles, err := r.sourceEncryption(ctx)
@@ -193,10 +201,31 @@ func (r *ApplianceContext) CloneVM(ctx context.Context) (task *object.Task, err 
 	cloneSpec.Config.DeviceChange = changes
 	task, err = template.Clone(ctx, r.folder, r.Appliance.Name, cloneSpec)
 	if err != nil {
-		err = liberr.Wrap(err, "template", r.Appliance.Spec.Template)
+		err = liberr.Wrap(err, "template", template.Reference().Value)
 		return
 	}
 	r.Log.Info("Cloning appliance VM.", "name", r.Appliance.Name)
+	return
+}
+
+// clonePool resolves an explicit pool or the root pool of the template host's compute resource.
+func (r *ApplianceContext) clonePool(ctx context.Context, template *object.VirtualMachine) (pool *object.ResourcePool, err error) {
+	if override := r.Appliance.Spec.ResourcePool; override != nil {
+		pool, err = r.finder.ResourcePool(ctx, override.ID)
+		if err != nil {
+			err = liberr.Wrap(err, "resourcePool", override.ID)
+		}
+		return
+	}
+	host, err := template.HostSystem(ctx)
+	if err != nil {
+		err = liberr.Wrap(err, "template", template.Reference().Value)
+		return
+	}
+	pool, err = host.ResourcePool(ctx)
+	if err != nil {
+		err = liberr.Wrap(err, "host", host.Reference().Value)
+	}
 	return
 }
 
@@ -364,7 +393,7 @@ func (r *ApplianceContext) VM(moRef string) (vm *object.VirtualMachine) {
 	return
 }
 
-// AttachDisks hot-attaches every spec disk that is not already on the appliance
+// AttachDisks attaches every spec disk that is not already on the appliance
 // VM and returns the reconfigure task that will do it.
 func (r *ApplianceContext) AttachDisks(ctx context.Context, vm *object.VirtualMachine) (task *object.Task, err error) {
 	devices, err := vm.Device(ctx)
@@ -468,6 +497,9 @@ func (r *ApplianceContext) WaitForExports(ctx context.Context) (done bool, err e
 
 	exports, err := client.Disks(ctx, net.JoinHostPort(address, applianceAnnouncePort))
 	if err != nil {
+		if r.exportWaitExpired() {
+			return false, liberr.Wrap(err, "timed out waiting for the appliance to announce exports", "address", address, "timeout", exportWaitLimit)
+		}
 		var timeout interface{ Timeout() bool }
 		if isStarting(err) ||
 			errors.Is(err, syscall.ECONNREFUSED) ||
@@ -483,6 +515,13 @@ func (r *ApplianceContext) WaitForExports(ctx context.Context) (done bool, err e
 
 	attached := r.Appliance.Spec.AttachDisks
 	if len(exports) < len(attached) {
+		if r.exportWaitExpired() {
+			_, err = matchExports(attached, exports)
+			if err != nil {
+				return false, liberr.Wrap(err, "timed out waiting for disk exports", "address", address, "timeout", exportWaitLimit)
+			}
+			return false, liberr.New("timed out waiting for disk exports", "exported", len(exports), "attached", len(attached))
+		}
 		r.Log.Info("The appliance has not exported every disk yet.",
 			"address", address,
 			"exported", len(exports),
@@ -501,11 +540,24 @@ func (r *ApplianceContext) WaitForExports(ctx context.Context) (done bool, err e
 	return
 }
 
+const exportWaitLimit = 5 * time.Minute
+
+// exportWaitExpired measures the current wait from its persisted Ready transition.
+func (r *ApplianceContext) exportWaitExpired() bool {
+	// FindCondition omits the previous pass's condition while staging its replacement.
+	//nolint:staticcheck
+	for _, c := range r.Appliance.Status.Conditions.List {
+		if c.Type == libcnd.Ready && c.Reason == api.PhaseWaitForExports {
+			return time.Since(c.LastTransitionTime.Time) >= exportWaitLimit
+		}
+	}
+	return false
+}
+
 // matchExports finds the announced NBD export for each attached disk by serial.
-// Extra announced exports are ignored; WaitForExports already waits until the
-// guest has at least as many exports as attached disks.
-func matchExports(attached []api.AttachedDisk, announced []runner.Export) ([]api.ApplianceExport, error) {
-	byID := make(map[string]runner.Export, len(announced))
+// Extra announced exports are ignored.
+func matchExports(attached []api.AttachedDisk, announced []announce.Export) ([]api.ApplianceExport, error) {
+	byID := make(map[string]announce.Export, len(announced))
 	for _, export := range announced {
 		if id := normalizeDiskID(export.WWID); id != "" {
 			byID[id] = export
@@ -592,7 +644,7 @@ func (r *ApplianceContext) buildAttachDiskChanges(devices object.VirtualDeviceLi
 
 // SSHClient logs in to the appliance, and reports whether it answered. The
 // caller owns the returned client and must Close it.
-func (r *ApplianceContext) SSHClient(ctx context.Context, timeout time.Duration) (client *SSHClient, ready bool, err error) {
+func (r *ApplianceContext) SSHClient(ctx context.Context) (client *SSHClient, ready bool, err error) {
 	address, ok := r.Appliance.Address()
 	if !ok {
 		err = liberr.New(
@@ -623,21 +675,8 @@ func (r *ApplianceContext) SSHClient(ctx context.Context, timeout time.Duration)
 		client = nil
 		return
 	}
-	err = client.SetTimeout(timeout)
-	if err != nil {
-		_ = client.Close()
-		client = nil
-		ready = false
-	}
-	return
-}
 
-// ServerTLS is the half of the TLS material the appliance needs: the CA to
-// verify clients against, and the certificate and key it serves with. The
-// client half stays in the cluster. Keyed by the file name each lands under in
-// applianceCertsDir.
-func (r *ApplianceContext) ServerTLS() (files map[string][]byte, err error) {
-	return r.tlsData(announce.CACert, announce.ServerCert, announce.ServerKey)
+	return
 }
 
 // ClientTLS is the half the controller keeps, to query the appliance's export

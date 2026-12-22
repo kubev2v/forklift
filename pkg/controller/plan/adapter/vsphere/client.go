@@ -4,15 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
 	planapi "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/plan"
 	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/ref"
-	"github.com/kubev2v/forklift/pkg/controller/base"
 	plancontext "github.com/kubev2v/forklift/pkg/controller/plan/context"
 	"github.com/kubev2v/forklift/pkg/controller/plan/util"
 	model "github.com/kubev2v/forklift/pkg/controller/provider/web/vsphere"
 	liberr "github.com/kubev2v/forklift/pkg/lib/error"
+	libutil "github.com/kubev2v/forklift/pkg/lib/util"
 	libvsphere "github.com/kubev2v/forklift/pkg/lib/vsphere"
 	"github.com/kubev2v/forklift/pkg/storage/resolver"
 	"github.com/vmware/govmomi"
@@ -39,6 +40,10 @@ const (
 var ErrTaskNotFound = errors.New("not found")
 var ErrTaskNotFoundPropSet = errors.New("not found property set")
 var ErrTaskValueNotFound = errors.New("no task value found for task")
+
+// errWarmSnapshotNotReady means vCenter does not yet expose this create's precopy.
+// Soft-retry in CheckSnapshotReady. Other errors are propagated.
+var errWarmSnapshotNotReady = errors.New("warm snapshot not ready on vCenter")
 
 // vSphere VM Client
 type Client struct {
@@ -124,12 +129,21 @@ func (r *Client) RemoveSnapshot(vmRef ref.Ref, snapshot string, hosts util.Hosts
 	if existingTaskId := r.findRunningSnapshotTask(vmRef, vm, hosts, removeSnapshotTaskName); existingTaskId != "" {
 		return existingTaskId, nil
 	}
+	// Skip when Precopy.Snapshot is unset. Name fallback would remove the wrong snapshot.
+	if strings.TrimSpace(snapshot) == "" {
+		return "", nil
+	}
+	// Stored id is a vCenter MoRef. Map it to one valid on this VM's client (often ESXi).
+	removeId, err := snapshotIDOnClient(vm, snapshot)
+	if err != nil {
+		return "", liberr.Wrap(err)
+	}
 	r.Log.Info("Removing snapshot",
 		"vmRef", vmRef,
-		"snapshot", snapshot,
+		"snapshot", removeId,
 		"children", false)
 
-	task, err := vm.RemoveSnapshot(context.TODO(), snapshot, false, ptr.To(true))
+	task, err := vm.RemoveSnapshot(context.TODO(), removeId, false, ptr.To(true))
 	if err != nil {
 		return "", liberr.Wrap(err)
 	}
@@ -145,12 +159,20 @@ func (r *Client) SetCheckpoints(vmRef ref.Ref, precopies []planapi.Precopy, data
 		previous = precopies[n-2]
 	}
 
+	// Remap the stored vCenter MoRef to one the transfer client understands
+	// (often ESXi when Host CRs are present). Deep inspection still uses Precopy.Snapshot.
+	currentCheckpoint, err := r.checkpointIDForTransfer(vmRef, current.Snapshot, hosts)
+	if err != nil {
+		return err
+	}
+
 	r.Log.V(1).Info("SetCheckpoint",
 		"vmRef", vmRef,
 		"precopies", precopies,
 		"datavolumes", datavolumes,
 		"final", final,
 		"current", current.Snapshot,
+		"currentCheckpoint", currentCheckpoint,
 		"previous", previous.Snapshot)
 
 	changeIds := previous.DeltaMap()
@@ -158,7 +180,7 @@ func (r *Client) SetCheckpoints(vmRef ref.Ref, precopies []planapi.Precopy, data
 		dv := &datavolumes[i]
 		alreadyExists := false
 		for _, checkpoint := range dv.Spec.Checkpoints {
-			if checkpoint.Current == current.Snapshot {
+			if checkpoint.Current == currentCheckpoint {
 				r.Log.V(1).Info("Snapshot already exists in DataVolume checkpoints list", "vmRef", vmRef, "DataVolume", dv.Name, "checkpoints", dv.Spec.Checkpoints)
 				alreadyExists = true
 				break
@@ -166,7 +188,7 @@ func (r *Client) SetCheckpoints(vmRef ref.Ref, precopies []planapi.Precopy, data
 		}
 		if !alreadyExists {
 			dv.Spec.Checkpoints = append(dv.Spec.Checkpoints, cdi.DataVolumeCheckpoint{
-				Current:  current.Snapshot,
+				Current:  currentCheckpoint,
 				Previous: changeIds[dv.Spec.Source.VDDK.BackingFile],
 			})
 		}
@@ -279,10 +301,18 @@ func (r *Client) PreTransferActions(vmRef ref.Ref) (ready bool, err error) {
 
 // Get a mapping of disks and change IDs for a given snapshot.
 func (r *Client) GetSnapshotDeltas(vmRef ref.Ref, snapshotId string, hosts util.HostsFunc) (changeIdMapping map[string]string, err error) {
-	vm, err := r.getVM(vmRef, hosts)
+	// Read deltas via the provider URL client so a stored vCenter MoRef resolves.
+	// snapshotIDOnClient also covers in-flight plans that still hold an ESXi MoRef.
+	vm, err := r.getProviderVM(vmRef)
 	if err != nil {
 		return
 	}
+	resolvedId, resolveErr := snapshotIDOnClient(vm, snapshotId)
+	if resolveErr != nil {
+		err = liberr.Wrap(resolveErr, "vm", vm.Reference().Value, "snapshot", snapshotId)
+		return
+	}
+	snapshotId = resolvedId
 
 	var snapshot mo.VirtualMachineSnapshot
 	err = vm.Properties(
@@ -365,8 +395,19 @@ func (r *Client) CheckSnapshotReady(vmRef ref.Ref, precopy planapi.Precopy, host
 		// Empty result so the task did not finish retry
 		return false, "", nil
 	}
-	snapshotId = taskInfo.Result.(types.ManagedObjectReference).Value
-	return
+	// ESXi create returns host-local MoRefs. Store the vCenter MoRef instead
+	// so deep inspection / CDI can open the snapshot.
+	snapshotId, err = r.providerSnapshotMoref(vmRef)
+	if err != nil {
+		if errors.Is(err, errWarmSnapshotNotReady) {
+			r.Log.Info("Warm snapshot not yet visible on vCenter, will retry",
+				"vmRef", vmRef,
+				"error", err)
+			return false, "", nil
+		}
+		return false, "", liberr.Wrap(err)
+	}
+	return true, snapshotId, nil
 }
 
 func (r *Client) checkTaskStatus(taskInfo *types.TaskInfo) (ready bool, err error) {
@@ -485,15 +526,29 @@ func (r *Client) getHostClient(hostDef *v1beta1.Host, host *model.Host) (client 
 		err = liberr.Wrap(err)
 		return
 	}
+	// Same fallback as the host controller and builder: the host secret's
+	// own values, with missing keys filled from the source provider secret
+	// for ESXi endpoint providers (vCenter credentials cannot authenticate
+	// to ESXi). The stored secret is left unchanged.
+	connectionSecret := secret
+	if r.Source.Provider.Spec.Settings[v1beta1.SDK] == v1beta1.ESXI {
+		connectionSecret = libutil.SecretWithFallback(secret, r.Source.Secret, "user", "password", "insecureSkipVerify")
+	}
+	// Ready can be stale (a cached status), so the binding is
+	// re-verified against the current state before the credentials are used.
+	if bErr := model.CheckHostBinding(hostDef, r.Source.Provider, secret, host); bErr != nil {
+		err = liberr.Wrap(bErr, "the Host binding is not valid; refusing to use the Host credentials")
+		return
+	}
 
 	rawURL := "https://" + formatHostAddress(hostDef.Spec.IpAddress) + "/sdk"
-	hostClient, err := libvsphere.Connect(
+	hostClient, err := libvsphere.ConnectProvider(
 		context.TODO(),
 		rawURL,
-		string(secret.Data["user"]),
-		string(secret.Data["password"]),
+		string(connectionSecret.Data["user"]),
+		string(connectionSecret.Data["password"]),
 		host.Thumbprint,
-		base.GetInsecureSkipVerifyFlag(r.Source.Secret))
+		connectionSecret)
 	if err != nil {
 		err = liberr.Wrap(err)
 		return
@@ -520,7 +575,81 @@ func (r *Client) getVM(vmRef ref.Ref, hosts util.HostsFunc) (vsphereVm *object.V
 	if err != nil {
 		return
 	}
+	return r.virtualMachine(vm, client)
+}
 
+// getProviderVM returns the VM on the provider URL client (vCenter, or ESXi if that is the provider).
+func (r *Client) getProviderVM(vmRef ref.Ref) (*object.VirtualMachine, error) {
+	vm := &model.VM{}
+	if err := r.Source.Inventory.Find(vm, vmRef); err != nil {
+		return nil, liberr.Wrap(err, "vm", vmRef.String())
+	}
+	return r.virtualMachine(vm, r.client.Client)
+}
+
+// providerSnapshotMoref returns the warm precopy MoRef from the provider URL client (vCenter).
+// Previous precopy is removed before the next create, so name lookup is enough.
+func (r *Client) providerSnapshotMoref(vmRef ref.Ref) (string, error) {
+	vm, err := r.getProviderVM(vmRef)
+	if err != nil {
+		return "", err
+	}
+	ref, err := vm.FindSnapshot(context.TODO(), snapshotName)
+	if err != nil {
+		if isSnapshotAbsentError(err) {
+			return "", fmt.Errorf("%w: %v", errWarmSnapshotNotReady, err)
+		}
+		return "", liberr.Wrap(err)
+	}
+	return ref.Value, nil
+}
+
+// isSnapshotAbsentError is true only for govmomi FindSnapshot absence messages
+// for our precopy snapshot name. Other "not found" errors must propagate.
+func isSnapshotAbsentError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return msg == "no snapshots for this VM" ||
+		msg == fmt.Sprintf("snapshot %q not found", snapshotName)
+}
+
+// checkpointIDForTransfer remaps a stored precopy MoRef to one valid on the
+// transfer client (ESXi when a Host CR exists). Empty input is returned as-is.
+func (r *Client) checkpointIDForTransfer(vmRef ref.Ref, snapshot string, hosts util.HostsFunc) (string, error) {
+	if strings.TrimSpace(snapshot) == "" {
+		return snapshot, nil
+	}
+	vm, err := r.getVM(vmRef, hosts)
+	if err != nil {
+		return "", liberr.Wrap(err)
+	}
+	id, err := snapshotIDOnClient(vm, snapshot)
+	if err != nil {
+		return "", liberr.Wrap(err, "vmRef", vmRef.String(), "snapshot", snapshot)
+	}
+	return id, nil
+}
+
+// snapshotIDOnClient resolves snapshotId on vm's client. If the stored vCenter MoRef
+// is unknown there (ESXi), looks up forklift-migration-precopy by name instead.
+// Empty id returns an error so callers do not silently pick up an unrelated precopy.
+func snapshotIDOnClient(vm *object.VirtualMachine, snapshotId string) (string, error) {
+	if strings.TrimSpace(snapshotId) == "" {
+		return "", fmt.Errorf("empty snapshot id")
+	}
+	if _, err := vm.FindSnapshot(context.TODO(), snapshotId); err == nil {
+		return snapshotId, nil
+	}
+	ref, err := vm.FindSnapshot(context.TODO(), snapshotName)
+	if err != nil {
+		return "", err
+	}
+	return ref.Value, nil
+}
+
+func (r *Client) virtualMachine(vm *model.VM, client *vim25.Client) (vsphereVm *object.VirtualMachine, err error) {
 	searchIndex := object.NewSearchIndex(client)
 	uuid := vm.InstanceUUID
 	useInstanceUUID := uuid != ""
@@ -535,8 +664,8 @@ func (r *Client) getVM(vmRef ref.Ref, hosts util.HostsFunc) (vsphereVm *object.V
 	if vsphereRef == nil {
 		err = liberr.New(
 			fmt.Sprintf(
-				"VM %s source lookup failed",
-				vmRef.String()))
+				"VM %s/%s source lookup failed",
+				vm.ID, vm.Name))
 		return
 	}
 	vsphereVm = object.NewVirtualMachine(client, vsphereRef.Reference())

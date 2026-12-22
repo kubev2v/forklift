@@ -443,6 +443,7 @@ func (v *HostAdapter) Apply(u types.ObjectUpdate) {
 								Key:       nic.Key,
 								Device:    nic.Device,
 								LinkSpeed: linkSpeed,
+								Pci:       nic.Pci,
 							})
 					}
 					sort.Slice(
@@ -623,7 +624,7 @@ func (v *HostAdapter) Apply(u types.ObjectUpdate) {
 			}
 		}
 	}
-	v.updateStorageVendors()
+	v.updatePciHardware()
 }
 
 // storageTypeName also rejects typed nil source objects before dereferencing
@@ -658,7 +659,11 @@ func (v *HostAdapter) applyStorageProperty(p types.PropertyChange) {
 		if array, ok := p.Val.(types.ArrayOfHostPciDevice); ok {
 			v.model.PciDevices = nil
 			for _, pci := range array.HostPciDevice {
-				v.model.PciDevices = append(v.model.PciDevices, model.HostPciDevice{ID: pci.Id, VendorName: strings.TrimSpace(pci.VendorName)})
+				v.model.PciDevices = append(v.model.PciDevices, model.HostPciDevice{
+					ID:         pci.Id,
+					VendorName: strings.TrimSpace(pci.VendorName),
+					DeviceName: strings.TrimSpace(pci.DeviceName),
+				})
 			}
 		}
 	case fMultipathInfo:
@@ -697,20 +702,27 @@ func (v *HostAdapter) applyStorageProperty(p types.PropertyChange) {
 
 // PCI IDs are joined exactly within the owning host. Ambiguous duplicate IDs
 // remain unknown. Persisting the PCI inventory makes partial updates order-free.
-func (v *HostAdapter) updateStorageVendors() {
-	vendors := map[string]string{}
+func (v *HostAdapter) updatePciHardware() {
+	devices := map[string]model.HostPciDevice{}
 	for _, pci := range v.model.PciDevices {
 		if pci.ID == "" {
 			continue
 		}
-		if _, exists := vendors[pci.ID]; exists {
-			vendors[pci.ID] = ""
+		if _, exists := devices[pci.ID]; exists {
+			devices[pci.ID] = model.HostPciDevice{}
 		} else {
-			vendors[pci.ID] = pci.VendorName
+			devices[pci.ID] = pci
 		}
 	}
 	for i := range v.model.HbaDiskInfo {
-		v.model.HbaDiskInfo[i].Vendor = vendors[v.model.HbaDiskInfo[i].Pci]
+		v.model.HbaDiskInfo[i].Vendor = devices[v.model.HbaDiskInfo[i].Pci].VendorName
+	}
+
+	for i := range v.model.Network.PNICs {
+		nic := &v.model.Network.PNICs[i]
+		device := devices[nic.Pci]
+		nic.Make = device.VendorName
+		nic.Model = device.DeviceName
 	}
 }
 
@@ -1737,8 +1749,15 @@ func (v *VmAdapter) collectNICs(devArray types.ArrayOfVirtualDevice) []model.NIC
 			network = backing.OpaqueNetworkId
 		}
 
+		var label string
+		if vd.DeviceInfo != nil {
+			label = vd.DeviceInfo.GetDescription().Label
+		}
+
+		var connected *bool
 		startConnected := true
 		if vd.Connectable != nil {
+			connected = &vd.Connectable.Connected
 			startConnected = vd.Connectable.StartConnected
 		}
 
@@ -1747,6 +1766,8 @@ func (v *VmAdapter) collectNICs(devArray types.ArrayOfVirtualDevice) []model.NIC
 			Index:          len(nicList),
 			DeviceKey:      nic.Key,
 			PciAddress:     computePciAddress(pciSlotNumber(vd), v.model.PciBridges),
+			Label:          label,
+			Connected:      connected,
 			StartConnected: startConnected,
 			Network: model.Ref{
 				Kind: model.NetKind,
