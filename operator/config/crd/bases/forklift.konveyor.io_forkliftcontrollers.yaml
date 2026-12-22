@@ -449,6 +449,26 @@ spec:
                 default: "4096"
                 description: Default OVF memory in MiB for copy appliance templates.
                 type: string
+              deep_inspection_container_limits_cpu:
+                default: 2000m
+                description: Deep inspection CPU limit.
+                pattern: ^[0-9]+(\.[0-9]+)?(m|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei)?$
+                type: string
+              deep_inspection_container_limits_memory:
+                default: 4Gi
+                description: Deep inspection memory limit.
+                pattern: ^[0-9]+(\.[0-9]+)?(m|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei)?$
+                type: string
+              deep_inspection_container_requests_cpu:
+                default: 100m
+                description: Deep inspection CPU request.
+                pattern: ^[0-9]+(\.[0-9]+)?(m|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei)?$
+                type: string
+              deep_inspection_container_requests_memory:
+                default: 512Mi
+                description: Deep inspection memory request.
+                pattern: ^[0-9]+(\.[0-9]+)?(m|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei)?$
+                type: string
               deep_inspection_image_fqin:
                 description: Deep inspection image. Optional. If left empty, the operator
                   automatically sets this from the release payload.

@@ -7,6 +7,7 @@ import (
 	convctx "github.com/kubev2v/forklift/pkg/controller/conversion/context"
 	"github.com/kubev2v/forklift/pkg/settings"
 	core "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -132,8 +133,19 @@ func TestGetVirtV2vPodSpecNoSidecarFallsBackToHttpsLegacy(t *testing.T) {
 	}
 }
 
+// setDeepInspectionContainerSettings provisions the container sizing settings
+// GetDeepInspectionPodSpec reads from the global settings when building pods.
+func setDeepInspectionContainerSettings(t *testing.T) {
+	t.Helper()
+	settings.Settings.DeepInspectionContainerRequestsCpu = "100m"
+	settings.Settings.DeepInspectionContainerRequestsMemory = "512Mi"
+	settings.Settings.DeepInspectionContainerLimitsCpu = "2000m"
+	settings.Settings.DeepInspectionContainerLimitsMemory = "4Gi"
+}
+
 func buildDeepInspectionPod(t *testing.T, cfg convctx.PodConfig) (*core.Pod, error) {
 	t.Helper()
+	setDeepInspectionContainerSettings(t)
 	return (&Builder{Config: cfg}).GetDeepInspectionPodSpec(nil, nil, nil, nil)
 }
 
@@ -183,5 +195,34 @@ func TestGetDeepInspectionPodSpecVddkSidecar(t *testing.T) {
 		t.Fatal("vddk-side-car init container missing")
 	} else if c.Image != "registry.example/vddk:latest" {
 		t.Fatalf("vddk-side-car image = %q", c.Image)
+	}
+}
+
+func TestGetDeepInspectionPodSpecUsesConfiguredResources(t *testing.T) {
+	settings.Settings.DeepInspectionContainerRequestsCpu = "250m"
+	settings.Settings.DeepInspectionContainerRequestsMemory = "1Gi"
+	settings.Settings.DeepInspectionContainerLimitsCpu = "3000m"
+	settings.Settings.DeepInspectionContainerLimitsMemory = "6Gi"
+
+	pod, err := (&Builder{Config: convctx.PodConfig{
+		Image:     "deep-inspection:latest",
+		VDDKImage: "registry.example/vddk:latest",
+	}}).GetDeepInspectionPodSpec(nil, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("GetDeepInspectionPodSpec() error = %v", err)
+	}
+
+	res := pod.Spec.Containers[0].Resources
+	if got := res.Requests[core.ResourceCPU]; !got.Equal(resource.MustParse("250m")) {
+		t.Fatalf("requests cpu = %v, want 250m", got)
+	}
+	if got := res.Requests[core.ResourceMemory]; !got.Equal(resource.MustParse("1Gi")) {
+		t.Fatalf("requests memory = %v, want 1Gi", got)
+	}
+	if got := res.Limits[core.ResourceCPU]; !got.Equal(resource.MustParse("3000m")) {
+		t.Fatalf("limits cpu = %v, want 3000m", got)
+	}
+	if got := res.Limits[core.ResourceMemory]; !got.Equal(resource.MustParse("6Gi")) {
+		t.Fatalf("limits memory = %v, want 6Gi", got)
 	}
 }

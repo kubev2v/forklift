@@ -605,6 +605,27 @@ spec:
           path: virt_v2v_extra_conf_config_map
           x-descriptors:
           - urn:alm:descriptor:com.tectonic.ui:hidden
+        # Deep Inspection Settings
+        - description: Deep inspection CPU limit (default 2000m)
+          displayName: Deep Inspection CPU Limit
+          path: deep_inspection_container_limits_cpu
+          x-descriptors:
+          - urn:alm:descriptor:com.tectonic.ui:hidden
+        - description: Deep inspection memory limit (default 4Gi)
+          displayName: Deep Inspection Memory Limit
+          path: deep_inspection_container_limits_memory
+          x-descriptors:
+          - urn:alm:descriptor:com.tectonic.ui:hidden
+        - description: Deep inspection CPU request (default 100m)
+          displayName: Deep Inspection CPU Request
+          path: deep_inspection_container_requests_cpu
+          x-descriptors:
+          - urn:alm:descriptor:com.tectonic.ui:hidden
+        - description: Deep inspection memory request (default 512Mi)
+          displayName: Deep Inspection Memory Request
+          path: deep_inspection_container_requests_memory
+          x-descriptors:
+          - urn:alm:descriptor:com.tectonic.ui:hidden
         # Hooks Settings
         - description: Hooks CPU limit (default 1000m)
           displayName: Hooks CPU Limit
