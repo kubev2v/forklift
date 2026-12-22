@@ -34,6 +34,7 @@ func (b *blockingCloser) Close() error {
 
 func TestIdleReaderTimeoutClosesBody(t *testing.T) {
 	body := &blockingCloser{wait: make(chan struct{})}
+	t.Cleanup(func() { _ = body.Close() })
 	r := &idleReader{r: body, idle: 20 * time.Millisecond}
 	n, err := r.Read(make([]byte, 32))
 	if n != 0 || err != errBodyIdleTimeout {

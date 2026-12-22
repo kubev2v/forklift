@@ -467,6 +467,7 @@ func isRetryable(err error) bool {
 type idleReader struct {
 	r    io.Reader
 	idle time.Duration
+	buf  []byte
 }
 
 func (i *idleReader) Read(p []byte) (int, error) {
@@ -476,8 +477,14 @@ func (i *idleReader) Read(p []byte) (int, error) {
 	}
 	// Read into a private buffer so a late unblock after idle timeout cannot
 	// race-write into the caller's p. Close the underlying body on timeout so
-	// the blocked Read returns and the goroutine exits.
-	buf := make([]byte, len(p))
+	// the blocked Read returns and the goroutine exits. Reuse i.buf across
+	// calls, clear it on timeout so a late write cannot touch a later Read.
+	if cap(i.buf) < len(p) {
+		i.buf = make([]byte, len(p))
+	} else {
+		i.buf = i.buf[:len(p)]
+	}
+	buf := i.buf
 	ch := make(chan result, 1)
 	go func() {
 		n, err := i.r.Read(buf)
@@ -490,6 +497,7 @@ func (i *idleReader) Read(p []byte) (int, error) {
 		copy(p, buf[:res.n])
 		return res.n, res.err
 	case <-timer.C:
+		i.buf = nil
 		if c, ok := i.r.(io.Closer); ok {
 			_ = c.Close()
 		}

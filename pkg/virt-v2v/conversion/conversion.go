@@ -430,34 +430,61 @@ func (c *Conversion) runVirtV2vWithMonitor(v2vCmdBuilder utils.CommandBuilder) e
 	return nil
 }
 
-func (c *Conversion) RunCustomize(osinfo utils.InspectionOS) error {
+func (c *Conversion) RunCustomize(inspection utils.InspectionV2V) error {
 	if len(c.Disks) == 0 {
 		return fmt.Errorf("no disks found for customization")
 	}
 	// virt-customize only needs the OS disk to inject firstboot scripts. Adding
 	// the other disks takes a write lock, which fails while nbdkit still holds
 	// one on a shared disk.
-	idx := 0
-	if n := rootDiskIndex(c.RootDisk); n >= 0 && n < len(c.Disks) {
-		idx = n
+	idx := customizeDiskIndex(c.RootDisk, inspection)
+	if idx < 0 || idx >= len(c.Disks) {
+		idx = 0
 	}
-	custom := customize.NewCustomize(c.AppConfig, []string{c.Disks[idx].Link}, osinfo)
+	custom := customize.NewCustomize(c.AppConfig, []string{c.Disks[idx].Link}, inspection.OS)
 	return custom.Run()
 }
 
-// rootDiskIndex maps a V2V_RootDisk device string such as /dev/sdb to a
-// zero-based index. Returns -1 for anything else, including the "first"
-// keyword.
+// customizeDiskIndex picks which disk to --add for virt-customize.
+// Prefers plan RootDisk, then inspection <root>, then boot-order 1.
+// Returns -1 when none of those resolve.
+func customizeDiskIndex(rootDisk string, inspection utils.InspectionV2V) int {
+	if n := rootDiskIndex(rootDisk); n >= 0 {
+		return n
+	}
+	if n := rootDiskIndex(inspection.OS.Root); n >= 0 {
+		return n
+	}
+	return inspection.BootDiskIndex()
+}
+
+// rootDiskIndex maps a device string such as /dev/sdb, /dev/sdb2, or
+// /dev/sdaa2 to a zero-based disk index (inverse of Disk.genName).
+// Returns -1 for anything else, including the "first" keyword.
 func rootDiskIndex(device string) int {
 	const prefix = "/dev/sd"
-	if !strings.HasPrefix(device, prefix) || len(device) != len(prefix)+1 {
+	if !strings.HasPrefix(device, prefix) || len(device) <= len(prefix) {
 		return -1
 	}
-	letter := device[len(prefix)]
-	if letter < 'a' || letter > 'z' {
+	suffix := device[len(prefix):]
+	// Drop trailing partition digits so sdb2 → sdb and sdaa2 → sdaa.
+	end := len(suffix)
+	for end > 0 && suffix[end-1] >= '0' && suffix[end-1] <= '9' {
+		end--
+	}
+	letters := suffix[:end]
+	if len(letters) == 0 {
 		return -1
 	}
-	return int(letter - 'a')
+	n := 0
+	for i := 0; i < len(letters); i++ {
+		letter := letters[i]
+		if letter < 'a' || letter > 'z' {
+			return -1
+		}
+		n = n*LettersLength + int(letter-'a'+1)
+	}
+	return n - 1
 }
 
 func (c *Conversion) RunRemoteV2vInspection() error {
