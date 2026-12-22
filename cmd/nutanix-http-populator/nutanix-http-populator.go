@@ -474,17 +474,25 @@ func (i *idleReader) Read(p []byte) (int, error) {
 		n   int
 		err error
 	}
+	// Read into a private buffer so a late unblock after idle timeout cannot
+	// race-write into the caller's p. Close the underlying body on timeout so
+	// the blocked Read returns and the goroutine exits.
+	buf := make([]byte, len(p))
 	ch := make(chan result, 1)
 	go func() {
-		n, err := i.r.Read(p)
+		n, err := i.r.Read(buf)
 		ch <- result{n, err}
 	}()
 	timer := time.NewTimer(i.idle)
 	defer timer.Stop()
 	select {
 	case res := <-ch:
+		copy(p, buf[:res.n])
 		return res.n, res.err
 	case <-timer.C:
+		if c, ok := i.r.(io.Closer); ok {
+			_ = c.Close()
+		}
 		return 0, errBodyIdleTimeout
 	}
 }

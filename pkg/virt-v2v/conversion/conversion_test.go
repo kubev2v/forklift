@@ -1680,4 +1680,27 @@ var _ = Describe("Conversion", func() {
 			Expect(err).ToNot(HaveOccurred())
 		})
 	})
+
+	Describe("rootDiskIndex", func() {
+		DescribeTable("maps V2V_RootDisk device strings",
+			func(device string, want int) {
+				Expect(rootDiskIndex(device)).To(Equal(want))
+			},
+			Entry("/dev/sda", "/dev/sda", 0),
+			Entry("/dev/sdb", "/dev/sdb", 1),
+			Entry("/dev/sdc", "/dev/sdc", 2),
+			Entry("first keyword", "first", -1),
+			Entry("empty", "", -1),
+			Entry("partition path", "/dev/sda2", -1),
+			Entry("nvme path", "/dev/nvme0n1", -1),
+		)
+	})
+
+	Describe("RunCustomize disk selection", func() {
+		It("errors when there are no disks", func() {
+			conversion.Disks = nil
+			err := conversion.RunCustomize(utils.InspectionOS{})
+			Expect(err).To(MatchError("no disks found for customization"))
+		})
+	})
 })

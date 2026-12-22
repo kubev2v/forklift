@@ -431,12 +431,33 @@ func (c *Conversion) runVirtV2vWithMonitor(v2vCmdBuilder utils.CommandBuilder) e
 }
 
 func (c *Conversion) RunCustomize(osinfo utils.InspectionOS) error {
-	var disks []string
-	for _, disk := range c.Disks {
-		disks = append(disks, disk.Link)
+	if len(c.Disks) == 0 {
+		return fmt.Errorf("no disks found for customization")
 	}
-	custom := customize.NewCustomize(c.AppConfig, disks, osinfo)
+	// virt-customize only needs the OS disk to inject firstboot scripts. Adding
+	// the other disks takes a write lock, which fails while nbdkit still holds
+	// one on a shared disk.
+	idx := 0
+	if n := rootDiskIndex(c.RootDisk); n >= 0 && n < len(c.Disks) {
+		idx = n
+	}
+	custom := customize.NewCustomize(c.AppConfig, []string{c.Disks[idx].Link}, osinfo)
 	return custom.Run()
+}
+
+// rootDiskIndex maps a V2V_RootDisk device string such as /dev/sdb to a
+// zero-based index. Returns -1 for anything else, including the "first"
+// keyword.
+func rootDiskIndex(device string) int {
+	const prefix = "/dev/sd"
+	if !strings.HasPrefix(device, prefix) || len(device) != len(prefix)+1 {
+		return -1
+	}
+	letter := device[len(prefix)]
+	if letter < 'a' || letter > 'z' {
+		return -1
+	}
+	return int(letter - 'a')
 }
 
 func (c *Conversion) RunRemoteV2vInspection() error {
