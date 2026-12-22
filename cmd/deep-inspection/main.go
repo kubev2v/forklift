@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/kubev2v/vm-migration-detective/pkg/checks"
 	"github.com/kubev2v/vm-migration-detective/pkg/vmdetect"
 	"github.com/sirupsen/logrus"
 )
@@ -97,11 +98,15 @@ func detectVSphere(log *logrus.Logger) (*vmdetect.DetectResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Pin the check types so only the virt-inspector-based checks run for now.
 	return detector.Detect(vmdetect.DetectParams{
 		Ctx:           context.Background(),
 		VMMoref:       vmMoref,
 		SnapshotMoref: snapshotMoref,
-	})
+	},
+		checks.CheckTypeFstab,
+		checks.CheckTypeDiskAccess,
+	)
 }
 
 // detectLocalDisks runs virt-inspector directly on locally-mounted disk files
