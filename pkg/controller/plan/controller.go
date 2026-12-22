@@ -922,8 +922,9 @@ func (r *Reconciler) cleanupOrphanedResources(planName, planNamespace string) {
 }
 
 // deleteOrphanedResources lists resources matching labels and deletes them.
-// When preserveVMOwned is true, resources owned by a VirtualMachine are preserved.
-func (r *Reconciler) deleteOrphanedResources(list client.ObjectList, labels client.MatchingLabels, kind string, preserveVMOwned bool) {
+// When preserveMigrated is true, resources owned by a VirtualMachine or marked
+// as belonging to a completed migration (migration-done label) are preserved.
+func (r *Reconciler) deleteOrphanedResources(list client.ObjectList, labels client.MatchingLabels, kind string, preserveMigrated bool) {
 	if err := r.List(context.TODO(), list, labels); err != nil {
 		r.Log.Error(err, "Failed to list resources for cleanup.", "kind", kind)
 		return
@@ -934,10 +935,11 @@ func (r *Reconciler) deleteOrphanedResources(list client.ObjectList, labels clie
 			r.Log.Error(nil, "Unexpected object type during cleanup.", "kind", kind)
 			return nil
 		}
-		// Preserve resources already owned by a migrated VirtualMachine.
-		if preserveVMOwned && hasVMOwner(resource.GetOwnerReferences()) {
+		// Preserve resources owned by a VM or labeled migration-done (completed migration).
+		if preserveMigrated && (hasVMOwner(resource.GetOwnerReferences()) ||
+			hasMigrationDoneLabel(resource.GetLabels())) {
 			r.Log.V(1).Info(
-				"Skipping resource owned by VirtualMachine.",
+				"Skipping resource preserved after migration.",
 				"kind", kind,
 				"name", resource.GetName(),
 				"namespace", resource.GetNamespace())
@@ -967,4 +969,10 @@ func hasVMOwner(owners []meta.OwnerReference) bool {
 		}
 	}
 	return false
+}
+
+// hasMigrationDoneLabel reports whether the object carries the migration-done label (key presence is enough).
+func hasMigrationDoneLabel(labels map[string]string) bool {
+	_, ok := labels[kMigrationDone]
+	return ok
 }
