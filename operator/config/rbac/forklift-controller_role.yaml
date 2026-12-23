@@ -48,6 +48,8 @@ rules:
   - update
   - patch
   - delete
+  # LiveMigrator.Complete uses DeleteAllOf (DeleteCollection) for failed CCLM cleanup.
+  - deletecollection
 - apiGroups:
   - events.k8s.io
   resources:
@@ -75,6 +77,7 @@ rules:
   - update
   - patch
   - delete
+  - deletecollection
 - apiGroups:
   - authentication.k8s.io
   resources:
@@ -132,6 +135,7 @@ rules:
   - update
   - patch
   - delete
+  - deletecollection
 - apiGroups:
   - kubevirt.io
   resources:
@@ -160,6 +164,7 @@ rules:
   - update
   - patch
   - delete
+  - deletecollection
 - apiGroups:
   - cdi.kubevirt.io
   resources:
@@ -262,6 +267,21 @@ rules:
   - create
   - delete
   - update
+# CCLM creates/deletes MCS ServiceExports for sync endpoints. Complete()
+# cleans them up with DeleteAllOf.
+- apiGroups:
+  - multicluster.x-k8s.io
+  resources:
+  - serviceexports
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+  - deletecollection
 - apiGroups:
     - build.openshift.io
   resources:
