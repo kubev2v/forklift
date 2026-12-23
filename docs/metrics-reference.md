@@ -10,7 +10,7 @@ recorded by
 [migration_metrics.go](../pkg/monitoring/metrics/forklift-controller/migration_metrics.go)
 and
 [plan_metrics.go](../pkg/monitoring/metrics/forklift-controller/plan_metrics.go),
-and served on the controller's `:8443/metrics` endpoint.
+and served on the controller's HTTPS `:8445/metrics` endpoint.
 
 > **Note:** The example queries below use `oc metrics` (or equivalently
 > `kubectl metrics`), a kubectl plugin for querying Prometheus / Thanos on

@@ -326,7 +326,7 @@ func (r *Builder) fetchCertFromURL(rawURL string, secret *core.Secret) ([]byte, 
 
 	cert, err := libutil.GetTlsCertificate(parsedURL, &core.Secret{
 		Data: map[string][]byte{"insecureSkipVerify": []byte("true")},
-	})
+	}, nil)
 	if err != nil {
 		return nil, liberr.Wrap(err, "failed to fetch certificate from import URL", "url", rawURL)
 	}

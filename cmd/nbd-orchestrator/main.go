@@ -33,6 +33,7 @@ func main() {
 	ip := flag.String("check-config", "", "verify the installed serving configuration for this guest IP")
 	ca := flag.String("ca-sha256", "", "expected CA file digest for -check-config")
 	pid := flag.Uint("active-pid", 0, "systemd MainPID for -check-config")
+	tlsProfile := flag.String("tls-profile", "intermediate", "expected clamped TLS profile for -check-config (intermediate|modern)")
 	flag.StringVar(&cfg.certsDir, "certs-dir", "/etc/pki/nbd", "directory with the CA certificate, server certificate and key")
 	flag.StringVar(&cfg.listen, "listen", ":8443", "address for the HTTPS announce server")
 	flag.IntVar(&cfg.basePort, "base-port", 10809, "first port to allocate for exports")
@@ -44,7 +45,7 @@ func main() {
 	defer stop()
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	if *ip != "" {
-		dir, err := credentials.Installed(cfg.certsDir, *ca, *ip, cfg.tls)
+		dir, err := credentials.Installed(cfg.certsDir, *ca, *ip, cfg.tls, *tlsProfile)
 		if err != nil {
 			log.Warn("invalid service configuration", "err", err)
 			os.Exit(credentials.Invalid)
@@ -103,6 +104,9 @@ func run(ctx context.Context, log *slog.Logger, cfg config, discover discovery) 
 	shutdown, stop := context.WithTimeout(context.Background(), 10*time.Second)
 	defer stop()
 	err = srv.Shutdown(shutdown)
-	<-stopped
+	// Drain the listener result; only the Shutdown outcome is returned.
+	if listenErr := <-stopped; listenErr != nil {
+		log.Warn("metrics listener returned after shutdown", "err", listenErr)
+	}
 	return err
 }

@@ -74,5 +74,8 @@ func main() {
 	}
 
 	app := forklift_api.NewForkliftApi(client)
-	app.Execute()
+	if err := app.Execute(); err != nil {
+		log.Error(err, "forklift-api stopped")
+		os.Exit(1)
+	}
 }

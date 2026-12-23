@@ -96,6 +96,9 @@ ova_proxy_certificate_name: "{{ ova_proxy_service_name }}-certificate"
 metric_service_name: "{{ app_name }}-metrics"
 metric_servicemonitor_name: "{{ app_name }}-metrics"
 metric_port_name: "metrics"
+metric_tls_secret_name: "{{ metric_service_name }}-serving-cert"
+metric_certificate_name: "{{ metric_service_name }}-certificate"
+service_ca_configmap_name: "{{ app_name }}-service-ca-bundle"
 metrics_rule_name: "{{app_name}}-migration-rules"
 
 # Internal state management variables (not CRD fields).

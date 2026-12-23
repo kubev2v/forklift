@@ -21,12 +21,14 @@ const (
 )
 
 // Environment returns the complete EnvironmentFile for this generation.
-func Environment(dir string, encrypted bool) string {
-	return fmt.Sprintf("NBD_CERTS_DIR=%s\nNBD_TLS=%t\n", dir, encrypted)
+// tlsProfile is the clamped appliance-serveable profile (see
+// clusterprofile.ApplianceValue); the appliance maps it with FromEnv.
+func Environment(dir string, encrypted bool, tlsProfile string) string {
+	return fmt.Sprintf("NBD_CERTS_DIR=%s\nNBD_TLS=%t\nFORKLIFT_TLS_PROFILE=%s\n", dir, encrypted, tlsProfile)
 }
 
 // Installed verifies the published settings and identities and returns the immutable certs directory.
-func Installed(root, caHash, ip string, encrypted bool) (dir string, err error) {
+func Installed(root, caHash, ip string, encrypted bool, tlsProfile string) (dir string, err error) {
 	name, err := os.Readlink(filepath.Join(root, "current"))
 	if err != nil {
 		return
@@ -55,7 +57,7 @@ func Installed(root, caHash, ip string, encrypted bool) (dir string, err error) 
 	}
 	ca, cert := files[announce.CACert], files[announce.ServerCert]
 	if fmt.Sprintf("%x", sha256.Sum256(ca)) != caHash || announce.Generation(ca, cert) != name ||
-		!bytes.Equal(files["orchestrator.env"], []byte(Environment(dir, encrypted))) {
+		!bytes.Equal(files["orchestrator.env"], []byte(Environment(dir, encrypted, tlsProfile))) {
 		return "", fmt.Errorf("installed configuration differs from requested configuration")
 	}
 	pair, err := tls.X509KeyPair(cert, files[announce.ServerKey])

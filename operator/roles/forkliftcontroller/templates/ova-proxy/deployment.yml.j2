@@ -30,10 +30,6 @@ spec:
               fieldPath: metadata.namespace
         - name: PORT
           value: "8443"
-        - name: TLS_CERTIFICATE
-          value: "/var/run/secrets/{{ ova_proxy_tls_secret_name }}/tls.crt"
-        - name: TLS_KEY
-          value: /var/run/secrets/{{ ova_proxy_tls_secret_name }}/tls.key
         image: "{{ ova_proxy_fqin or lookup('env', 'OVA_PROXY_IMAGE') or lookup('env', 'RELATED_IMAGE_OVA_PROXY') }}"
         imagePullPolicy: {{ image_pull_policy }}
         resources:
@@ -48,7 +44,7 @@ spec:
           containerPort: 8443
           protocol: TCP
         volumeMounts:
-        - mountPath: /var/run/secrets/{{ ova_proxy_tls_secret_name }}
+        - mountPath: /var/run/secrets/serving-cert
           name: {{ ova_proxy_tls_secret_name }}
       terminationGracePeriodSeconds: 10
       volumes:

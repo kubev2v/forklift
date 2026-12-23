@@ -81,6 +81,17 @@ Custom deployment settings can be applied by editing the `ForkliftController` CR
 
 `oc edit forkliftcontroller -n konveyor-forklift`
 
+## TLS
+
+Forklift components serve HTTPS using the cluster-wide TLS profile: the
+OpenShift apiserver CR (`spec.tlsSecurityProfile`, including `groups` on
+OCP 5.0) on OpenShift, or `FORKLIFT_TLS_PROFILE` (`intermediate` default,
+`modern`) on vanilla Kubernetes. Serving certificates come from the
+serving-cert convention (`/var/run/secrets/serving-cert`) via the service-ca
+on OCP or cert-manager on vanilla Kubernetes. Note: the OPA (validation)
+service does **not** honor the cluster TLS profile — its floor follows the
+pinned OPA release (accepted gap). See [docs/tls.md](../docs/tls.md).
+
 ## Removing Forklift Operator
 
 Use the [Forklift cleanup script](./tools/forklift-cleanup.sh), this is the recommended method to delete operator, CRDs and all related objects. It supports OpenShift and Kubernetes environments.

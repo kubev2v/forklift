@@ -669,11 +669,15 @@ func (r *Collector) refreshClusterOptimized(ctx *Context) error {
 	phase2 := []Adapter{&ClusterAdapter{}, &HostAdapter{}, &NetworkAdapter{}, &StorageAdapter{}}
 	for _, a := range phase2 {
 		if ctx.canceled() {
-			<-enrichDone
+			if drainErr := <-enrichDone; drainErr != nil {
+				r.log.Info("enrichment finished with error after cancel", "error", drainErr)
+			}
 			return nil
 		}
 		if err := r.refreshAdapter(ctx, a); err != nil {
-			<-enrichDone
+			if drainErr := <-enrichDone; drainErr != nil {
+				r.log.Info("enrichment finished with error", "error", drainErr)
+			}
 			return err
 		}
 	}

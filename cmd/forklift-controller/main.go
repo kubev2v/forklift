@@ -17,9 +17,12 @@ limitations under the License.
 package main
 
 import (
+	"context"
+	"crypto/tls"
 	"net/http"
 	_ "net/http/pprof"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -27,13 +30,14 @@ import (
 	snapshotv1 "github.com/kubernetes-csi/external-snapshotter/client/v6/apis/volumesnapshot/v1"
 	"github.com/kubev2v/forklift/pkg/apis"
 	"github.com/kubev2v/forklift/pkg/controller"
+	"github.com/kubev2v/forklift/pkg/lib/clusterprofile"
 	"github.com/kubev2v/forklift/pkg/lib/logging"
+	"github.com/kubev2v/forklift/pkg/lib/tlsconfig"
 	"github.com/kubev2v/forklift/pkg/settings"
 	"github.com/kubev2v/forklift/pkg/webhook"
 	route "github.com/openshift/api/route/v1"
 	template "github.com/openshift/api/template/v1"
 	"github.com/pkg/profile"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
 	storagev1 "k8s.io/api/storage/v1"
 	_ "k8s.io/client-go/plugin/pkg/client/auth/gcp"
 	cnv "kubevirt.io/api/core/v1"
@@ -71,16 +75,6 @@ func main() {
 		defer p.Stop()
 	}
 
-	// Start prometheus metrics HTTP handler
-	log.Info("setting up prometheus endpoint :2112/metrics")
-	http.Handle("/metrics", promhttp.Handler())
-	go func() {
-		err := http.ListenAndServe(":2112", nil)
-		if err != nil {
-			log.Info("failed to setup the metrics endpoint")
-		}
-	}()
-
 	log.Info("setting up profiling endpoint :6060")
 	go func() {
 		err := http.ListenAndServe("localhost:6060", nil)
@@ -97,10 +91,74 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Metrics are served HTTPS on :8445 by the controller container only;
+	// the inventory container serves none. The cluster TLS profile governs
+	// the TLS config; the serving-cert convention provides the certificate.
+	// In dev mode without usable certificates an empty directory is used
+	// (controller-runtime then self-signs); removed on shutdown.
+	emptyCertDir := ""
+	defer func() {
+		if emptyCertDir != "" {
+			_ = os.RemoveAll(emptyCertDir)
+		}
+	}()
+	metricsOptions := server.Options{BindAddress: "0"}
+	if Settings.Has(settings.MainRole) {
+		// Profile resolution never fails; the fallback is the
+		// Intermediate floor. Fresh, non-cached client (the manager's
+		// client is unusable before the cache starts).
+		profile := clusterprofile.Resolve(context.Background(), cfg)
+		// The metrics endpoint must not silently serve anything else:
+		// validate the serving certificate now; fail with clear logs.
+		certFile := filepath.Join(tlsconfig.DefaultCertDir, tlsconfig.DefaultCertFile)
+		keyFile := filepath.Join(tlsconfig.DefaultCertDir, tlsconfig.DefaultKeyFile)
+		// The serving certificate directory. If the cert is missing/invalid
+		// in dev mode, point at an empty directory so controller-runtime
+		// falls back to its self-signed certificate instead of failing
+		// startup on the broken files.
+		certDir := tlsconfig.DefaultCertDir
+		if err := tlsconfig.Validate(certFile, keyFile); err != nil {
+			if os.Getenv(tlsconfig.DevSelfSignedEnv) == "true" {
+				log.Info("no usable serving certificate for metrics; FORKLIFT_DEV_SELF_SIGNED is set — the metrics endpoint will use a self-signed certificate (dev/e2e only)")
+				emptyDir, mkErr := os.MkdirTemp("", "forklift-metrics-no-certs-*")
+				if mkErr != nil {
+					log.Error(mkErr, "unable to create an empty certificate directory")
+					os.Exit(1)
+				}
+				emptyCertDir = emptyDir
+				certDir = emptyDir
+			} else {
+				log.Error(err, "metrics serving certificate is missing or invalid; exiting")
+				os.Exit(1)
+			}
+		}
+		metricsOptions = server.Options{
+			BindAddress:   ":8445",
+			SecureServing: true,
+			CertDir:       certDir,
+			CertName:      tlsconfig.DefaultCertFile,
+			KeyName:       tlsconfig.DefaultKeyFile,
+			TLSOpts: []func(*tls.Config){
+				func(c *tls.Config) {
+					c.MinVersion = profile.MinTLSVersion
+					c.CipherSuites = profile.CipherSuites
+					c.CurvePreferences = profile.CurvePreferences
+					// controller-runtime pre-sets NextProtos: [h2]; serving h2 with a
+					// cipher list missing the required AES_128_GCM_SHA256 suite makes
+					// the metrics endpoint refuse to start. Serve HTTP/1.1 instead.
+					if !tlsconfig.HTTP2Compatible(profile.CipherSuites) {
+						c.NextProtos = []string{"http/1.1"}
+					}
+				},
+			},
+		}
+		log.Info("serving metrics HTTPS on :8445", "profile", profile.String())
+	}
+
 	// Create a new Cmd to provide shared dependencies and start components
 	log.Info("setting up manager")
 	mgr, err := manager.New(cfg, manager.Options{
-		Metrics: server.Options{BindAddress: Settings.Address()},
+		Metrics: metricsOptions,
 	})
 	if err != nil {
 		log.Error(err, "unable to set up overall controller manager")

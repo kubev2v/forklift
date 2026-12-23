@@ -4,6 +4,14 @@ metadata:
   name: forklift-api-role
 rules:
   - apiGroups:
+      - config.openshift.io
+    resources:
+      - apiservers
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
       - forklift.konveyor.io
     resources:
       - plans

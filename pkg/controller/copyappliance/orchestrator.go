@@ -47,8 +47,8 @@ func (r *Orchestrator) EnsureStarted() (done bool, err error) {
 		return
 	}
 	check := fmt.Sprintf(`pid=$(systemctl show -p MainPID --value %s) || exit 1;
-exec /usr/local/bin/nbd-orchestrator -active-pid="$pid" -check-config=%s -ca-sha256=%x -tls=%t`,
-		orchestratorUnit, ip, sha256.Sum256(files[announce.CACert]), r.context.NbdSsl)
+exec /usr/local/bin/nbd-orchestrator -active-pid="$pid" -check-config=%s -ca-sha256=%x -tls=%t -tls-profile=%s`,
+		orchestratorUnit, ip, sha256.Sum256(files[announce.CACert]), r.context.NbdSsl, r.context.TLSProfile)
 	err = r.ssh.RunCommand(check)
 	switch exitStatus(err) {
 	case credentials.Invalid:
@@ -62,6 +62,12 @@ exec /usr/local/bin/nbd-orchestrator -active-pid="$pid" -check-config=%s -ca-sha
 		}
 	case credentials.Inactive:
 		// The previous pass published valid settings but the unit did not load them.
+	case exitCodeUsage:
+		// The appliance's nbd-orchestrator predates -tls-profile (exit 2,
+		// "flag provided but not defined"). Reconfiguration cannot teach an
+		// old binary the new flag — the appliance template must be rebuilt
+		// from the current release.
+		return false, liberr.New("the appliance's nbd-orchestrator does not support -tls-profile; recreate the copy appliance template from the current release")
 	default:
 		return r.retryOnDisconnect(err)
 	}
@@ -81,7 +87,7 @@ func (r *Orchestrator) configure(ca, cert, key []byte) (err error) {
 	}
 	for file, data := range map[string][]byte{
 		announce.CACert: ca, announce.ServerCert: cert, announce.ServerKey: key,
-		"orchestrator.env": []byte(credentials.Environment(dir, r.context.NbdSsl)),
+		"orchestrator.env": []byte(credentials.Environment(dir, r.context.NbdSsl, r.context.TLSProfile)),
 	} {
 		err = r.ssh.RunWithStdin("install -m 0600 /dev/stdin "+dir+"/"+file, bytes.NewReader(data))
 		if err != nil {
@@ -92,6 +98,10 @@ func (r *Orchestrator) configure(ca, cert, key []byte) (err error) {
 	err = r.ssh.RunCommand("cd " + applianceCertsDir + " && ln -sfnT " + name + " current.tmp && mv -Tf current.tmp current")
 	return
 }
+
+// exitCodeUsage is the exit code the Go flag package uses for an undefined
+// flag (e.g. an appliance binary that predates -tls-profile).
+const exitCodeUsage = 2
 
 func exitStatus(err error) int {
 	var exited *ssh.ExitError

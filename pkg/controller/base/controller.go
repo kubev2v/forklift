@@ -136,7 +136,7 @@ func VerifyTLSConnection(rawURL string, secret *core.Secret) (*x509.Certificate,
 		return nil, fmt.Errorf("invalid URL: %w", err)
 	}
 
-	cert, err := util.GetTlsCertificate(parsedURL, secret)
+	cert, err := util.GetTlsCertificate(parsedURL, secret, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get TLS certificate: %w", err)
 	}
