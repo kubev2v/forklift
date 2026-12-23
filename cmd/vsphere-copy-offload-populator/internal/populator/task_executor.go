@@ -57,7 +57,7 @@ func updateTaskStatus(ctx context.Context, task *vmkfstoolsTask, executor TaskEx
 	klog.FromContext(ctx).V(2).Info("task status", "task_status", taskStatus)
 
 	// Report progress if found
-	if progressValue, err := ParseProgress(taskStatus.LastLine); err == nil {
+	if progressValue, err := ParseProgress(taskStatus.LastLine); err == nil && progressValue >= 0 && progressValue <= 100 {
 		progress <- uint64(progressValue)
 	}
 
