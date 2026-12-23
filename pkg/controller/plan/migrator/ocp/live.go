@@ -637,6 +637,12 @@ func (r *LiveMigrator) ExecutePhase(vm *planapi.VMStatus) (ok bool, err error) {
 		if !done {
 			return
 		}
+		err = r.RestoreTargetRunStrategy(vm)
+		if err != nil {
+			r.StepError(vm, err)
+			err = nil
+			break
+		}
 		r.NextPhase(vm)
 	case Completed:
 		r.Complete(vm)
@@ -746,6 +752,30 @@ func (r *LiveMigrator) WaitForStateTransfer(vm *planapi.VMStatus) (done bool, er
 	}
 	if target.Status.Phase == cnv.MigrationSucceeded && source.Status.Phase == cnv.MigrationSucceeded {
 		done = true
+	}
+	return
+}
+
+// RestoreTargetRunStrategy sets target runStrategy from the restore annotation.
+func (r *LiveMigrator) RestoreTargetRunStrategy(vm *planapi.VMStatus) (err error) {
+	target, err := r.GetTargetVM(vm)
+	if err != nil {
+		return
+	}
+	restored, found := target.Annotations[AnnRestoreRunStrategy]
+	if !found || restored == "" {
+		return
+	}
+	desired := cnv.VirtualMachineRunStrategy(restored)
+	if target.Spec.RunStrategy != nil && *target.Spec.RunStrategy == desired && target.Spec.Running == nil {
+		return
+	}
+	target = target.DeepCopy()
+	target.Spec.Running = nil
+	target.Spec.RunStrategy = &desired
+	err = r.Destination.Update(context.TODO(), target)
+	if err != nil {
+		err = liberr.Wrap(err, "vm", vm.String())
 	}
 	return
 }

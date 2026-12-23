@@ -738,6 +738,91 @@ func (c *forbiddenListClient) List(ctx context.Context, list client.ObjectList, 
 	)
 }
 
+var _ = Describe("RestoreTargetRunStrategy", func() {
+	It("restores Always from the restore-run-strategy annotation", func() {
+		scheme := runtime.NewScheme()
+		Expect(cnv.AddToScheme(scheme)).To(Succeed())
+
+		vm := &planapi.VMStatus{}
+		vm.ID = "vm-1"
+		vm.Name = "vm"
+		vm.Namespace = "source"
+		vm.Ref = ref.Ref{ID: "vm-1", Name: "vm", Namespace: "source"}
+
+		ctx := &plancontext.Context{
+			Plan: &api.Plan{
+				ObjectMeta: meta.ObjectMeta{UID: "plan-1"},
+				Spec:       api.PlanSpec{TargetNamespace: "target"},
+			},
+			Migration: &api.Migration{ObjectMeta: meta.ObjectMeta{UID: "mig-1"}},
+			Log:       logging.WithName("test"),
+		}
+		ctx.Labeler = plancontext.Labeler{Context: ctx}
+		labels := ctx.Labeler.MigrationVMLabels(vm.Ref)
+		halted := cnv.RunStrategyHalted
+		destination := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+			&cnv.VirtualMachine{
+				ObjectMeta: meta.ObjectMeta{
+					Namespace: "target",
+					Name:      "vm",
+					Labels:    labels,
+					Annotations: map[string]string{
+						AnnRestoreRunStrategy: string(cnv.RunStrategyAlways),
+					},
+				},
+				Spec: cnv.VirtualMachineSpec{RunStrategy: &halted},
+			},
+		).Build()
+		ctx.Destination = plancontext.Destination{Client: destination}
+
+		r := &LiveMigrator{Context: ctx}
+		Expect(r.RestoreTargetRunStrategy(vm)).To(Succeed())
+
+		updated := &cnv.VirtualMachine{}
+		Expect(destination.Get(context.TODO(), types.NamespacedName{Namespace: "target", Name: "vm"}, updated)).To(Succeed())
+		Expect(updated.Spec.RunStrategy).NotTo(BeNil())
+		Expect(*updated.Spec.RunStrategy).To(Equal(cnv.RunStrategyAlways))
+		Expect(updated.Spec.Running).To(BeNil())
+	})
+
+	It("is a no-op when the restore annotation is missing", func() {
+		scheme := runtime.NewScheme()
+		Expect(cnv.AddToScheme(scheme)).To(Succeed())
+
+		vm := &planapi.VMStatus{}
+		vm.ID = "vm-1"
+		vm.Name = "vm"
+		vm.Namespace = "source"
+		vm.Ref = ref.Ref{ID: "vm-1", Name: "vm", Namespace: "source"}
+
+		ctx := &plancontext.Context{
+			Plan: &api.Plan{
+				ObjectMeta: meta.ObjectMeta{UID: "plan-1"},
+				Spec:       api.PlanSpec{TargetNamespace: "target"},
+			},
+			Migration: &api.Migration{ObjectMeta: meta.ObjectMeta{UID: "mig-1"}},
+			Log:       logging.WithName("test"),
+		}
+		ctx.Labeler = plancontext.Labeler{Context: ctx}
+		labels := ctx.Labeler.MigrationVMLabels(vm.Ref)
+		halted := cnv.RunStrategyHalted
+		destination := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+			&cnv.VirtualMachine{
+				ObjectMeta: meta.ObjectMeta{Namespace: "target", Name: "vm", Labels: labels},
+				Spec:       cnv.VirtualMachineSpec{RunStrategy: &halted},
+			},
+		).Build()
+		ctx.Destination = plancontext.Destination{Client: destination}
+
+		r := &LiveMigrator{Context: ctx}
+		Expect(r.RestoreTargetRunStrategy(vm)).To(Succeed())
+
+		updated := &cnv.VirtualMachine{}
+		Expect(destination.Get(context.TODO(), types.NamespacedName{Namespace: "target", Name: "vm"}, updated)).To(Succeed())
+		Expect(*updated.Spec.RunStrategy).To(Equal(cnv.RunStrategyHalted))
+	})
+})
+
 var _ = Describe("EnsureSourceVMIM", func() {
 	// Cross-namespace live migration on a single cluster: the source and
 	// destination providers are the same, so SourceClient and the destination
