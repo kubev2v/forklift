@@ -14,8 +14,8 @@ import (
 	"k8s.io/klog/v2"
 )
 
-// The wrapper script splits the command on whitespace and reverses this encoding.
-var wrapperArgEscaper = strings.NewReplacer("%", "%25", " ", "%20")
+// The wrapper decodes %20 then %25. Other "%" stay as is, so an older wrapper still gets the same path.
+var wrapperArgEscaper = strings.NewReplacer("%20", "%2520", "%25", "%2525", " ", "%20")
 
 // SSHClient interface for SSH operations
 type SSHClient interface {

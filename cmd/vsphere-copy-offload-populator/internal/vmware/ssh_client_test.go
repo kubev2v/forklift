@@ -93,6 +93,7 @@ func TestSSHCloneCommandReachesWrapper(t *testing.T) {
 		"space in VM folder":      {"ds1", "web server"},
 		"space in datastore name": {"datastore1 (1)", "vm"},
 		"percent in VM folder":    {"ds1", "100%25 test %20"},
+		"percent next to a space": {"ds1", "50% off %2 0 %%20"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			source := "/vmfs/volumes/" + tc.datastore + "/" + tc.folder + "/" + tc.folder + ".vmdk"
@@ -145,5 +146,14 @@ func TestSSHCloneCommandReachesWrapper(t *testing.T) {
 				t.Fatalf("wrapper used source %q, want %q", rdmfile, source)
 			}
 		})
+	}
+}
+
+// An older wrapper on the host does not decode, so these paths must arrive unchanged.
+func TestSSHCommandKeepsPercentEscapedPaths(t *testing.T) {
+	source := "/vmfs/volumes/ds1/server%2fweb-50%/disk%5c1.vmdk"
+	command := sentCommand(t, "ds1", "--clone", "-s", source)
+	if !strings.HasSuffix(command, " -s "+source) {
+		t.Fatalf("source path was re-encoded: %s", command)
 	}
 }
