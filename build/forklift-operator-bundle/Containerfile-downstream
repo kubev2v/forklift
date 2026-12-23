@@ -51,7 +51,7 @@ ARG VIRT_V2V_IMAGE="registry.redhat.io/mtv-candidate/mtv-virt-v2v-rhel10@sha256:
 
 ARG VIRT_V2V_IMAGE_RHEL9="registry.redhat.io/mtv-candidate/mtv-virt-v2v-rhel9kernel@sha256:5805d4a8711678df103643a3e884d6070d04c21a4b49a2afb13f848b5df6c17d"
 
-ARG VSPHERE_COPY_OFFLOAD_POPULATOR_IMAGE="registry.redhat.io/mtv-candidate/mtv-vsphere-copy-offload-populator-rhel9@sha256:a0b8823d216c4b4f906a4b2da801e81a9b177377ef5ab26c1ac93612fed79879"
+ARG VSPHERE_COPY_OFFLOAD_POPULATOR_IMAGE="registry.redhat.io/mtv-candidate/mtv-vsphere-copy-offload-populator-rhel9@sha256:62320572fa0f225eb5fac45fb2e6b2dce20f3ab5f8198097d85f26b25c5293d7"
 
 USER root
 
