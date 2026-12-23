@@ -49,6 +49,7 @@ var _ = Describe("XML Reader", func() {
 			xmlContent := `<?xml version="1.0" encoding="UTF-8"?>
 <operatingsystems>
   <operatingsystem>
+    <root>/dev/sdb2</root>
     <name>Red Hat Enterprise Linux</name>
     <distro>rhel</distro>
     <osinfo>rhel8.6</osinfo>
@@ -65,6 +66,30 @@ var _ = Describe("XML Reader", func() {
 			Expect(result.OS.Distro).To(Equal("rhel"))
 			Expect(result.OS.Osinfo).To(Equal("rhel8.6"))
 			Expect(result.OS.Arch).To(Equal("x86_64"))
+			Expect(result.OS.Root).To(Equal("/dev/sdb2"))
+		})
+
+		It("parses boot-order disks from v2v-inspection XML", func() {
+			xmlContent := `<?xml version="1.0" encoding="UTF-8"?>
+<v2v-inspection>
+  <disks>
+    <disk index='0'><boot-order>2</boot-order></disk>
+    <disk index='1'><boot-order>1</boot-order></disk>
+  </disks>
+  <operatingsystem>
+    <name>windows</name>
+    <distro>windows</distro>
+    <osinfo>win2k19</osinfo>
+    <arch>x86_64</arch>
+  </operatingsystem>
+</v2v-inspection>`
+			xmlPath := filepath.Join(tempDir, "v2v-inspection.xml")
+			err := os.WriteFile(xmlPath, []byte(xmlContent), 0644)
+			Expect(err).ToNot(HaveOccurred())
+
+			result, err := GetInspectionV2vFromFile(xmlPath)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(result.BootDiskIndex()).To(Equal(1))
 		})
 
 		It("parses Windows OS info correctly", func() {

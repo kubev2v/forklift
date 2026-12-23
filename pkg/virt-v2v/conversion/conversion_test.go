@@ -1680,4 +1680,52 @@ var _ = Describe("Conversion", func() {
 			Expect(err).ToNot(HaveOccurred())
 		})
 	})
+
+	Describe("rootDiskIndex", func() {
+		DescribeTable("maps V2V_RootDisk device strings",
+			func(device string, want int) {
+				Expect(rootDiskIndex(device)).To(Equal(want))
+			},
+			Entry("/dev/sda", "/dev/sda", 0),
+			Entry("/dev/sdb", "/dev/sdb", 1),
+			Entry("/dev/sdc", "/dev/sdc", 2),
+			Entry("/dev/sdaa", "/dev/sdaa", 26),
+			Entry("first keyword", "first", -1),
+			Entry("empty", "", -1),
+			Entry("partition on sda", "/dev/sda2", 0),
+			Entry("partition on sdb", "/dev/sdb2", 1),
+			Entry("partition on sdaa", "/dev/sdaa2", 26),
+			Entry("nvme path", "/dev/nvme0n1", -1),
+		)
+	})
+
+	Describe("customizeDiskIndex", func() {
+		DescribeTable("prefers RootDisk, then inspection root, then boot-order",
+			func(rootDisk string, inspection utils.InspectionV2V, want int) {
+				Expect(customizeDiskIndex(rootDisk, inspection)).To(Equal(want))
+			},
+			Entry("plan RootDisk wins", "/dev/sdc", utils.InspectionV2V{
+				OS:    utils.InspectionOS{Root: "/dev/sdb2"},
+				Disks: []utils.InspectionDisk{{Index: 1, BootOrder: 1}},
+			}, 2),
+			Entry("inspection root when plan unset", "", utils.InspectionV2V{
+				OS: utils.InspectionOS{Root: "/dev/sdb2"},
+			}, 1),
+			Entry("boot-order when root unknown", "", utils.InspectionV2V{
+				Disks: []utils.InspectionDisk{
+					{Index: 0, BootOrder: 2},
+					{Index: 1, BootOrder: 1},
+				},
+			}, 1),
+			Entry("unknown falls through", "", utils.InspectionV2V{}, -1),
+		)
+	})
+
+	Describe("RunCustomize disk selection", func() {
+		It("errors when there are no disks", func() {
+			conversion.Disks = nil
+			err := conversion.RunCustomize(utils.InspectionV2V{})
+			Expect(err).To(MatchError("no disks found for customization"))
+		})
+	})
 })
