@@ -25,6 +25,17 @@ echo "status=$?"
 `
 
 func TestTaskCleanStopsRunningClone(t *testing.T) {
+	cases := map[string]string{
+		"process group": taskCleanScenario,
+		// A job without its own group is the launcher before setsid has run.
+		"group not created yet": strings.NewReplacer("set -m\n", "", "set +m\n", "").Replace(taskCleanScenario),
+	}
+	for name, scenario := range cases {
+		t.Run(name, func(t *testing.T) { runTaskClean(t, scenario) })
+	}
+}
+
+func runTaskClean(t *testing.T, scenario string) {
 	bash, err := exec.LookPath("bash")
 	if err != nil {
 		t.Skip("bash not available")
@@ -41,7 +52,7 @@ func TestTaskCleanStopsRunningClone(t *testing.T) {
 		}
 	}
 
-	cmd := exec.Command(bash, "-c", taskCleanScenario, "bash", filepath.ToSlash(wrapper))
+	cmd := exec.Command(bash, "-c", scenario, "bash", filepath.ToSlash(wrapper))
 	cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	out, err := cmd.Output()
 	if err != nil {

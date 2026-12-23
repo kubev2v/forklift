@@ -164,7 +164,7 @@ func NewRestClient(hostname, username, password, apiToken string, skipSSLVerify 
 	}
 
 	// Step 3: Get auth token using latest 2.x API
-	if err := client.getAuthToken(); err != nil {
+	if err := client.getAuthToken(context.Background()); err != nil {
 		return nil, fmt.Errorf("failed to get auth token: %w", err)
 	}
 
@@ -276,10 +276,10 @@ func (c *RestClient) getAPIToken(username, password string) error {
 }
 
 // getAuthToken gets an authentication token using API token via latest 2.x API
-func (c *RestClient) getAuthToken() error {
+func (c *RestClient) getAuthToken(ctx context.Context) error {
 	url := fmt.Sprintf("https://%s/api/%s/login", c.hostname, c.apiV2)
 
-	req, err := http.NewRequest("POST", url, nil)
+	req, err := http.NewRequestWithContext(ctx, "POST", url, nil)
 	if err != nil {
 		return fmt.Errorf("failed to create auth token request: %w", err)
 	}
@@ -322,7 +322,7 @@ func (c *RestClient) doWithReauth(req *http.Request) (*http.Response, []byte, er
 	if resp.StatusCode == http.StatusUnauthorized {
 		resp.Body.Close()
 		klog.Infof("Pure REST Client: Auth token expired, re-authenticating")
-		if err := c.getAuthToken(); err != nil {
+		if err := c.getAuthToken(req.Context()); err != nil {
 			return nil, nil, fmt.Errorf("re-authentication failed: %w", err)
 		}
 		req.Header.Set("x-auth-token", c.authToken)

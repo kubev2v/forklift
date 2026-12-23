@@ -437,7 +437,8 @@ stop_clone() {
     [ -f "${task_dir}/exitcode" ] && return 0
     pid=$(cat "${task_dir}/pid" 2>/dev/null) || return 0
     case "${pid}" in ''|*[!0-9]*) return 0 ;; esac
-    kill -TERM "-${pid}" 2>/dev/null || return 0
+    # no group until setsid runs, so fall back to the launcher itself
+    kill -TERM "-${pid}" 2>/dev/null || kill -TERM "${pid}" 2>/dev/null || return 0
     log_info "stopping clone process group ${pid}"
     local waited=0
     while [ ${waited} -lt 5 ] && kill -0 "-${pid}" 2>/dev/null; do

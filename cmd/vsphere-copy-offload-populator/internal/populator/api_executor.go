@@ -2,6 +2,7 @@ package populator
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path"
 	"strings"
@@ -34,6 +35,7 @@ const (
 
 	// Leaves the rest of the cleanup budget for removing the descriptor.
 	taskCancelWaitTimeout = 10 * time.Second
+	taskWaitInterval      = time.Second
 )
 
 // APITaskExecutor implements TaskExecutor on top of
@@ -177,27 +179,61 @@ func (e *APITaskExecutor) GetTaskStatus(ctx context.Context, _ *object.HostSyste
 // target LUN keeps the copied data: deleting a raw disk mapping drops the pointer, not the contents of the
 // device it points at.
 func (e *APITaskExecutor) CleanupTask(ctx context.Context, _ *object.HostSystem, _, taskId string) error {
-	if err := e.cancelRunningTask(ctx, taskId); err != nil {
-		klog.FromContext(ctx).Info("could not cancel the copy task", "task_id", taskId, "err", err)
+	if err := e.stopTask(ctx, taskId); err != nil {
+		return fmt.Errorf("keeping RDM descriptor %q: %w", e.descriptorPath, err)
 	}
 	return e.removeDescriptor(ctx, "clone finished")
 }
 
-func (e *APITaskExecutor) cancelRunningTask(ctx context.Context, taskId string) error {
-	status, err := e.GetTaskStatus(ctx, nil, "", taskId)
-	if err != nil || status.ExitCode != "" {
-		return err
-	}
-	ref := types.ManagedObjectReference{Type: "Task", Value: taskId}
-	task := object.NewTask(e.hostClient.Client.Client, ref)
-	if err := task.Cancel(ctx); err != nil {
-		return err
-	}
-	// Wait reports the cancellation itself as an error.
-	waitCtx, cancel := context.WithTimeout(ctx, taskCancelWaitTimeout)
+// stopTask returns nil only once the task has finished: an accepted CancelTask does not prove that.
+func (e *APITaskExecutor) stopTask(ctx context.Context, taskId string) error {
+	ctx, cancel := context.WithTimeout(ctx, taskCancelWaitTimeout)
 	defer cancel()
-	_ = task.Wait(waitCtx)
-	return nil
+	task := object.NewTask(e.hostClient.Client.Client, types.ManagedObjectReference{Type: "Task", Value: taskId})
+	cancelRequested := false
+	var lastErr error
+	for {
+		status, err := e.GetTaskStatus(ctx, nil, "", taskId)
+		if err == nil {
+			if status.ExitCode != "" {
+				return nil
+			}
+			if !cancelRequested {
+				err = task.Cancel(ctx)
+				cancelRequested = err == nil
+			}
+		}
+		if err != nil {
+			lastErr = err
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("copy task %s not confirmed stopped: %w", taskId, errors.Join(ctx.Err(), lastErr))
+		case <-time.After(taskWaitInterval):
+		}
+	}
+}
+
+// waitTask polls because Task.Wait tears down its property collector without a deadline.
+func (e *APITaskExecutor) waitTask(ctx context.Context, taskId string) error {
+	for {
+		status, err := e.GetTaskStatus(ctx, nil, "", taskId)
+		if err != nil {
+			return err
+		}
+		switch status.ExitCode {
+		case "0":
+			return nil
+		case "":
+		default:
+			return errors.New(status.Stderr)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(taskWaitInterval):
+		}
+	}
 }
 
 // removeDescriptor deletes the mapping file if it exists. A missing file is the
@@ -216,7 +252,7 @@ func (e *APITaskExecutor) removeDescriptor(ctx context.Context, reason string) e
 		}
 		return fmt.Errorf("failed to delete RDM descriptor %q: %w", e.descriptorPath, err)
 	}
-	if err := task.Wait(ctx); err != nil {
+	if err := e.waitTask(ctx, task.Reference().Value); err != nil {
 		if isNotFound(err) {
 			return nil
 		}
