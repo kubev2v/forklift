@@ -3,6 +3,7 @@ package ocp
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"testing"
 
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
@@ -10,17 +11,21 @@ import (
 	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/ref"
 	plancontext "github.com/kubev2v/forklift/pkg/controller/plan/context"
 	"github.com/kubev2v/forklift/pkg/controller/plan/ensurer"
+	"github.com/kubev2v/forklift/pkg/controller/provider/web"
 	webbase "github.com/kubev2v/forklift/pkg/controller/provider/web/base"
 	model "github.com/kubev2v/forklift/pkg/controller/provider/web/ocp"
+	liberr "github.com/kubev2v/forklift/pkg/lib/error"
 	"github.com/kubev2v/forklift/pkg/lib/logging"
 	"github.com/kubev2v/forklift/pkg/settings"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	appsv1 "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
+	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	cnv "kubevirt.io/api/core/v1"
 	instancetypeapi "kubevirt.io/api/instancetype"
@@ -527,6 +532,211 @@ var _ = Describe("revision copy", func() {
 		expectRevision(destination, "already-there", `{"from":"destination"}`)
 	})
 })
+
+var _ = Describe("WaitForStateTransfer", func() {
+	// MTV-7545: success must require both VMIMs. Target Succeeded with source
+	// Failed is a false-positive that leaves a crashed guest on the target.
+	waitForStateTransferMigrator := func(sourcePhase, targetPhase cnv.VirtualMachineInstanceMigrationPhase) (*LiveMigrator, *planapi.VMStatus) {
+		scheme := runtime.NewScheme()
+		Expect(cnv.AddToScheme(scheme)).To(Succeed())
+
+		vm := &planapi.VMStatus{}
+		vm.ID = "vm-1"
+		vm.Name = "vm"
+		vm.Namespace = "source"
+		vm.Ref = ref.Ref{ID: "vm-1", Name: "vm", Namespace: "source"}
+
+		ctx := &plancontext.Context{
+			Plan: &api.Plan{
+				ObjectMeta: meta.ObjectMeta{UID: "plan-1"},
+				Spec:       api.PlanSpec{TargetNamespace: "target"},
+			},
+			Migration: &api.Migration{ObjectMeta: meta.ObjectMeta{UID: "mig-1"}},
+			Log:       logging.WithName("test"),
+		}
+		ctx.Labeler = plancontext.Labeler{Context: ctx}
+
+		labels := ctx.Labeler.MigrationVMLabels(vm.Ref)
+		sourceVM := &model.VM{}
+		sourceVM.Name = "vm"
+		sourceVM.Namespace = "source"
+		ctx.Source.Inventory = vmInventory{vm: sourceVM}
+
+		sourceClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+			&cnv.VirtualMachineInstanceMigration{
+				ObjectMeta: meta.ObjectMeta{Namespace: "source", Name: "src-vmim", Labels: labels},
+				Status:     cnv.VirtualMachineInstanceMigrationStatus{Phase: sourcePhase},
+			},
+		).Build()
+		destination := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+			&cnv.VirtualMachineInstanceMigration{
+				ObjectMeta: meta.ObjectMeta{Namespace: "target", Name: "tgt-vmim", Labels: labels},
+				Status:     cnv.VirtualMachineInstanceMigrationStatus{Phase: targetPhase},
+			},
+		).Build()
+		ctx.Destination = plancontext.Destination{Client: destination}
+
+		return &LiveMigrator{Context: ctx, sourceClient: sourceClient}, vm
+	}
+
+	It("fails when the source VMIM failed even if the target succeeded", func() {
+		r, vm := waitForStateTransferMigrator(cnv.MigrationFailed, cnv.MigrationSucceeded)
+		done, err := r.WaitForStateTransfer(vm)
+		Expect(err).To(HaveOccurred())
+		Expect(done).To(BeFalse())
+	})
+
+	It("fails when the target VMIM failed", func() {
+		r, vm := waitForStateTransferMigrator(cnv.MigrationSucceeded, cnv.MigrationFailed)
+		done, err := r.WaitForStateTransfer(vm)
+		Expect(err).To(HaveOccurred())
+		Expect(done).To(BeFalse())
+	})
+
+	It("is not done while either VMIM is still running", func() {
+		r, vm := waitForStateTransferMigrator(cnv.MigrationRunning, cnv.MigrationSucceeded)
+		done, err := r.WaitForStateTransfer(vm)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(done).To(BeFalse())
+	})
+
+	It("succeeds only when both VMIMs succeeded", func() {
+		r, vm := waitForStateTransferMigrator(cnv.MigrationSucceeded, cnv.MigrationSucceeded)
+		done, err := r.WaitForStateTransfer(vm)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(done).To(BeTrue())
+	})
+
+	It("retries without failing on a transient source lookup error", func() {
+		r, vm := waitForStateTransferWithSourceError(fmt.Errorf("inventory unavailable"), nil)
+		done, err := r.WaitForStateTransfer(vm)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(done).To(BeFalse())
+	})
+
+	It("retries without failing on inventory HTTP 503", func() {
+		r, vm := waitForStateTransferWithSourceError(
+			liberr.New(http.StatusText(http.StatusServiceUnavailable)), nil)
+		done, err := r.WaitForStateTransfer(vm)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(done).To(BeFalse())
+	})
+
+	It("fails permanently when listing the source VMIM is forbidden", func() {
+		r, vm := waitForStateTransferWithSourceError(nil, &forbiddenListClient{})
+		done, err := r.WaitForStateTransfer(vm)
+		Expect(err).To(HaveOccurred())
+		Expect(done).To(BeFalse())
+	})
+
+	It("fails permanently on wrapped value NotFoundError", func() {
+		r, vm := waitForStateTransferWithSourceError(
+			liberr.Wrap(web.NotFoundError{Ref: ref.Ref{ID: "vm-1"}}), nil)
+		done, err := r.WaitForStateTransfer(vm)
+		Expect(err).To(HaveOccurred())
+		Expect(done).To(BeFalse())
+	})
+
+	It("fails permanently on wrapped pointer NotFoundError", func() {
+		r, vm := waitForStateTransferWithSourceError(
+			liberr.Wrap(&web.NotFoundError{Ref: ref.Ref{ID: "vm-1"}}), nil)
+		done, err := r.WaitForStateTransfer(vm)
+		Expect(err).To(HaveOccurred())
+		Expect(done).To(BeFalse())
+	})
+
+	It("fails permanently on inventory HTTP 401", func() {
+		r, vm := waitForStateTransferWithSourceError(
+			liberr.Wrap(web.InventoryHTTPError{StatusCode: http.StatusUnauthorized}), nil)
+		done, err := r.WaitForStateTransfer(vm)
+		Expect(err).To(HaveOccurred())
+		Expect(done).To(BeFalse())
+	})
+
+	It("fails permanently on inventory HTTP 403", func() {
+		r, vm := waitForStateTransferWithSourceError(
+			liberr.Wrap(web.InventoryHTTPError{StatusCode: http.StatusForbidden}), nil)
+		done, err := r.WaitForStateTransfer(vm)
+		Expect(err).To(HaveOccurred())
+		Expect(done).To(BeFalse())
+	})
+
+	It("fails permanently when the source VMIM is missing", func() {
+		scheme := runtime.NewScheme()
+		Expect(cnv.AddToScheme(scheme)).To(Succeed())
+		// Empty source client: labeled list returns no VMIM.
+		sourceClient := fake.NewClientBuilder().WithScheme(scheme).Build()
+		r, vm := waitForStateTransferWithSourceError(nil, sourceClient)
+		done, err := r.WaitForStateTransfer(vm)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("Source VMIM not found"))
+		Expect(done).To(BeFalse())
+	})
+})
+
+func waitForStateTransferWithSourceError(inventoryErr error, sourceClient client.Client) (*LiveMigrator, *planapi.VMStatus) {
+	scheme := runtime.NewScheme()
+	Expect(cnv.AddToScheme(scheme)).To(Succeed())
+
+	vm := &planapi.VMStatus{}
+	vm.ID = "vm-1"
+	vm.Name = "vm"
+	vm.Namespace = "source"
+	vm.Ref = ref.Ref{ID: "vm-1", Name: "vm", Namespace: "source"}
+
+	ctx := &plancontext.Context{
+		Plan: &api.Plan{
+			ObjectMeta: meta.ObjectMeta{UID: "plan-1"},
+			Spec:       api.PlanSpec{TargetNamespace: "target"},
+		},
+		Migration: &api.Migration{ObjectMeta: meta.ObjectMeta{UID: "mig-1"}},
+		Log:       logging.WithName("test"),
+	}
+	ctx.Labeler = plancontext.Labeler{Context: ctx}
+	if inventoryErr != nil {
+		ctx.Source.Inventory = errInventory{err: inventoryErr}
+	} else {
+		sourceVM := &model.VM{}
+		sourceVM.Name = "vm"
+		sourceVM.Namespace = "source"
+		ctx.Source.Inventory = vmInventory{vm: sourceVM}
+	}
+
+	labels := ctx.Labeler.MigrationVMLabels(vm.Ref)
+	destination := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+		&cnv.VirtualMachineInstanceMigration{
+			ObjectMeta: meta.ObjectMeta{Namespace: "target", Name: "tgt-vmim", Labels: labels},
+			Status:     cnv.VirtualMachineInstanceMigrationStatus{Phase: cnv.MigrationSucceeded},
+		},
+	).Build()
+	ctx.Destination = plancontext.Destination{Client: destination}
+	if sourceClient == nil {
+		sourceClient = destination
+	}
+
+	return &LiveMigrator{Context: ctx, sourceClient: sourceClient}, vm
+}
+
+type errInventory struct {
+	webbase.Client
+	err error
+}
+
+func (s errInventory) Find(resource interface{}, _ webbase.Ref) error {
+	return s.err
+}
+
+type forbiddenListClient struct {
+	client.Client
+}
+
+func (c *forbiddenListClient) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	return k8serr.NewForbidden(
+		schema.GroupResource{Group: "kubevirt.io", Resource: "virtualmachineinstancemigrations"},
+		"list",
+		fmt.Errorf("denied"),
+	)
+}
 
 var _ = Describe("EnsureSourceVMIM", func() {
 	// Cross-namespace live migration on a single cluster: the source and
