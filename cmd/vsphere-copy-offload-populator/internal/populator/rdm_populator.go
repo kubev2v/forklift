@@ -47,7 +47,7 @@ func (p *RDMPopulator) Populate(ctx context.Context, vmId string, migrationHostI
 	// RDM copy does not use xcopy
 	xcopyUsed <- 0
 
-	err := p.storageApi.RDMCopy(p.vSphereClient, vmId, sourceVMDKFile, pv, progress)
+	err := p.storageApi.RDMCopy(ctx, p.vSphereClient, vmId, sourceVMDKFile, pv, progress)
 	if err != nil {
 		log.Error(err, "RDM copy failed")
 		return fmt.Errorf("failed to copy RDM disk: %w", err)

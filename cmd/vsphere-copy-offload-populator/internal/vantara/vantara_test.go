@@ -1,6 +1,7 @@
 package vantara
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -540,6 +541,7 @@ func TestVvolCopy_ResolvePVToLUNError(t *testing.T) {
 		}, nil)
 
 	err := cloner.VvolCopy(
+		context.Background(),
 		/* vsphereClient */ vc,
 		/* vmId */ "vm-001",
 		/* sourceVMDKFile */ sourceVMDK,
@@ -581,7 +583,7 @@ func TestPerformVolumeCopy_Success_ImmediatePSUP(t *testing.T) {
 		PoolId: 2,
 	}
 
-	err := v.performVolumeCopy("1234", ldevResp, progress)
+	err := v.performVolumeCopy(context.Background(), "1234", ldevResp, progress)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -616,7 +618,7 @@ func TestPerformVolumeCopy_CreateCloneError(t *testing.T) {
 		PoolId: 2,
 	}
 
-	err := v.performVolumeCopy("1234", ldevResp, progress)
+	err := v.performVolumeCopy(context.Background(), "1234", ldevResp, progress)
 	if err == nil {
 		t.Fatalf("expected error, got nil")
 	}
@@ -679,6 +681,7 @@ func TestRDMCopy_Error_WhenGetBackingFails(t *testing.T) {
 	progress := make(chan uint64, 10)
 
 	err := cloner.RDMCopy(
+		context.Background(),
 		vc,
 		"vm-001",
 		"[ds] vm/disk.vmdk",
@@ -710,6 +713,7 @@ func TestRDMCopy_Error_WhenNotRDM(t *testing.T) {
 	progress := make(chan uint64, 10)
 
 	err := v.RDMCopy(
+		context.Background(),
 		(vmware.Client)(vc),
 		"vm-001",
 		"[ds] vm/disk.vmdk",
@@ -760,6 +764,7 @@ func TestRDMCopy_Success_ProgressSequence(t *testing.T) {
 	progress := make(chan uint64, 10)
 
 	err := v.RDMCopy(
+		context.Background(),
 		(vmware.Client)(vc),
 		"vm-001",
 		"[ds] vm/disk.vmdk",
@@ -816,6 +821,7 @@ func TestRDMCopy_Error_WhenResolveRDMToLUNMismatchNAA(t *testing.T) {
 	progress := make(chan uint64, 10)
 
 	err := v.RDMCopy(
+		context.Background(),
 		(vmware.Client)(vc),
 		"vm-001",
 		"[ds] vm/disk.vmdk",

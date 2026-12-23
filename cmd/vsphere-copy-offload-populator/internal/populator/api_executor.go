@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/kubev2v/forklift/cmd/vsphere-copy-offload-populator/internal/vmware"
 	"github.com/vmware/govmomi/object"
@@ -30,6 +31,9 @@ const (
 	// duration of the copy and is never attached to a VM, so the snapshot and
 	// SCSI pass-through differences against physical mode ("rdmp") do not apply.
 	rdmDiskType = string(types.VirtualDiskTypeRdm)
+
+	// Leaves the rest of the cleanup budget for removing the descriptor.
+	taskCancelWaitTimeout = 10 * time.Second
 )
 
 // APITaskExecutor implements TaskExecutor on top of
@@ -169,11 +173,31 @@ func (e *APITaskExecutor) GetTaskStatus(ctx context.Context, _ *object.HostSyste
 	return status, nil
 }
 
-// CleanupTask removes the RDM mapping file. The target LUN keeps the copied
-// data: deleting a raw disk mapping drops the pointer, not the contents of the
+// CleanupTask stops a still running copy and removes the RDM mapping file. The
+// target LUN keeps the copied data: deleting a raw disk mapping drops the pointer, not the contents of the
 // device it points at.
-func (e *APITaskExecutor) CleanupTask(ctx context.Context, _ *object.HostSystem, _, _ string) error {
+func (e *APITaskExecutor) CleanupTask(ctx context.Context, _ *object.HostSystem, _, taskId string) error {
+	if err := e.cancelRunningTask(ctx, taskId); err != nil {
+		klog.FromContext(ctx).Info("could not cancel the copy task", "task_id", taskId, "err", err)
+	}
 	return e.removeDescriptor(ctx, "clone finished")
+}
+
+func (e *APITaskExecutor) cancelRunningTask(ctx context.Context, taskId string) error {
+	status, err := e.GetTaskStatus(ctx, nil, "", taskId)
+	if err != nil || status.ExitCode != "" {
+		return err
+	}
+	ref := types.ManagedObjectReference{Type: "Task", Value: taskId}
+	task := object.NewTask(e.hostClient.Client.Client, ref)
+	if err := task.Cancel(ctx); err != nil {
+		return err
+	}
+	// Wait reports the cancellation itself as an error.
+	waitCtx, cancel := context.WithTimeout(ctx, taskCancelWaitTimeout)
+	defer cancel()
+	_ = task.Wait(waitCtx)
+	return nil
 }
 
 // removeDescriptor deletes the mapping file if it exists. A missing file is the

@@ -3,7 +3,7 @@
 set -e
 
 TMP_PREFIX="/tmp/vmkfstools-wrapper-"
-SCRIPT_VERSION="0.3.3"
+SCRIPT_VERSION="0.3.5"
 LOGIN_TAG="vmkfstools-wrapper"
 
 xml_output() {
@@ -430,6 +430,23 @@ task_get() {
     xml_output "0" "${json_result}"
 }
 
+# setsid makes the clone a process group leader, so the group includes vmkfstools
+stop_clone() {
+    local task_dir="$1"
+    local pid
+    [ -f "${task_dir}/exitcode" ] && return 0
+    pid=$(cat "${task_dir}/pid" 2>/dev/null) || return 0
+    case "${pid}" in ''|*[!0-9]*) return 0 ;; esac
+    kill -TERM "-${pid}" 2>/dev/null || return 0
+    log_info "stopping clone process group ${pid}"
+    local waited=0
+    while [ ${waited} -lt 5 ] && kill -0 "-${pid}" 2>/dev/null; do
+        sleep 1
+        waited=$((waited + 1))
+    done
+    kill -KILL "-${pid}" 2>/dev/null || true
+}
+
 task_clean() {
     local task_id="$1"
 
@@ -450,6 +467,8 @@ task_clean() {
         xml_output "1" "${json_result}"
         return 1
     fi
+
+    stop_clone "${task_dir}"
 
     local rdmfile_path="${task_dir}/rdmfile"
 
