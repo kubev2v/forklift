@@ -9,9 +9,11 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"math/big"
 	"net"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -178,6 +180,7 @@ func TestDataVolumes_PVCNameTemplate(t *testing.T) {
 
 	scheme := runtime.NewScheme()
 	_ = core.AddToScheme(scheme)
+	_ = cnv.AddToScheme(scheme)
 	_ = export.AddToScheme(scheme)
 	_ = cdi.AddToScheme(scheme)
 
@@ -229,19 +232,45 @@ func TestDataVolumes_PVCNameTemplate(t *testing.T) {
 			},
 		}
 	}
-	makeExport := func(volumeName string) *export.VirtualMachineExport {
+	makeVM := func(pvcNames ...string) *cnv.VirtualMachine {
+		vols := make([]cnv.Volume, 0, len(pvcNames))
+		for i, name := range pvcNames {
+			vols = append(vols, cnv.Volume{
+				Name: fmt.Sprintf("disk-%d", i),
+				VolumeSource: cnv.VolumeSource{
+					PersistentVolumeClaim: &cnv.PersistentVolumeClaimVolumeSource{
+						PersistentVolumeClaimVolumeSource: core.PersistentVolumeClaimVolumeSource{ClaimName: name},
+					},
+				},
+			})
+		}
+		return &cnv.VirtualMachine{
+			ObjectMeta: metav1.ObjectMeta{Name: vmName, Namespace: ns},
+			Spec: cnv.VirtualMachineSpec{
+				Template: &cnv.VirtualMachineInstanceTemplateSpec{
+					Spec: cnv.VirtualMachineInstanceSpec{Volumes: vols},
+				},
+			},
+		}
+	}
+	makeExport := func(volumeNames ...string) *export.VirtualMachineExport {
+		volumes := make([]export.VirtualMachineExportVolume, 0, len(volumeNames))
+		for _, volumeName := range volumeNames {
+			volumes = append(volumes, export.VirtualMachineExportVolume{
+				Name: volumeName,
+				Formats: []export.VirtualMachineExportVolumeFormat{
+					{Format: export.KubeVirtGz, Url: "https://export.example/disk.gz"},
+				},
+			})
+		}
 		return &export.VirtualMachineExport{
 			ObjectMeta: metav1.ObjectMeta{Name: vmName, Namespace: ns},
 			Status: &export.VirtualMachineExportStatus{
+				Phase: export.Ready,
 				Links: &export.VirtualMachineExportLinks{
 					External: &export.VirtualMachineExportLink{
-						Cert: "",
-						Volumes: []export.VirtualMachineExportVolume{{
-							Name: volumeName,
-							Formats: []export.VirtualMachineExportVolumeFormat{
-								{Format: export.KubeVirtGz, Url: "https://export.example/disk.gz"},
-							},
-						}},
+						Cert:    "",
+						Volumes: volumes,
 					},
 				},
 			},
@@ -255,7 +284,7 @@ func TestDataVolumes_PVCNameTemplate(t *testing.T) {
 	vmRef := ref.Ref{ID: "vm-1", Name: vmName, Namespace: ns}
 
 	t.Run("default uses exact source PVC name", func(t *testing.T) {
-		builder := newBuilder(makeExport(pvcName), makePVC(pvcName))
+		builder := newBuilder(makeVM(pvcName), makeExport(pvcName), makePVC(pvcName))
 		dvs, err := builder.DataVolumes(vmRef, secret, configMap, dvTemplate.DeepCopy(), nil)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -272,7 +301,7 @@ func TestDataVolumes_PVCNameTemplate(t *testing.T) {
 	})
 
 	t.Run("explicit non-OCP template uses generateName", func(t *testing.T) {
-		builder := newBuilder(makeExport(pvcName), makePVC(pvcName))
+		builder := newBuilder(makeVM(pvcName), makeExport(pvcName), makePVC(pvcName))
 		builder.Plan.Spec.PVCNameTemplate = planbase.DefaultPVCNameTemplate
 		builder.Plan.Spec.PVCNameTemplateUseGenerateName = ptr.To(true)
 		dvs, err := builder.DataVolumes(vmRef, secret, configMap, dvTemplate.DeepCopy(), nil)
@@ -304,7 +333,7 @@ func TestDataVolumes_PVCNameTemplate(t *testing.T) {
 	})
 
 	t.Run("plan template overrides OCP default", func(t *testing.T) {
-		builder := newBuilder(makeExport(pvcName), makePVC(pvcName))
+		builder := newBuilder(makeVM(pvcName), makeExport(pvcName), makePVC(pvcName))
 		builder.Plan.Spec.PVCNameTemplate = "custom-{{.DiskIndex}}"
 		builder.Plan.Spec.PVCNameTemplateUseGenerateName = ptr.To(false)
 		dvs, err := builder.DataVolumes(vmRef, secret, configMap, dvTemplate.DeepCopy(), nil)
@@ -324,7 +353,7 @@ func TestDataVolumes_PVCNameTemplate(t *testing.T) {
 		settings.Settings.OCPPVCNameTemplate = "ocpglob-{{.DiskIndex}}"
 		t.Cleanup(func() { settings.Settings.OCPPVCNameTemplate = prev })
 
-		builder := newBuilder(makeExport(pvcName), makePVC(pvcName))
+		builder := newBuilder(makeVM(pvcName), makeExport(pvcName), makePVC(pvcName))
 		builder.Plan.Spec.PVCNameTemplateUseGenerateName = ptr.To(false)
 		dvs, err := builder.DataVolumes(vmRef, secret, configMap, dvTemplate.DeepCopy(), nil)
 		if err != nil {
@@ -345,7 +374,7 @@ func TestDataVolumes_PVCNameTemplate(t *testing.T) {
 		pvc.Spec.Resources.Requests[core.ResourceStorage] = resource.MustParse("111.1Gi")
 		pvc.Status.Capacity = core.ResourceList{core.ResourceStorage: resource.MustParse("112Gi")}
 
-		builder := newBuilder(makeExport(pvcName), pvc)
+		builder := newBuilder(makeVM(pvcName), makeExport(pvcName), pvc)
 		dvs, err := builder.DataVolumes(vmRef, secret, configMap, dvTemplate.DeepCopy(), nil)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -363,7 +392,7 @@ func TestDataVolumes_PVCNameTemplate(t *testing.T) {
 		pvc := makePVC(pvcName)
 		pvc.Status.Capacity = core.ResourceList{core.ResourceStorage: resource.MustParse("112Gi")}
 
-		builder := newBuilder(makeExport(pvcName), pvc)
+		builder := newBuilder(makeVM(pvcName), makeExport(pvcName), pvc)
 		dvs, err := builder.DataVolumes(vmRef, secret, configMap, dvTemplate.DeepCopy(), nil)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -374,6 +403,17 @@ func TestDataVolumes_PVCNameTemplate(t *testing.T) {
 		got := dvs[0].Spec.Storage.Resources.Requests[core.ResourceStorage]
 		if got.Cmp(resource.MustParse("1Gi")) != 0 {
 			t.Errorf("expected target size 1Gi (source request), got %s", got.String())
+		}
+	})
+
+	t.Run("errors when export omits a PVC volume", func(t *testing.T) {
+		builder := newBuilder(makeVM(pvcName, "other-pvc"), makeExport(pvcName), makePVC(pvcName))
+		_, err := builder.DataVolumes(vmRef, secret, configMap, dvTemplate.DeepCopy(), nil)
+		if err == nil {
+			t.Fatal("expected error when export lists fewer volumes than the VM")
+		}
+		if !strings.Contains(err.Error(), "listed 1 volumes but the VM has 2") {
+			t.Fatalf("unexpected error: %v", err)
 		}
 	})
 

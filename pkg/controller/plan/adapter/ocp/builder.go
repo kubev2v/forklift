@@ -94,10 +94,24 @@ func (r *Builder) DataVolumes(vmRef ref.Ref, secret *core.Secret, configMap *cor
 		return nil, liberr.Wrap(err)
 	}
 
+	vm := &cnv.VirtualMachine{}
+	if getErr := r.sourceClient.Get(context.TODO(), key, vm); getErr != nil {
+		return nil, liberr.Wrap(getErr, "failed to get source VM for export volume check", "vm", vmRef.String())
+	}
+	expected := len(pvcOrDVClaimNames(vm))
+	listed := exportListedVolumeCount(vmExport)
+
 	// For Skipped exports (e.g., ContainerDisk-only VMs), no volumes to transfer
 	if vmExport.Status != nil && vmExport.Status.Phase == export.Skipped {
+		if expected > 0 {
+			return nil, exportVolumeMismatchError(vmRef.Name, expected, listed)
+		}
 		r.Log.Info("VMExport is skipped, no DataVolumes to create", "vmRef", vmRef)
 		return []cdi.DataVolume{}, nil
+	}
+
+	if expected > 0 && listed != expected {
+		return nil, exportVolumeMismatchError(vmRef.Name, expected, listed)
 	}
 
 	// Build storage map
@@ -107,7 +121,7 @@ func (r *Builder) DataVolumes(vmRef ref.Ref, secret *core.Secret, configMap *cor
 	}
 
 	certConfigMap := configMap.Name
-	if len(vmExport.Status.Links.External.Volumes) > 0 {
+	if vmExport.Status != nil && vmExport.Status.Links != nil && vmExport.Status.Links.External != nil && len(vmExport.Status.Links.External.Volumes) > 0 {
 		probeURL := getExportURL(vmExport.Status.Links.External.Volumes[0].Formats)
 		caCert, certErr := tlsCertForExport(probeURL, vmExport.Status.Links.External.Cert)
 		if certErr != nil {
@@ -119,8 +133,13 @@ func (r *Builder) DataVolumes(vmRef ref.Ref, secret *core.Secret, configMap *cor
 		}
 	}
 
+	var exportVolumes []export.VirtualMachineExportVolume
+	if vmExport.Status != nil && vmExport.Status.Links != nil && vmExport.Status.Links.External != nil {
+		exportVolumes = vmExport.Status.Links.External.Volumes
+	}
+
 	dataVolumes := []cdi.DataVolume{}
-	for diskIndex, volume := range vmExport.Status.Links.External.Volumes {
+	for diskIndex, volume := range exportVolumes {
 		// Get PVC
 		pvc := &core.PersistentVolumeClaim{}
 		err = r.sourceClient.Get(context.TODO(), client.ObjectKey{Namespace: vmRef.Namespace, Name: volume.Name}, pvc)

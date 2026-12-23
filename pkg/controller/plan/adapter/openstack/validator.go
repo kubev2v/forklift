@@ -283,6 +283,11 @@ func (r *Validator) ExcludedDisks(vmRef ref.Ref) (ok bool, msg string, category 
 	return
 }
 
+func (r *Validator) ExportableVolumes(_ ref.Ref) (ok bool, msg string, category string, err error) {
+	ok = true
+	return
+}
+
 // HasSnapshot - OpenStack doesn't support warm migration, so no snapshot validation needed
 func (r *Validator) HasSnapshot(vmRef ref.Ref) (ok bool, msg string, category string, err error) {
 	ok = true

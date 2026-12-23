@@ -195,6 +195,27 @@ func (r *Validator) ExcludedDisks(vmRef ref.Ref) (ok bool, msg string, category 
 	return
 }
 
+// ExportableVolumes fails cold plans when claim names are longer than a DNS-1123
+// label (VMExport may omit them). Live plans skip this check.
+func (r *Validator) ExportableVolumes(vmRef ref.Ref) (ok bool, msg string, category string, err error) {
+	if r.Plan != nil && r.Plan.Spec.Type == api.MigrationLive {
+		ok = true
+		return
+	}
+	vm := &cnv.VirtualMachine{}
+	err = r.sourceClient.Get(context.TODO(), k8sclient.ObjectKey{Namespace: vmRef.Namespace, Name: vmRef.Name}, vm)
+	if err != nil {
+		err = liberr.Wrap(err, VM_NOT_FOUND, "vm", vmRef.String())
+		return
+	}
+	invalid := invalidExportClaimNames(pvcOrDVClaimNames(vm))
+	if len(invalid) == 0 {
+		ok = true
+		return
+	}
+	return false, nonExportableClaimNamesMessage(vmRef.String(), invalid), api.CategoryCritical, nil
+}
+
 // HasSnapshot - OCP live migration doesn't require snapshot validation
 func (r *Validator) HasSnapshot(vmRef ref.Ref) (ok bool, msg string, category string, err error) {
 	ok = true
