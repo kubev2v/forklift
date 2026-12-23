@@ -52,6 +52,14 @@ func (r ConflictError) Error() string {
 type RefNotUniqueError = base.RefNotUniqueError
 type NotFoundError = base.NotFoundError
 
+type InventoryHTTPError struct {
+	StatusCode int
+}
+
+func (e InventoryHTTPError) Error() string {
+	return http.StatusText(e.StatusCode)
+}
+
 // Interfaces.
 type EventHandler = base.EventHandler
 type Client = base.Client
@@ -295,6 +303,8 @@ func (r *ProviderClient) asError(status int, id string) (err error) {
 					Ref: base.Ref{ID: id},
 				})
 		}
+	case http.StatusUnauthorized, http.StatusForbidden:
+		err = liberr.Wrap(InventoryHTTPError{StatusCode: status})
 	default:
 		err = liberr.New(http.StatusText(status))
 	}

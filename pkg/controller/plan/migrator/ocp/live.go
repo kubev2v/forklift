@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"path"
 	"strconv"
 	"strings"
@@ -719,14 +720,57 @@ func (r *LiveMigrator) WaitForStateTransfer(vm *planapi.VMStatus) (done bool, er
 	if err != nil {
 		return
 	}
+	// Fail the target before touching the source so a transient source lookup
+	// cannot delay a known target MigrationFailed.
 	if target.Status.Phase == cnv.MigrationFailed {
 		err = liberr.New("Migration failed, check VMIM status for details.", "vm", vm.String())
 		return
 	}
-	if target.Status.Phase == cnv.MigrationSucceeded {
+
+	source, err := r.GetSourceVMIM(vm)
+	if err != nil {
+		if permanentSourceVMIMLookupError(err) {
+			return
+		}
+		// Transient inventory/API errors: retry without StepError.
+		if errors.As(err, &web.ProviderNotReadyError{}) {
+			return
+		}
+		r.Log.Error(err, "Unable to get source VMIM, will retry.", "vm", vm.String())
+		err = nil
+		return
+	}
+	if source.Status.Phase == cnv.MigrationFailed {
+		err = liberr.New("Migration failed, check VMIM status for details.", "vm", vm.String())
+		return
+	}
+	if target.Status.Phase == cnv.MigrationSucceeded && source.Status.Phase == cnv.MigrationSucceeded {
 		done = true
 	}
 	return
+}
+
+// permanentSourceVMIMLookupError reports auth failures and a missing source
+// VMIM. Those will not clear by retrying WaitForStateTransfer.
+func permanentSourceVMIMLookupError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if k8serr.IsForbidden(err) || k8serr.IsUnauthorized(err) {
+		return true
+	}
+	var statusErr web.InventoryHTTPError
+	if errors.As(err, &statusErr) &&
+		(statusErr.StatusCode == http.StatusUnauthorized ||
+			statusErr.StatusCode == http.StatusForbidden) {
+		return true
+	}
+	var notFound web.NotFoundError
+	var notFoundPtr *web.NotFoundError
+	if errors.As(err, &notFound) || errors.As(err, &notFoundPtr) {
+		return true
+	}
+	return strings.Contains(err.Error(), "Source VMIM not found")
 }
 
 // RequiresLocalPreference returns true if the source VM object has a relationship to a
