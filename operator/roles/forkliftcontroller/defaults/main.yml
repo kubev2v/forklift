@@ -111,11 +111,13 @@ forklift_operator_version: "latest"
 # Kinds listed here must resolve on every supported cluster; a kind that only
 # some clusters serve (like Route) must also be filtered out of the
 # cleanup_resources fact in tasks/main.yml, or cleanup fails where it is absent.
+# The API version is required: another group can serve the same kind, as Knative
+# does with Route and Service.
 forklift_resources:
-  - Deployment
-  - ConfigMap
-  - Service
-  - Route
+  - { api_version: apps/v1, kind: Deployment }
+  - { api_version: v1, kind: ConfigMap }
+  - { api_version: v1, kind: Service }
+  - { api_version: route.openshift.io/v1, kind: Route }
 
 
 # VDDK build config names (internal).
