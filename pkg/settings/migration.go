@@ -48,6 +48,10 @@ const (
 	VirtV2vContainerLimitsMemory           = "VIRT_V2V_CONTAINER_LIMITS_MEMORY"
 	VirtV2vContainerRequestsCpu            = "VIRT_V2V_CONTAINER_REQUESTS_CPU"
 	VirtV2vContainerRequestsMemory         = "VIRT_V2V_CONTAINER_REQUESTS_MEMORY"
+	DeepInspectionContainerLimitsCpu       = "DEEP_INSPECTION_CONTAINER_LIMITS_CPU"
+	DeepInspectionContainerLimitsMemory    = "DEEP_INSPECTION_CONTAINER_LIMITS_MEMORY"
+	DeepInspectionContainerRequestsCpu     = "DEEP_INSPECTION_CONTAINER_REQUESTS_CPU"
+	DeepInspectionContainerRequestsMemory  = "DEEP_INSPECTION_CONTAINER_REQUESTS_MEMORY"
 	HooksContainerLimitsCpu                = "HOOKS_CONTAINER_LIMITS_CPU"
 	HooksContainerLimitsMemory             = "HOOKS_CONTAINER_LIMITS_MEMORY"
 	MultusNetworkNameAlwaysQualified       = "MULTUS_NETWORK_NAME_ALWAYS_QUALIFIED"
@@ -152,19 +156,23 @@ type Migration struct {
 	// Memory (in MB) allocated for the virt-v2v conversion appliance
 	VirtV2vMemSize int
 	// Number of virtual CPUs used for the virt-v2v conversion appliance
-	VirtV2vSmp                     int
-	VirtV2vContainerLimitsCpu      string
-	VirtV2vContainerLimitsMemory   string
-	VirtV2vContainerRequestsCpu    string
-	VirtV2vContainerRequestsMemory string
-	HooksContainerLimitsCpu        string
-	HooksContainerLimitsMemory     string
-	HooksContainerRequestsCpu      string
-	HooksContainerRequestsMemory   string
-	OvaContainerLimitsCpu          string
-	OvaContainerLimitsMemory       string
-	OvaContainerRequestsCpu        string
-	OvaContainerRequestsMemory     string
+	VirtV2vSmp                            int
+	VirtV2vContainerLimitsCpu             string
+	VirtV2vContainerLimitsMemory          string
+	VirtV2vContainerRequestsCpu           string
+	VirtV2vContainerRequestsMemory        string
+	DeepInspectionContainerLimitsCpu      string
+	DeepInspectionContainerLimitsMemory   string
+	DeepInspectionContainerRequestsCpu    string
+	DeepInspectionContainerRequestsMemory string
+	HooksContainerLimitsCpu               string
+	HooksContainerLimitsMemory            string
+	HooksContainerRequestsCpu             string
+	HooksContainerRequestsMemory          string
+	OvaContainerLimitsCpu                 string
+	OvaContainerLimitsMemory              string
+	OvaContainerRequestsCpu               string
+	OvaContainerRequestsMemory            string
 	// VDDK image for guest conversion
 	VddkImage string
 	// Go-nfc sidecar image (nbdkit NFC plugin); used by default to stream
@@ -363,6 +371,26 @@ func (r *Migration) Load() (err error) {
 		r.VirtV2vContainerRequestsMemory = val
 	} else {
 		r.VirtV2vContainerRequestsMemory = "1Gi"
+	}
+	if val, found := os.LookupEnv(DeepInspectionContainerLimitsCpu); found {
+		r.DeepInspectionContainerLimitsCpu = val
+	} else {
+		r.DeepInspectionContainerLimitsCpu = "2000m"
+	}
+	if val, found := os.LookupEnv(DeepInspectionContainerLimitsMemory); found {
+		r.DeepInspectionContainerLimitsMemory = val
+	} else {
+		r.DeepInspectionContainerLimitsMemory = "4Gi"
+	}
+	if val, found := os.LookupEnv(DeepInspectionContainerRequestsCpu); found {
+		r.DeepInspectionContainerRequestsCpu = val
+	} else {
+		r.DeepInspectionContainerRequestsCpu = "100m"
+	}
+	if val, found := os.LookupEnv(DeepInspectionContainerRequestsMemory); found {
+		r.DeepInspectionContainerRequestsMemory = val
+	} else {
+		r.DeepInspectionContainerRequestsMemory = "512Mi"
 	}
 	if val, found := os.LookupEnv(HooksContainerLimitsCpu); found {
 		r.HooksContainerLimitsCpu = val

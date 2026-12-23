@@ -140,6 +140,15 @@ Feature gates enable or disable specific Forklift capabilities.
 | `virt_v2v_container_requests_cpu` | `1000m` | `VIRT_V2V_CONTAINER_REQUESTS_CPU` | CPU request |
 | `virt_v2v_container_requests_memory` | `1Gi` | `VIRT_V2V_CONTAINER_REQUESTS_MEMORY` | Memory request |
 
+### Deep Inspection Container
+
+| Setting | Default | Environment Variable | Description |
+|---------|---------|---------------------|-------------|
+| `deep_inspection_container_limits_cpu` | `2000m` | `DEEP_INSPECTION_CONTAINER_LIMITS_CPU` | CPU limit |
+| `deep_inspection_container_limits_memory` | `4Gi` | `DEEP_INSPECTION_CONTAINER_LIMITS_MEMORY` | Memory limit |
+| `deep_inspection_container_requests_cpu` | `100m` | `DEEP_INSPECTION_CONTAINER_REQUESTS_CPU` | CPU request |
+| `deep_inspection_container_requests_memory` | `512Mi` | `DEEP_INSPECTION_CONTAINER_REQUESTS_MEMORY` | Memory request |
+
 ### Hook Container
 
 | Setting | Default | Environment Variable | Description |
