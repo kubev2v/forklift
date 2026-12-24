@@ -14,6 +14,9 @@ import (
 	"k8s.io/klog/v2"
 )
 
+// The wrapper decodes %20 then %25. Other "%" stay as is, so an older wrapper still gets the same path.
+var wrapperArgEscaper = strings.NewReplacer("%20", "%2520", "%25", "%2525", " ", "%20")
+
 // SSHClient interface for SSH operations
 type SSHClient interface {
 	Connect(ctx context.Context, hostname, username string, privateKey []byte) error
@@ -93,8 +96,8 @@ func (c *ESXiSSHClient) ExecuteCommand(ctx context.Context, datastore, sshComman
 
 	// Build the command part
 	cmdPart := sshCommand
-	if len(args) > 0 {
-		cmdPart = fmt.Sprintf("%s %s", sshCommand, strings.Join(args, " "))
+	for _, arg := range args {
+		cmdPart += " " + wrapperArgEscaper.Replace(arg)
 	}
 
 	// Build structured command: DS=<datastore>;CMD=<command>

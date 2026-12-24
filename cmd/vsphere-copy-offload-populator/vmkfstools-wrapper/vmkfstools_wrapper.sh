@@ -3,7 +3,7 @@
 set -e
 
 TMP_PREFIX="/tmp/vmkfstools-wrapper-"
-SCRIPT_VERSION="0.3.3"
+SCRIPT_VERSION="0.3.4"
 LOGIN_TAG="vmkfstools-wrapper"
 
 xml_output() {
@@ -178,6 +178,15 @@ cleanup_stale_dirs() {
         fi
     done
     return 0
+}
+
+# Only arguments received in SSH_ORIGINAL_COMMAND are percent-encoded
+decode_arg() {
+    if [ -n "${SSH_ORIGINAL_COMMAND}" ]; then
+        printf '%s' "$1" | sed -e 's/%20/ /g' -e 's/%25/%/g'
+    else
+        printf '%s' "$1"
+    fi
 }
 
 clone() {
@@ -531,11 +540,11 @@ main() {
                 shift
                 ;;
             -s|--source-vmdk)
-                source_vmdk="$2"
+                source_vmdk=$(decode_arg "$2")
                 shift 2
                 ;;
             -t|--target-lun)
-                target_lun="$2"
+                target_lun=$(decode_arg "$2")
                 shift 2
                 ;;
             --task-get)

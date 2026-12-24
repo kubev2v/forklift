@@ -83,13 +83,16 @@ func NewPopulator(
 }
 
 // fetchDiskInfo retrieves provisioned capacity, datastore-allocated bytes, and disk
-// backing info from vSphere in a single VM lookup. Best-effort: returns zeros and
-// an empty DiskBacking on failure.
+// backing info from vSphere in a single VM lookup. Best-effort: on failure sizes
+// are zero and the backing is empty unless it was already detected.
 func fetchDiskInfo(ctx context.Context, log klog.Logger, vsphereClient vmware.Client, vmId, vmdkPath string) (int64, int64, *resolver.DiskBacking) {
 	sourceDiskCap, sourceDatastoreAlloc, backing, err := vsphereClient.GetVirtualDiskSizes(ctx, vmId, vmdkPath)
 	if err != nil {
 		log.V(1).Info("could not read source disk info for metrics", "err", err)
-		return 0, 0, &resolver.DiskBacking{}
+		if backing == nil {
+			backing = &resolver.DiskBacking{}
+		}
+		return 0, 0, backing
 	}
 	if sourceDiskCap > 0 {
 		log.V(1).Info("source virtual disk provisioned size for metrics", "bytes", sourceDiskCap)
