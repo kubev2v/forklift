@@ -6428,9 +6428,16 @@ spec:
                 format: int32
                 minimum: 1
                 type: integer
-              controller_snapshot_removal_timeout_minuts:
+              controller_snapshot_removal_timeout_minutes:
                 default: 120
                 description: Snapshot removal timeout in minutes.
+                format: int32
+                minimum: 1
+                type: integer
+              controller_snapshot_removal_timeout_minuts:
+                description: |-
+                  Deprecated: misspelled alias kept for existing ForkliftController CRs. Prefer
+                  controller_snapshot_removal_timeout_minutes.
                 format: int32
                 minimum: 1
                 type: integer
@@ -15595,6 +15602,11 @@ spec:
         - urn:alm:descriptor:com.tectonic.ui:hidden
       - description: Snapshot removal timeout in minutes (default 120)
         displayName: Snapshot Removal Timeout
+        path: controller_snapshot_removal_timeout_minutes
+        x-descriptors:
+        - urn:alm:descriptor:com.tectonic.ui:hidden
+      - description: Deprecated misspelled alias for snapshot removal timeout
+        displayName: Snapshot Removal Timeout (deprecated typo)
         path: controller_snapshot_removal_timeout_minuts
         x-descriptors:
         - urn:alm:descriptor:com.tectonic.ui:hidden

@@ -344,7 +344,8 @@ spec:
         path: controller_snapshot_removal_timeout_minutes
         x-descriptors:
         - urn:alm:descriptor:com.tectonic.ui:hidden
-      - description: Deprecated misspelled alias for snapshot removal timeout. Prefer controller_snapshot_removal_timeout_minutes.
+      - description: Deprecated misspelled alias for snapshot removal timeout. Prefer
+          controller_snapshot_removal_timeout_minutes.
         displayName: Controller Snapshot Removal Timeout Minuts
         path: controller_snapshot_removal_timeout_minuts
         x-descriptors:
