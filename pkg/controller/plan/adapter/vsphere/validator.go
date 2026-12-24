@@ -421,8 +421,12 @@ func (r *Validator) SharedDisks(vmRef ref.Ref, client client.Client) (ok bool, m
 	return true, "", "", nil
 }
 
+func (r *Validator) ExportableVolumes(_ ref.Ref) (bool, string, string, error) {
+	return true, "", "", nil
+}
+
 // ExcludedDisks reports whether excludeDisks is valid for the VM.
-// Unknown bus addresses and excluding every disk are Critical; excluding the root disk is a Warning.
+// Unknown bus addresses and excluding every disk are Critical, excluding the root disk is a Warning.
 func (r *Validator) ExcludedDisks(vmRef ref.Ref) (ok bool, msg string, category string, err error) {
 	planVM, found := r.Plan.Spec.FindVM(vmRef)
 	if !found || len(planVM.ExcludeDisks) == 0 {

@@ -94,6 +94,11 @@ func (r *Validator) ExcludedDisks(vmRef ref.Ref) (ok bool, msg string, category 
 	return
 }
 
+func (r *Validator) ExportableVolumes(_ ref.Ref) (ok bool, msg string, category string, err error) {
+	ok = true
+	return
+}
+
 // HasSnapshot - oVirt doesn't currently check for snapshots
 func (r *Validator) HasSnapshot(vmRef ref.Ref) (ok bool, msg string, category string, err error) {
 	ok = true

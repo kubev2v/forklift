@@ -115,6 +115,7 @@ const (
 	RDMDiskWarning                  = "RDMDiskWarning"
 	IndependentDiskWarning          = "IndependentDiskWarning"
 	ExcludeDisks                    = "ExcludeDisks"
+	VolumesNotExportable            = "VolumesNotExportable"
 	// NetAppShift (Advisory) reports whether the plan's storage map uses a NetApp Shift/Trident class.
 	NetAppShift = "NetAppShift"
 	// NetAppShiftWarmNotSupported (Critical) blocks warm migration when the storage map uses NetApp Shift.
@@ -1320,6 +1321,7 @@ func (r *Reconciler) validateVM(plan *api.Plan, ctx *plancontext.Context) error 
 	}
 	var sharedDisksConditions []libcnd.Condition
 	var excludeDisksConditions []libcnd.Condition
+	var volumesNotExportableConditions []libcnd.Condition
 	setOf := map[string]bool{}
 	setOfTargetName := map[string]bool{}
 
@@ -1624,6 +1626,24 @@ func (r *Reconciler) validateVM(plan *api.Plan, ctx *plancontext.Context) error 
 			excludeDisks.Type = fmt.Sprintf("%s-%s", excludeDisks.Type, ref.ID)
 			excludeDisksConditions = append(excludeDisksConditions, excludeDisks)
 		}
+
+		expOk, expMsg, expCategory, expErr := validator.ExportableVolumes(*ref)
+		if expErr != nil {
+			return expErr
+		}
+		if !expOk {
+			volumesNotExportable := libcnd.Condition{
+				Type:     fmt.Sprintf("%s-%s", VolumesNotExportable, ref.ID),
+				Status:   True,
+				Category: expCategory,
+				Message:  "VM has volumes that cannot be exported for migration.",
+				Items:    []string{ref.String()},
+			}
+			if expMsg != "" {
+				volumesNotExportable.Message = expMsg
+			}
+			volumesNotExportableConditions = append(volumesNotExportableConditions, volumesNotExportable)
+		}
 		if settings.Settings.StaticUdnIpAddresses && plan.Spec.PreserveStaticIPs && plan.DestinationHasUdnNetwork(r.Client) {
 			ok, err = validator.UdnStaticIPs(*ref, ctx.Destination.Client)
 			if err != nil {
@@ -1777,6 +1797,9 @@ func (r *Reconciler) validateVM(plan *api.Plan, ctx *plancontext.Context) error 
 	}
 	if len(excludeDisksConditions) > 0 {
 		plan.Status.SetCondition(excludeDisksConditions...)
+	}
+	if len(volumesNotExportableConditions) > 0 {
+		plan.Status.SetCondition(volumesNotExportableConditions...)
 	}
 	if len(missingCbtForWarm.Items) > 0 {
 		plan.Status.SetCondition(missingCbtForWarm)
