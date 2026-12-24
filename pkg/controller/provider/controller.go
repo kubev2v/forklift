@@ -191,6 +191,33 @@ func (r Reconciler) Reconcile(ctx context.Context, request reconcile.Request) (r
 		r.Log.V(2).Info("Conditions.", "all", provider.Status.Conditions)
 	}()
 
+	// Updated.
+	if !provider.HasReconciled() {
+		if r, found := r.container.Delete(provider); found {
+			r.Shutdown()
+			_ = r.DB().Close(true)
+		}
+	}
+
+	// Add the finalizer before staging begins and continue inline: the
+	// predicate ignores this metadata-only patch, so an early return here
+	// would orphan the provider.
+	if provider.Type() == api.VSphere && provider.DeletionTimestamp == nil &&
+		!k8sutil.ContainsFinalizer(provider, api.VSphereProviderFinalizer) {
+		cloned := provider.DeepCopy()
+		k8sutil.AddFinalizer(provider, api.VSphereProviderFinalizer)
+		if err = r.Patch(ctx, provider, client.MergeFrom(cloned)); err != nil {
+			err = liberr.Wrap(err)
+			return
+		}
+	}
+
+	// Begin staging conditions.
+	provider.Status.Phase = Staging
+	provider.Status.BeginStagingConditions()
+
+	// Registered after the finalizer ensure so a patch error reaches Ended()
+	// unswallowed; a stale auth condition would otherwise zero the requeue.
 	defer func() {
 		if provider.Status.HasCondition(ConnectionAuthRetry) {
 			result.RequeueAfter = AuthRetryReQ
@@ -203,18 +230,6 @@ func (r Reconciler) Reconcile(ctx context.Context, request reconcile.Request) (r
 			return
 		}
 	}()
-
-	// Updated.
-	if !provider.HasReconciled() {
-		if r, found := r.container.Delete(provider); found {
-			r.Shutdown()
-			_ = r.DB().Close(true)
-		}
-	}
-
-	// Begin staging conditions.
-	provider.Status.Phase = Staging
-	provider.Status.BeginStagingConditions()
 
 	defer func() {
 		// This must be called before updateProviderStatus to clean up unstaged conditions
@@ -253,24 +268,13 @@ func (r Reconciler) Reconcile(ctx context.Context, request reconcile.Request) (r
 
 	// Hold the provider until owned CopyAppliances / CopyApplianceTemplates finish
 	// teardown — they need the provider (and its secret) to destroy the VMs.
-	if provider.Type() == api.VSphere {
-		if provider.DeletionTimestamp != nil {
-			var done bool
-			done, err = r.cleanupVSphereProvider(ctx, provider)
-			if err == nil && !done {
-				result.RequeueAfter = base.SlowReQ
-			}
-			return
+	if provider.Type() == api.VSphere && provider.DeletionTimestamp != nil {
+		var done bool
+		done, err = r.cleanupVSphereProvider(ctx, provider)
+		if err == nil && !done {
+			result.RequeueAfter = base.SlowReQ
 		}
-		if !k8sutil.ContainsFinalizer(provider, api.VSphereProviderFinalizer) {
-			cloned := provider.DeepCopy()
-			k8sutil.AddFinalizer(provider, api.VSphereProviderFinalizer)
-			err = r.Patch(ctx, provider, client.MergeFrom(cloned))
-			if err != nil {
-				err = liberr.Wrap(err)
-			}
-			return
-		}
+		return
 	}
 
 	// Validations.
