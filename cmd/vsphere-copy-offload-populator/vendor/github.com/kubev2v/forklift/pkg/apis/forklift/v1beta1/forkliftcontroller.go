@@ -627,20 +627,12 @@ type ForkliftControllerSpec struct {
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:hidden"}
 	ControllerMaxConcurrentReconciles *int32 `json:"controller_max_concurrent_reconciles,omitempty"`
 	// Snapshot removal timeout in minutes.
-	// No CRD default: a default here would shadow the deprecated minuts alias on read
-	// (API applies defaults before the operator template runs). Controller env default
-	// remains 120 when neither field is set.
+	// Controller env default remains 120 when unset.
 	// +optional
+	// +kubebuilder:default=120
 	// +kubebuilder:validation:Minimum=1
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:hidden"}
 	ControllerSnapshotRemovalTimeoutMinutes *int32 `json:"controller_snapshot_removal_timeout_minutes,omitempty"`
-	// Deprecated: misspelled alias kept for existing ForkliftController CRs. Prefer
-	// controller_snapshot_removal_timeout_minutes. Checked first in the operator
-	// template so stored minuts values are not overridden.
-	// +optional
-	// +kubebuilder:validation:Minimum=1
-	// +operator-sdk:csv:customresourcedefinitions:type=spec,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:hidden"}
-	ControllerSnapshotRemovalTimeoutMinuts *int32 `json:"controller_snapshot_removal_timeout_minuts,omitempty"`
 	// Snapshot status check rate in seconds.
 	// +optional
 	// +kubebuilder:default=10

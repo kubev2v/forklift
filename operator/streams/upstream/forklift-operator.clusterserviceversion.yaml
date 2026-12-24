@@ -489,11 +489,6 @@ spec:
           path: controller_snapshot_removal_timeout_minutes
           x-descriptors:
           - urn:alm:descriptor:com.tectonic.ui:hidden
-        - description: Deprecated misspelled alias for snapshot removal timeout
-          displayName: Snapshot Removal Timeout (deprecated typo)
-          path: controller_snapshot_removal_timeout_minuts
-          x-descriptors:
-          - urn:alm:descriptor:com.tectonic.ui:hidden
         - description: Snapshot status check rate in seconds (default 10)
           displayName: Snapshot Status Check Rate
           path: controller_snapshot_status_check_rate_seconds
