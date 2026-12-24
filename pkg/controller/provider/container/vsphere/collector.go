@@ -2,6 +2,7 @@ package vsphere
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	liburl "net/url"
@@ -1419,6 +1420,14 @@ func (r *Collector) applyEnter(tx *libmodel.Tx, u types.ObjectUpdate) error {
 	adapter, selected := r.selectAdapter(u)
 	if !selected {
 		return nil
+	}
+	// A re-sent Enter applies on top of the stored record (the guest-data
+	// re-entry case). Only the VM adapter needs the stored base; others
+	// derive fresh state when selected (e.g. datacenter scope paths).
+	if _, ok := adapter.(*VmAdapter); ok {
+		if err := tx.Get(adapter.Model()); err != nil && !errors.Is(err, libmodel.NotFound) {
+			return liberr.Wrap(err)
+		}
 	}
 	adapter.Apply(u)
 	m := adapter.Model()

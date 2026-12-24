@@ -822,3 +822,31 @@ func TestMapNetworksUDN(t *testing.T) {
 		}
 	})
 }
+
+// PVCs created before path-derived disk IDs carry the legacy positional IDs.
+func TestMapDisksMatchesLegacyPositionalPVC(t *testing.T) {
+	vm := &model.VM{
+		VM1: model.VM1{
+			VM0: model.Resource{ID: "vm-uuid", Name: "vm"},
+			Disks: []hyperv.Disk{
+				{Base: hyperv.Base{ID: "vm-uuid-disk-9f2a1b3c5d7e4f60"}},
+			},
+		},
+	}
+	pvcs := []*core.PersistentVolumeClaim{{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "pvc-legacy",
+			Annotations: map[string]string{
+				planbase.AnnDiskSource: "vm-uuid-disk-0",
+			},
+		},
+	}}
+
+	object := &cnv.VirtualMachineSpec{Template: &cnv.VirtualMachineInstanceTemplateSpec{}}
+	createBuilder().mapDisks(vm, pvcs, object)
+
+	if len(object.Template.Spec.Volumes) != 1 || len(object.Template.Spec.Domain.Devices.Disks) != 1 {
+		t.Errorf("legacy positional PVC must map the disk, got %d volumes",
+			len(object.Template.Spec.Volumes))
+	}
+}
