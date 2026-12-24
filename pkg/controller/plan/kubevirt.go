@@ -3480,8 +3480,15 @@ func (r *KubeVirt) virtualMachine(vm *plan.VMStatus, sortVolumesByLibvirt bool) 
 	} else {
 		object, err = r.vmPreference(vm)
 		if err != nil {
-			// No matching preference is a normal fallback (template / empty VM).
-			// Do not log it as a failure.
+			// No OS-map match is expected and should stay silent. Unexpected
+			// lookup failures (ConfigMap, inventory, etc.) still need a log.
+			if !strings.Contains(err.Error(), "couldn't find a corresponding preference") {
+				r.Log.Info("Building VirtualMachine without a VirtualMachinePreference.",
+					"vm",
+					vm.String(),
+					"err",
+					err)
+			}
 			object, ok = r.vmTemplate(vm)
 			if !ok {
 				r.Log.Info("Building VirtualMachine without template.",
