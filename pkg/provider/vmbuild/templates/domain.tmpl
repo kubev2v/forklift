@@ -1,0 +1,31 @@
+{{- /* domain: cpu, memory, firmware, optional features, devices */ -}}
+{{- define "domain" }}
+      domain:
+{{- if and .VCPUs .CoresPerSocket (not .UsesInstanceType) }}
+        cpu:
+          sockets: {{ .Sockets | default 1 }}
+          cores: {{ .CoresPerSocket }}
+{{- end }}
+{{- if and .MemoryMiB (not .UsesInstanceType) }}
+        memory:
+          guest: {{ .MemoryMiB }}Mi
+{{- end }}
+{{ template "firmware" . }}
+{{- if .SecureBoot }}
+        features:
+          smm:
+            enabled: true
+{{- end }}
+{{ template "devices" . }}
+{{- end }}
+
+{{- define "firmware" }}
+        firmware:
+          bootloader:
+{{- if or (eq (lower .Firmware) "uefi") (eq (lower .Firmware) "efi") }}
+            efi:
+              secureBoot: {{ .SecureBoot }}
+{{- else }}
+            bios: {}
+{{- end }}
+{{- end }}

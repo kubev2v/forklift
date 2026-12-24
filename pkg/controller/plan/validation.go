@@ -30,6 +30,7 @@ import (
 	libcnd "github.com/kubev2v/forklift/pkg/lib/condition"
 	liberr "github.com/kubev2v/forklift/pkg/lib/error"
 	libref "github.com/kubev2v/forklift/pkg/lib/ref"
+	vmwtvalidator "github.com/kubev2v/forklift/pkg/provider/vmwaretemplate/controller/validator"
 	"github.com/kubev2v/forklift/pkg/settings"
 	"github.com/kubev2v/forklift/pkg/templateutil"
 	batchv1 "k8s.io/api/batch/v1"
@@ -692,6 +693,11 @@ func (r *Reconciler) validateMigrationType(ctx *plancontext.Context) (err error)
 			Message:  fmt.Sprintf("`%s` migration from the source provider is not supported.", ctx.Plan.Spec.Type),
 		})
 	}
+	// Template migration rules (vSphere-only, not combinable with warm) live
+	// in the templates provider tree.
+	for _, cnd := range vmwtvalidator.MigrationTypeConditions(ctx.Plan) {
+		ctx.Plan.Status.SetCondition(cnd)
+	}
 	return
 }
 
@@ -1319,11 +1325,13 @@ func (r *Reconciler) validateVM(plan *api.Plan, ctx *plancontext.Context) error 
 		Message:  "Datastore is missing NAS export details required for NetApp Shift.",
 		Items:    []string{},
 	}
+	var vmNotATemplateItems, vmIsATemplateItems []string
+	var templateExcludedDisksItems, templateSharedDisksItems []string
 	var sharedDisksConditions []libcnd.Condition
 	var excludeDisksConditions []libcnd.Condition
 	var volumesNotExportableConditions []libcnd.Condition
 	setOf := map[string]bool{}
-	setOfTargetName := map[string]bool{}
+	setOfEffectiveName := map[string]bool{}
 
 	// Check if plan uses storage offload (vSphere only)
 	source := plan.Provider.Source
@@ -1392,16 +1400,40 @@ func (r *Reconciler) validateVM(plan *api.Plan, ctx *plancontext.Context) error 
 		} else {
 			setOf[ref.ID] = true
 		}
-		// check if targetName is unique
-		if vm.TargetName != "" {
-			if _, found := setOfTargetName[vm.TargetName]; found {
+		// Check the effective destination name (explicit targetName, or the
+		// DNS1123-compatible source name) is unique. Runtime-generated names
+		// are not checkable here.
+		switch candidate := effectiveTargetName(ref.Name, vm.TargetName); candidate {
+		case "":
+		default:
+			if _, found := setOfEffectiveName[candidate]; found {
 				targetNameNotUnique.Items = append(targetNameNotUnique.Items, ref.String())
 			} else {
-				setOfTargetName[vm.TargetName] = true
+				setOfEffectiveName[candidate] = true
 			}
 		}
 		aggregateCriticalConcerns(v, ref.String(), &vmCriticalConcerns)
 		aggregateWarningConcerns(v, ref.String(), &unsupportedOVFExportSource)
+		// Template/regular-VM exclusivity for the selected migration type.
+		// The rule lives in the templates provider tree.
+		switch vmwtvalidator.ClassifyVM(v, plan.Spec.Type) {
+		case vmwtvalidator.ExclusivityNotATemplate:
+			vmNotATemplateItems = append(vmNotATemplateItems, ref.String())
+		case vmwtvalidator.ExclusivityForeign:
+			vmNotATemplateItems = append(vmNotATemplateItems, fmt.Sprintf("%s (not a vSphere VM)", ref.String()))
+		case vmwtvalidator.ExclusivityIsATemplate:
+			vmIsATemplateItems = append(vmIsATemplateItems, ref.String())
+		}
+		// Template plans do not support excluded or shared disks: the
+		// destination build requires a PVC per disk.
+		if vmwtvalidator.TemplateTypeRequested(plan) {
+			if len(vm.ExcludeDisks) > 0 {
+				templateExcludedDisksItems = append(templateExcludedDisksItems, ref.String())
+			}
+			if vsphereVM, ok := v.(*vsphere.VM); ok && vsphereVM.HasSharedDisk() {
+				templateSharedDisksItems = append(templateSharedDisksItems, ref.String())
+			}
+		}
 		if netAppShift {
 			if vsphereVM, ok := v.(*vsphere.VM); ok {
 				if vsphereVM.Snapshot.ID != "" {
@@ -1537,27 +1569,31 @@ func (r *Reconciler) validateVM(plan *api.Plan, ctx *plancontext.Context) error 
 			invalidDiskSizes.Items = append(invalidDiskSizes.Items, ref.String())
 		}
 
-		conflicts, err := validator.MacConflicts(*ref)
-		if err != nil {
-			return err
-		}
-		if len(conflicts) > 0 {
-			macConflicts.Items = append(macConflicts.Items, ref.String())
-			// Group conflicts by destination VM for this specific source VM
-			vmConflictsByVM := make(map[string][]string)
-			for _, conflict := range conflicts {
-				vmConflictsByVM[conflict.DestinationVM] = append(vmConflictsByVM[conflict.DestinationVM], conflict.MAC)
+		// Template instances get fresh MACs at render time, so source-template
+		// MACs never reach the destination and conflict checks do not apply.
+		if !vmwtvalidator.TemplateTypeRequested(plan) {
+			conflicts, err := validator.MacConflicts(*ref)
+			if err != nil {
+				return err
 			}
+			if len(conflicts) > 0 {
+				macConflicts.Items = append(macConflicts.Items, ref.String())
+				// Group conflicts by destination VM for this specific source VM
+				vmConflictsByVM := make(map[string][]string)
+				for _, conflict := range conflicts {
+					vmConflictsByVM[conflict.DestinationVM] = append(vmConflictsByVM[conflict.DestinationVM], conflict.MAC)
+				}
 
-			// Build detailed message with grouped conflicts
-			var conflictDetails []string
-			for destinationVM, macs := range vmConflictsByVM {
-				conflictDetails = append(conflictDetails, fmt.Sprintf("MACs %s conflict with destination VM %s", strings.Join(macs, ", "), destinationVM))
+				// Build detailed message with grouped conflicts
+				var conflictDetails []string
+				for destinationVM, macs := range vmConflictsByVM {
+					conflictDetails = append(conflictDetails, fmt.Sprintf("MACs %s conflict with destination VM %s", strings.Join(macs, ", "), destinationVM))
+				}
+				if macConflicts.Message != "" {
+					macConflicts.Message += "; "
+				}
+				macConflicts.Message = fmt.Sprintf("VM %s has MAC address conflicts: %s", ref.String(), strings.Join(conflictDetails, "; "))
 			}
-			if macConflicts.Message != "" {
-				macConflicts.Message += "; "
-			}
-			macConflicts.Message += fmt.Sprintf("VM %s has MAC address conflicts: %s", ref.String(), strings.Join(conflictDetails, "; "))
 		}
 
 		// RDM and independent disk checks (vSphere only)
@@ -1666,18 +1702,36 @@ func (r *Reconciler) validateVM(plan *api.Plan, ctx *plancontext.Context) error 
 			Name:      vmName,
 			Namespace: plan.Spec.TargetNamespace,
 		}
-		_, pErr = ctx.Destination.Inventory.VM(vmRef)
-		if pErr == nil {
-			if _, found := plan.Status.Migration.FindVM(*ref); !found {
-				// This VM is preexisting or is being managed by a
-				// different migration plan.
-				alreadyExists.Items = append(
-					alreadyExists.Items,
-					ref.String())
+		// Template plans publish a VMTemplate, not a VirtualMachine. Names
+		// are unique per kind, so only a same-named VMTemplate collides.
+		if vmwtvalidator.TemplateTypeRequested(plan) {
+			exists, lookupErr := vmwtvalidator.FindVMTemplate(ctx.Destination.Client, *vmRef)
+			if lookupErr != nil {
+				return liberr.Wrap(lookupErr)
+			}
+			if exists {
+				if _, found := plan.Status.Migration.FindVM(*ref); !found {
+					// This VMTemplate is preexisting or is being managed by a
+					// different migration plan.
+					alreadyExists.Items = append(
+						alreadyExists.Items,
+						ref.String())
+				}
 			}
 		} else {
-			if !errors.As(pErr, &web.NotFoundError{}) {
-				return liberr.Wrap(pErr)
+			_, pErr = ctx.Destination.Inventory.VM(vmRef)
+			if pErr == nil {
+				if _, found := plan.Status.Migration.FindVM(*ref); !found {
+					// This VM is preexisting or is being managed by a
+					// different migration plan.
+					alreadyExists.Items = append(
+						alreadyExists.Items,
+						ref.String())
+				}
+			} else {
+				if !errors.As(pErr, &web.NotFoundError{}) {
+					return liberr.Wrap(pErr)
+				}
 			}
 		}
 		// Warm migration.
@@ -1827,6 +1881,12 @@ func (r *Reconciler) validateVM(plan *api.Plan, ctx *plancontext.Context) error 
 	}
 	if len(unsupportedOVFExportSource.Items) > 0 {
 		plan.Status.SetCondition(unsupportedOVFExportSource)
+	}
+	for _, cnd := range vmwtvalidator.ExclusivityConditions(vmNotATemplateItems, vmIsATemplateItems) {
+		plan.Status.SetCondition(cnd)
+	}
+	for _, cnd := range vmwtvalidator.UnsupportedFeatureConditions(templateExcludedDisksItems, templateSharedDisksItems) {
+		plan.Status.SetCondition(cnd)
 	}
 	if len(powerStateUnsupported.Items) > 0 {
 		plan.Status.SetCondition(powerStateUnsupported)
@@ -2963,4 +3023,15 @@ func (r *Reconciler) checkConversionResumable(plan *api.Plan) {
 			len(resumableVMs),
 			strings.Join(resumableVMs, ", ")),
 	})
+}
+
+// effectiveTargetName returns the destination name for a plan entry: explicit targetName, else the DNS1123-compatible source name, else "" (sanitized at runtime, not checkable).
+func effectiveTargetName(sourceName, targetName string) string {
+	if targetName != "" {
+		return targetName
+	}
+	if len(k8svalidation.IsDNS1123Subdomain(sourceName)) > 0 {
+		return ""
+	}
+	return sourceName
 }

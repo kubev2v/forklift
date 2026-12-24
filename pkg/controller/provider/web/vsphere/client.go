@@ -87,6 +87,9 @@ func (r *Resolver) Path(resource interface{}, id string) (path string, err error
 // Resource finder.
 type Finder struct {
 	base.Client
+	// IncludeTemplates opts name-based VM lookups into including vSphere
+	// templates. Regular plans keep VM-only name resolution.
+	IncludeTemplates bool
 }
 
 // With client.
@@ -208,17 +211,15 @@ func (r *Finder) ByRef(resource interface{}, ref base.Ref) (err error) {
 		}
 		name := ref.Name
 		if name != "" {
+			params := []base.Param{
+				{Key: DetailParam, Value: "all"},
+				{Key: NameParam, Value: name},
+			}
+			if r.IncludeTemplates {
+				params = append(params, base.Param{Key: IncludeTemplatesParam, Value: "true"})
+			}
 			list := []VM{}
-			err = r.List(
-				&list,
-				base.Param{
-					Key:   DetailParam,
-					Value: "all",
-				},
-				base.Param{
-					Key:   NameParam,
-					Value: name,
-				})
+			err = r.List(&list, params...)
 			if err != nil {
 				break
 			}
@@ -240,17 +241,15 @@ func (r *Finder) ByRef(resource interface{}, ref base.Ref) (err error) {
 		}
 		name := ref.Name
 		if name != "" {
+			params := []base.Param{
+				{Key: DetailParam, Value: "all"},
+				{Key: NameParam, Value: name},
+			}
+			if r.IncludeTemplates {
+				params = append(params, base.Param{Key: IncludeTemplatesParam, Value: "true"})
+			}
 			list := []Workload{}
-			err = r.List(
-				&list,
-				base.Param{
-					Key:   DetailParam,
-					Value: "all",
-				},
-				base.Param{
-					Key:   NameParam,
-					Value: name,
-				})
+			err = r.List(&list, params...)
 			if err != nil {
 				break
 			}

@@ -67,8 +67,11 @@ type Finder = base.Finder
 type Param = base.Param
 type Watch = base.Watch
 
-// Build an appropriate client.
-func NewClient(provider *api.Provider) (client Client, err error) {
+// NewClient builds a client for provider. includeTemplates opts vSphere
+// name-based VM lookups into returning templates (used by `type: template`
+// plans). Regular plans keep VM-only name resolution.
+func NewClient(provider *api.Provider, includeTemplates ...bool) (client Client, err error) {
+	vsphereIncludeTemplates := len(includeTemplates) > 0 && includeTemplates[0]
 	switch provider.Type() {
 	case api.OpenShift:
 		client = &ProviderClient{
@@ -81,7 +84,7 @@ func NewClient(provider *api.Provider) (client Client, err error) {
 	case api.VSphere:
 		client = &ProviderClient{
 			provider: provider,
-			finder:   &vsphere.Finder{},
+			finder:   &vsphere.Finder{IncludeTemplates: vsphereIncludeTemplates},
 			restClient: base.RestClient{
 				Resolver: &vsphere.Resolver{Provider: provider},
 			},

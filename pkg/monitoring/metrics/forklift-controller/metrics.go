@@ -28,6 +28,7 @@ const (
 	Cold       = "Cold"
 	Live       = "Live"
 	Conversion = "Conversion"
+	Template   = "Template"
 	Local      = "Local"
 	Remote     = "Remote"
 )
@@ -41,6 +42,8 @@ func modeForType(t api.MigrationType) string {
 		return Live
 	case api.MigrationOnlyConversion:
 		return Conversion
+	case api.MigrationTemplate:
+		return Template
 	default:
 		return Cold
 	}
@@ -49,7 +52,7 @@ func modeForType(t api.MigrationType) string {
 var (
 	// 'status' - [ Succeeded, Failed, Canceled]
 	// 'provider' - [oVirt, VSphere, Openstack, OVA, Openshift]
-	// 'mode' - [Cold, Warm, Live]
+	// 'mode' - [Cold, Warm, Live, Conversion, Template]
 	// 'target' - [Local, Remote]
 	migrationStatusCounter = registerer.NewCounterVec(prometheus.CounterOpts{
 		Name: "mtv_migrations_status_total",
@@ -65,7 +68,7 @@ var (
 
 	// 'status' - [ Succeeded, Failed, Executing, Running, Pending, Canceled, Blocked, Deleted]
 	// 'provider' - [oVirt, VSphere, Openstack, OVA, Openshift]
-	// 'mode' - [Cold, Warm, Live]
+	// 'mode' - [Cold, Warm, Live, Conversion, Template]
 	// 'target' - [Local, Remote]
 	planStatusGauge = registerer.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "mtv_plans_status",
@@ -81,7 +84,7 @@ var (
 
 	// 'status' - [Succeeded, Failed]
 	// 'provider' - [oVirt, VSphere, Openstack, OVA, Openshift]
-	// 'mode' - [Cold, Warm, Live]
+	// 'mode' - [Cold, Warm, Live, Conversion, Template]
 	// 'target' - [Local, Remote]
 	// 'plan' - [Id]
 	// 'plan_name' - [Plan name]
@@ -103,7 +106,7 @@ var (
 
 	// 'status' - [ Succeeded, Failed, Executing, Canceled]
 	// 'provider' - [oVirt, VSphere, Openstack, OVA, Openshift]
-	// 'mode' - [Cold, Warm, Live]
+	// 'mode' - [Cold, Warm, Live, Conversion, Template]
 	// 'target' - [Local, Remote]
 	// 'plan' - [Id]
 	migrationDurationGauge = registerer.NewGaugeVec(prometheus.GaugeOpts{
@@ -114,7 +117,7 @@ var (
 	)
 
 	// 'provider' - [oVirt, VSphere, Openstack, OVA, Openshift]
-	// 'mode' - [Cold, Warm, Live]
+	// 'mode' - [Cold, Warm, Live, Conversion, Template]
 	// 'target' - [Local, Remote]
 	// 'plan' - [Id]
 	dataTransferredGauge = registerer.NewGaugeVec(prometheus.GaugeOpts{
@@ -131,7 +134,7 @@ var (
 
 	// 'status' - [ Succeeded, Failed, Canceled]
 	// 'provider' - [oVirt, VSphere, Openstack, OVA, Openshift]
-	// 'mode' - [Cold, Warm, Live]
+	// 'mode' - [Cold, Warm, Live, Conversion, Template]
 	// 'target' - [Local, Remote]
 	// 'plan' - [Id]
 	migrationPlanCorrelationStatusCounter = registerer.NewCounterVec(prometheus.CounterOpts{
@@ -148,7 +151,7 @@ var (
 	)
 
 	// 'provider' - [oVirt, VSphere, Openstack, OVA, Openshift]
-	// 'mode' - [Cold, Warm, Live]
+	// 'mode' - [Cold, Warm, Live, Conversion, Template]
 	// 'target' - [Local, Remote]
 	migrationDurationHistogram = registerer.NewHistogramVec(prometheus.HistogramOpts{
 		Name:    "mtv_migrations_duration_seconds",
@@ -163,7 +166,7 @@ var (
 	)
 
 	// 'provider' - [oVirt, VSphere, Openstack, OVA, Openshift]
-	// 'mode' - [Cold, Warm, Live]
+	// 'mode' - [Cold, Warm, Live, Conversion, Template]
 	// 'target' - [Local, Remote]
 	plannedVMsCounter = registerer.NewCounterVec(prometheus.CounterOpts{
 		Name: "mtv_planned_vms_total",
@@ -178,7 +181,7 @@ var (
 
 	// 'status' - [Succeeded, Failed, Canceled]
 	// 'provider' - [oVirt, VSphere, Openstack, OVA, Openshift]
-	// 'mode' - [Cold, Warm, Live]
+	// 'mode' - [Cold, Warm, Live, Conversion, Template]
 	// 'target' - [Local, Remote]
 	migratedVMsCounter = registerer.NewCounterVec(prometheus.CounterOpts{
 		Name: "mtv_migrated_vms_total",

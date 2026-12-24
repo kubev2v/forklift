@@ -1,0 +1,54 @@
+{{- /* devices: disks, interfaces, inputs, tpm */ -}}
+{{- define "devices" }}
+        devices:
+{{- if .Disks }}
+          disks:
+{{- range .Disks }}
+            - name: {{ .Name | toJson }}
+{{- if .BootOrder }}
+              bootOrder: {{ .BootOrder }}
+{{- end }}
+              disk:
+                bus: {{ .Bus | default "virtio" }}
+{{- end }}
+{{- else }}
+          disks: []
+{{- end }}
+{{- if .NICs }}
+          interfaces:
+{{- range .NICs }}
+            - name: {{ .Name | toJson }}
+              model: {{ .Model | default "virtio" }}
+{{- if .Mac }}
+              macAddress: {{ .Mac }}
+{{- end }}
+{{ template "interfaceBinding" . }}
+{{- end }}
+{{- else }}
+          interfaces: []
+{{- end }}
+{{- if .Inputs }}
+          inputs:
+{{- range .Inputs }}
+            - name: {{ .Name | toJson }}
+              type: {{ .Type }}
+              bus: {{ .Bus | default "virtio" }}
+{{- end }}
+{{- else }}
+          inputs: []
+{{- end }}
+          tpm:
+{{- if .TPM }}
+            persistent: true
+{{- else }}
+            enabled: false
+{{- end }}
+{{- end }}
+
+{{- define "interfaceBinding" }}
+{{- if eq .Network "pod" }}
+              masquerade: {}
+{{- else }}
+              bridge: {}
+{{- end }}
+{{- end }}

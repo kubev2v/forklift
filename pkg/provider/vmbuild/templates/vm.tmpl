@@ -1,0 +1,6 @@
+apiVersion: kubevirt.io/v1
+kind: VirtualMachine
+metadata:
+{{ template "objectMeta" . }}
+spec:
+{{ template "vmSpec" . }}

@@ -4936,13 +4936,15 @@ spec:
                 type: object
                 x-kubernetes-map-type: atomic
               type:
-                description: Migration type. e.g. "cold", "warm", "live", "conversion".
-                  Supersedes the `warm` boolean if set.
+                description: |-
+                  Migration type: "cold", "warm", "live", "conversion" or "template".
+                  Supersedes the `warm` boolean when set. `template` rejects `warm: true`.
                 enum:
                 - cold
                 - warm
                 - live
                 - conversion
+                - template
                 type: string
               useCompatibilityMode:
                 default: true
@@ -6955,6 +6957,21 @@ rules:
   - update
   - patch
   - delete
+# VMTemplate (CNV 5.0) - destination of `migration type: template` plans.
+# GVK verified on CNV 5.0.3.
+- apiGroups:
+  - template.kubevirt.io
+  resources:
+  - virtualmachinetemplates
+  - virtualmachinetemplates/finalizers
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
 - apiGroups:
   - kubevirt.io
   resources:
@@ -7151,6 +7168,21 @@ rules:
   - virtualmachines
   - virtualmachines/finalizers
   - virtualmachineinstancemigrations
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+# VMTemplate (CNV 5.0) - destination of `migration type: template` plans.
+# GVK verified on CNV 5.0.3.
+- apiGroups:
+  - template.kubevirt.io
+  resources:
+  - virtualmachinetemplates
+  - virtualmachinetemplates/finalizers
   verbs:
   - get
   - list
