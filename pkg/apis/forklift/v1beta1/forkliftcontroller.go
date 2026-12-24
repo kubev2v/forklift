@@ -872,6 +872,33 @@ type ForkliftControllerSpec struct {
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:hidden"}
 	VirtV2VSMP *int32 `json:"virt_v2v_smp,omitempty"`
 
+	// Deep Inspection Settings
+
+	// Deep inspection CPU limit.
+	// +optional
+	// +kubebuilder:default="2000m"
+	// +kubebuilder:validation:Pattern=`^[0-9]+(\.[0-9]+)?(m|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei)?$`
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:hidden"}
+	DeepInspectionContainerLimitsCPU string `json:"deep_inspection_container_limits_cpu,omitempty"`
+	// Deep inspection memory limit.
+	// +optional
+	// +kubebuilder:default="4Gi"
+	// +kubebuilder:validation:Pattern=`^[0-9]+(\.[0-9]+)?(m|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei)?$`
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:hidden"}
+	DeepInspectionContainerLimitsMemory string `json:"deep_inspection_container_limits_memory,omitempty"`
+	// Deep inspection CPU request.
+	// +optional
+	// +kubebuilder:default="100m"
+	// +kubebuilder:validation:Pattern=`^[0-9]+(\.[0-9]+)?(m|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei)?$`
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:hidden"}
+	DeepInspectionContainerRequestsCPU string `json:"deep_inspection_container_requests_cpu,omitempty"`
+	// Deep inspection memory request.
+	// +optional
+	// +kubebuilder:default="512Mi"
+	// +kubebuilder:validation:Pattern=`^[0-9]+(\.[0-9]+)?(m|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei)?$`
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:hidden"}
+	DeepInspectionContainerRequestsMemory string `json:"deep_inspection_container_requests_memory,omitempty"`
+
 	// Hooks Settings
 
 	// Hooks CPU limit.

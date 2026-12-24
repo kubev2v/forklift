@@ -410,14 +410,16 @@ func (b *Builder) GetDeepInspectionPodSpec(volumes []core.Volume, volumeMounts [
 					Name:            "deep-inspection",
 					Image:           img,
 					ImagePullPolicy: core.PullAlways,
+					// Sized from ForkliftController deep_inspection_container_* settings
+					// (DEEP_INSPECTION_CONTAINER_* env), same pattern as virt-v2v pods.
 					Resources: core.ResourceRequirements{
 						Requests: core.ResourceList{
-							core.ResourceCPU:    resource.MustParse("100m"),
-							core.ResourceMemory: resource.MustParse("512Mi"),
+							core.ResourceCPU:    resource.MustParse(Settings.DeepInspectionContainerRequestsCpu),
+							core.ResourceMemory: resource.MustParse(Settings.DeepInspectionContainerRequestsMemory),
 						},
 						Limits: core.ResourceList{
-							core.ResourceCPU:    resource.MustParse("2000m"),
-							core.ResourceMemory: resource.MustParse("4Gi"),
+							core.ResourceCPU:    resource.MustParse(Settings.DeepInspectionContainerLimitsCpu),
+							core.ResourceMemory: resource.MustParse(Settings.DeepInspectionContainerLimitsMemory),
 						},
 					},
 					VolumeMounts:  volumeMounts,

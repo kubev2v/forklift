@@ -2,11 +2,48 @@ package main
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 )
+
+// blockingCloser hangs in Read until Close, matching a stalled HTTP body.
+type blockingCloser struct {
+	closed atomic.Bool
+	wait   chan struct{}
+}
+
+func (b *blockingCloser) Read(p []byte) (int, error) {
+	<-b.wait
+	if b.closed.Load() {
+		return 0, io.ErrClosedPipe
+	}
+	return 0, io.EOF
+}
+
+func (b *blockingCloser) Close() error {
+	if b.closed.CompareAndSwap(false, true) {
+		close(b.wait)
+	}
+	return nil
+}
+
+func TestIdleReaderTimeoutClosesBody(t *testing.T) {
+	body := &blockingCloser{wait: make(chan struct{})}
+	t.Cleanup(func() { _ = body.Close() })
+	r := &idleReader{r: body, idle: 20 * time.Millisecond}
+	n, err := r.Read(make([]byte, 32))
+	if n != 0 || err != errBodyIdleTimeout {
+		t.Fatalf("got n=%d err=%v, want idle timeout", n, err)
+	}
+	if !body.closed.Load() {
+		t.Fatal("expected underlying body to be closed so the Read goroutine can exit")
+	}
+}
 
 func TestVerifyDownloadSize(t *testing.T) {
 	tests := []struct {

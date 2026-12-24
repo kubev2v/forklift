@@ -107,7 +107,7 @@ func runPostConversionInspectAndCustomize(convert *conversion.Conversion) error 
 	if err != nil {
 		return fmt.Errorf("failed to get inspection file: %w", err)
 	}
-	if err := convert.RunCustomize(inspection.OS); err != nil {
+	if err := convert.RunCustomize(*inspection); err != nil {
 		warningMsg := fmt.Sprintf("VM customization failed: %v. Migration will proceed but customization was not applied successfully.", err)
 		fmt.Println("WARNING:", warningMsg)
 		server.AddWarning(server.Warning{

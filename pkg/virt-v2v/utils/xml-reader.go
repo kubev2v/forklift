@@ -13,10 +13,28 @@ type InspectionOS struct {
 	Distro string `xml:"distro"`
 	Osinfo string `xml:"osinfo"`
 	Arch   string `xml:"arch"`
+	// Root is the libguestfs root device (e.g. /dev/sda2) from virt-inspector.
+	Root string `xml:"root"`
+}
+
+type InspectionDisk struct {
+	Index     int `xml:"index,attr"`
+	BootOrder int `xml:"boot-order"`
 }
 
 type InspectionV2V struct {
-	OS InspectionOS `xml:"operatingsystem"`
+	OS    InspectionOS     `xml:"operatingsystem"`
+	Disks []InspectionDisk `xml:"disks>disk"`
+}
+
+// BootDiskIndex returns the disk index with boot-order 1, or -1 if unknown.
+func (i *InspectionV2V) BootDiskIndex() int {
+	for _, disk := range i.Disks {
+		if disk.BootOrder == 1 {
+			return disk.Index
+		}
+	}
+	return -1
 }
 
 func GetInspectionV2vFromFile(xmlFilePath string) (*InspectionV2V, error) {
