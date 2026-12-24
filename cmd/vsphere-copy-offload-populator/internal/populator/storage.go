@@ -1,6 +1,8 @@
 package populator
 
 import (
+	"context"
+
 	"github.com/kubev2v/forklift/cmd/vsphere-copy-offload-populator/internal/vmware"
 )
 
@@ -20,20 +22,20 @@ type StorageResolver interface {
 type VVolCapable interface {
 	StorageResolver
 	// VvolCopy performs a direct copy operation using vSphere API to discover source volume
-	VvolCopy(vsphereClient vmware.Client, vmId string, sourceVMDKFile string, persistentVolume PersistentVolume, progress chan<- uint64) error
+	VvolCopy(ctx context.Context, vsphereClient vmware.Client, vmId string, sourceVMDKFile string, persistentVolume PersistentVolume, progress chan<- uint64) error
 }
 
 // RDMCapable defines storage that can perform RDM operations
 type RDMCapable interface {
 	StorageResolver
 	// RDMCopy performs a copy operation for RDM-backed disks
-	RDMCopy(vsphereClient vmware.Client, vmId string, sourceVMDKFile string, persistentVolume PersistentVolume, progress chan<- uint64) error
+	RDMCopy(ctx context.Context, vsphereClient vmware.Client, vmId string, sourceVMDKFile string, persistentVolume PersistentVolume, progress chan<- uint64) error
 }
 
 // NFSCapable defines storage that can copy a file between two NFS exports it serves.
 type NFSCapable interface {
 	// NFSCopy copies the source VMDK's flat extent into the PV's export
-	NFSCopy(vsphereClient vmware.Client, vmId string, sourceVMDKFile string, persistentVolume PersistentVolume, progress chan<- uint64) error
+	NFSCopy(ctx context.Context, vsphereClient vmware.Client, vmId string, sourceVMDKFile string, persistentVolume PersistentVolume, progress chan<- uint64) error
 }
 
 // StorageMapper handles initiator group mapping for VMDK/Xcopy operations

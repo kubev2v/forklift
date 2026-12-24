@@ -44,7 +44,7 @@ func (p *VvolPopulator) Populate(ctx context.Context, vmId string, migrationHost
 	// VVol copy does not use xcopy
 	xcopyUsed <- 0
 
-	err := p.storageApi.VvolCopy(p.vSphereClient, vmId, sourceVMDKFile, pv, progress)
+	err := p.storageApi.VvolCopy(ctx, p.vSphereClient, vmId, sourceVMDKFile, pv, progress)
 	if err != nil {
 		log.Error(err, "VVol copy failed (source volume discovery)")
 		return fmt.Errorf("failed to copy VMDK using VVol storage API: %w", err)

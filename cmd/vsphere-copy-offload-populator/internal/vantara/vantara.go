@@ -298,10 +298,10 @@ func getLunIdFromPorts(ports []PortMapping, portId string, hostGroupNumber strin
 }
 
 // VvolCopy performs a direct copy operation using vSphere API to discover source volume
-func (v *VantaraCloner) VvolCopy(vsphereClient vmware.Client, vmId string, sourceVMDKFile string, persistentVolume populator.PersistentVolume, progress chan<- uint64) error {
+func (v *VantaraCloner) VvolCopy(ctx context.Context, vsphereClient vmware.Client, vmId string, sourceVMDKFile string, persistentVolume populator.PersistentVolume, progress chan<- uint64) error {
 	v.log.Info("VVol copy started", "vm", vmId, "source", sourceVMDKFile)
 
-	backing, err := vsphereClient.GetVMDiskBacking(context.Background(), vmId, sourceVMDKFile)
+	backing, err := vsphereClient.GetVMDiskBacking(ctx, vmId, sourceVMDKFile)
 	if err != nil {
 		return fmt.Errorf("failed to get VVol disk backing info: %w", err)
 	}
@@ -331,7 +331,7 @@ func (v *VantaraCloner) VvolCopy(vsphereClient vmware.Client, vmId string, sourc
 	}
 	v.log.V(2).Info("target LDEV details", "ldev", ldevResp)
 
-	err = v.performVolumeCopy(sourceVolumeID, ldevResp, progress)
+	err = v.performVolumeCopy(ctx, sourceVolumeID, ldevResp, progress)
 	if err != nil {
 		return fmt.Errorf("copy operation failed: %w", err)
 	}
@@ -341,7 +341,7 @@ func (v *VantaraCloner) VvolCopy(vsphereClient vmware.Client, vmId string, sourc
 }
 
 // performVolumeCopy executes the volume copy operation on Vantara
-func (v *VantaraCloner) performVolumeCopy(sourceLdevId string, ldevResp *LdevResponse, progress chan<- uint64) error {
+func (v *VantaraCloner) performVolumeCopy(ctx context.Context, sourceLdevId string, ldevResp *LdevResponse, progress chan<- uint64) error {
 	targetLdevId := fmt.Sprintf("%d", int(ldevResp.LdevId))
 	poolID := fmt.Sprintf("%d", int(ldevResp.PoolId))
 
@@ -349,6 +349,9 @@ func (v *VantaraCloner) performVolumeCopy(sourceLdevId string, ldevResp *LdevRes
 	snapshotGroupName := "mtv-ss-copy-" + sourceLdevId + "-to-" + targetLdevId
 
 	v.log.V(2).Info("creating clone LDEV", "snapshot_group", snapshotGroupName, "pool_id", poolID, "source_ldev", sourceLdevId, "target_ldev", targetLdevId)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	err := v.client.CreateCloneLdev(snapshotGroupName, poolID, sourceLdevId, targetLdevId, v.copySpeed)
 	if err != nil {
 		return fmt.Errorf("Vantara CopyVolume failed: %w", err)
@@ -363,7 +366,11 @@ func (v *VantaraCloner) performVolumeCopy(sourceLdevId string, ldevResp *LdevRes
 			return fmt.Errorf("timeout waiting for clone pair to be created")
 		}
 		if count > 0 {
-			time.Sleep(time.Duration(waittime) * time.Second)
+			select {
+			case <-time.After(time.Duration(waittime) * time.Second):
+			case <-ctx.Done():
+				return fmt.Errorf("stopped waiting for clone pair: %w", ctx.Err())
+			}
 		}
 		count++
 		respPairs, err := v.client.GetClonePairs(snapshotGroupName, sourceLdevId)
@@ -408,10 +415,10 @@ func (v *VantaraCloner) findVolumeByVVolID(vvolID string) (string, error) {
 }
 
 // RDMCopy performs a copy operation for RDM-backed disks using Vantara APIs
-func (v *VantaraCloner) RDMCopy(vsphereClient vmware.Client, vmId string, sourceVMDKFile string, persistentVolume populator.PersistentVolume, progress chan<- uint64) error {
+func (v *VantaraCloner) RDMCopy(ctx context.Context, vsphereClient vmware.Client, vmId string, sourceVMDKFile string, persistentVolume populator.PersistentVolume, progress chan<- uint64) error {
 	v.log.Info("RDM copy started", "vm", vmId)
 
-	backing, err := vsphereClient.GetVMDiskBacking(context.Background(), vmId, sourceVMDKFile)
+	backing, err := vsphereClient.GetVMDiskBacking(ctx, vmId, sourceVMDKFile)
 	if err != nil {
 		return fmt.Errorf("failed to get RDM disk backing info: %w", err)
 	}
@@ -443,7 +450,7 @@ func (v *VantaraCloner) RDMCopy(vsphereClient vmware.Client, vmId string, source
 	}
 	v.log.V(2).Info("target LDEV details", "ldev", ldevResp)
 
-	err = v.performVolumeCopy(sourceLUN.LDeviceID, ldevResp, progress)
+	err = v.performVolumeCopy(ctx, sourceLUN.LDeviceID, ldevResp, progress)
 	if err != nil {
 		return fmt.Errorf("copy operation failed: %w", err)
 	}

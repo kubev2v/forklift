@@ -2,6 +2,7 @@ package pure
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
@@ -163,7 +164,7 @@ func NewRestClient(hostname, username, password, apiToken string, skipSSLVerify 
 	}
 
 	// Step 3: Get auth token using latest 2.x API
-	if err := client.getAuthToken(); err != nil {
+	if err := client.getAuthToken(context.Background()); err != nil {
 		return nil, fmt.Errorf("failed to get auth token: %w", err)
 	}
 
@@ -275,10 +276,10 @@ func (c *RestClient) getAPIToken(username, password string) error {
 }
 
 // getAuthToken gets an authentication token using API token via latest 2.x API
-func (c *RestClient) getAuthToken() error {
+func (c *RestClient) getAuthToken(ctx context.Context) error {
 	url := fmt.Sprintf("https://%s/api/%s/login", c.hostname, c.apiV2)
 
-	req, err := http.NewRequest("POST", url, nil)
+	req, err := http.NewRequestWithContext(ctx, "POST", url, nil)
 	if err != nil {
 		return fmt.Errorf("failed to create auth token request: %w", err)
 	}
@@ -321,7 +322,7 @@ func (c *RestClient) doWithReauth(req *http.Request) (*http.Response, []byte, er
 	if resp.StatusCode == http.StatusUnauthorized {
 		resp.Body.Close()
 		klog.Infof("Pure REST Client: Auth token expired, re-authenticating")
-		if err := c.getAuthToken(); err != nil {
+		if err := c.getAuthToken(req.Context()); err != nil {
 			return nil, nil, fmt.Errorf("re-authentication failed: %w", err)
 		}
 		req.Header.Set("x-auth-token", c.authToken)
@@ -382,7 +383,7 @@ func (c *RestClient) FindVolumeByVVolID(vvolID string) (string, error) {
 }
 
 // CopyVolume copies a volume from source to target
-func (c *RestClient) CopyVolume(sourceVolumeName, targetVolumeName string) error {
+func (c *RestClient) CopyVolume(ctx context.Context, sourceVolumeName, targetVolumeName string) error {
 	url := fmt.Sprintf("https://%s/api/%s/volumes?overwrite=true", c.hostname, c.apiV2)
 
 	requestBody := CopyVolumeRequest{
@@ -395,7 +396,7 @@ func (c *RestClient) CopyVolume(sourceVolumeName, targetVolumeName string) error
 		return fmt.Errorf("failed to marshal copy volume request: %w", err)
 	}
 
-	req, err := http.NewRequest("POST", url, bytes.NewBuffer(jsonBody))
+	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewBuffer(jsonBody))
 	if err != nil {
 		return fmt.Errorf("failed to create copy volume request: %w", err)
 	}
@@ -913,7 +914,7 @@ func (c *RestClient) ServesFileAddress(address string) (bool, error) {
 
 // CopyFile copies a file between two managed directories on the array.
 // Requires API version 2.26 or later.
-func (c *RestClient) CopyFile(sourceDirectory, sourcePath, targetDirectory, targetPath string) error {
+func (c *RestClient) CopyFile(ctx context.Context, sourceDirectory, sourcePath, targetDirectory, targetPath string) error {
 	url := fmt.Sprintf("https://%s/api/%s/files", c.hostname, c.apiV2)
 
 	requestBody := CopyFileRequest{
@@ -929,7 +930,7 @@ func (c *RestClient) CopyFile(sourceDirectory, sourcePath, targetDirectory, targ
 		return fmt.Errorf("failed to marshal copy file request: %w", err)
 	}
 
-	req, err := http.NewRequest("POST", url, bytes.NewBuffer(jsonBody))
+	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewBuffer(jsonBody))
 	if err != nil {
 		return fmt.Errorf("failed to create copy file request: %w", err)
 	}
