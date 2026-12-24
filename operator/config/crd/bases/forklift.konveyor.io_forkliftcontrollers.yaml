@@ -367,9 +367,16 @@ spec:
                 format: int32
                 minimum: 1
                 type: integer
-              controller_snapshot_removal_timeout_minuts:
+              controller_snapshot_removal_timeout_minutes:
                 default: 120
                 description: Snapshot removal timeout in minutes.
+                format: int32
+                minimum: 1
+                type: integer
+              controller_snapshot_removal_timeout_minuts:
+                description: |-
+                  Deprecated: misspelled alias kept for existing ForkliftController CRs. Prefer
+                  controller_snapshot_removal_timeout_minutes.
                 format: int32
                 minimum: 1
                 type: integer

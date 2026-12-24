@@ -484,6 +484,11 @@ spec:
           - urn:alm:descriptor:com.tectonic.ui:hidden
         - description: Snapshot removal timeout in minutes (default 120)
           displayName: Snapshot Removal Timeout
+          path: controller_snapshot_removal_timeout_minutes
+          x-descriptors:
+          - urn:alm:descriptor:com.tectonic.ui:hidden
+        - description: Deprecated misspelled alias for snapshot removal timeout
+          displayName: Snapshot Removal Timeout (deprecated typo)
           path: controller_snapshot_removal_timeout_minuts
           x-descriptors:
           - urn:alm:descriptor:com.tectonic.ui:hidden
