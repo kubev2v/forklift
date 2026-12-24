@@ -513,11 +513,6 @@ spec:
           x-descriptors:
           - urn:alm:descriptor:com.tectonic.ui:hidden
         # Migration Feature-Specific Settings
-        - description: Use vSphere incremental backup (default true)
-          displayName: vSphere Incremental Backup
-          path: controller_vsphere_incremental_backup
-          x-descriptors:
-          - urn:alm:descriptor:com.tectonic.ui:hidden
         - description: Enable oVirt warm migration (default true)
           displayName: oVirt Warm Migration
           path: controller_ovirt_warm_migration

@@ -56,7 +56,6 @@ Feature gates enable or disable specific Forklift capabilities.
 
 | Setting | Default | Environment Variable | Description |
 |---------|---------|---------------------|-------------|
-| `controller_vsphere_incremental_backup` | `true` | `FEATURE_VSPHERE_INCREMENTAL_BACKUP` | Enable CBT-based incremental backup for vSphere warm migrations |
 | `controller_ovirt_warm_migration` | `true` | `FEATURE_OVIRT_WARM_MIGRATION` | Enable warm migration from oVirt |
 | `feature_copy_offload` | `false` | `FEATURE_COPY_OFFLOAD` | Enable storage copy offload (XCOPY) |
 | `feature_ocp_live_migration` | `false` | `FEATURE_OCP_LIVE_MIGRATION` | Enable OpenShift cross-cluster live migration |
@@ -333,7 +332,6 @@ spec:
   feature_cli_download: true
 
   # Migration features
-  controller_vsphere_incremental_backup: true
   controller_ovirt_warm_migration: true
   feature_copy_offload: false
   feature_ocp_live_migration: false

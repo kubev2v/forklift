@@ -760,12 +760,6 @@ type ForkliftControllerSpec struct {
 
 	// Migration Feature-Specific Settings
 
-	// Use vSphere incremental backup.
-	// +optional
-	// +kubebuilder:default="true"
-	// +kubebuilder:validation:Enum="true";"false"
-	// +operator-sdk:csv:customresourcedefinitions:type=spec,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:hidden"}
-	ControllerVSphereIncrementalBackup string `json:"controller_vsphere_incremental_backup,omitempty"`
 	// Enable oVirt warm migration.
 	// +optional
 	// +kubebuilder:default="true"

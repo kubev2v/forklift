@@ -25,7 +25,6 @@ Misc:
 - **OPENSHIFT**: Boolean indicating if the environment is OpenShift. Defaults to `true`.
 - **FORKLIFT_TLS_PROFILE**: The TLS profile on vanilla Kubernetes (`intermediate` default, or `modern`). On OpenShift the apiserver CR is used. The metrics endpoint is served HTTPS on `:8445`.
 - **KUBEVIRT_CLIENT_GO_SCHEME_REGISTRATION_VERSION**: The version used for KubeVirt client registration. Defaults to `v1`.
-- **FEATURE_VSPHERE_INCREMENTAL_BACKUP**: Boolean to enable the vSphere incremental backup feature. Defaults to `true`.
 - **VSPHERE_OS_MAP**: The vSphere OS map. Defaults to `forklift-virt-customize`.
 - **OVIRT_OS_MAP**: The oVirt OS map. Defaults to `forklift-ovirt-osmap`.
 - **VIRT_CUSTOMIZE_MAP**: The Virt Customize map. Defaults to `forklift-virt-customize`.
