@@ -368,15 +368,19 @@ spec:
                 minimum: 1
                 type: integer
               controller_snapshot_removal_timeout_minutes:
-                default: 120
-                description: Snapshot removal timeout in minutes.
+                description: |-
+                  Snapshot removal timeout in minutes.
+                  No CRD default: a default here would shadow the deprecated minuts alias on read
+                  (API applies defaults before the operator template runs). Controller env default
+                  remains 120 when neither field is set.
                 format: int32
                 minimum: 1
                 type: integer
               controller_snapshot_removal_timeout_minuts:
                 description: |-
                   Deprecated: misspelled alias kept for existing ForkliftController CRs. Prefer
-                  controller_snapshot_removal_timeout_minutes.
+                  controller_snapshot_removal_timeout_minutes. Checked first in the operator
+                  template so stored minuts values are not overridden.
                 format: int32
                 minimum: 1
                 type: integer

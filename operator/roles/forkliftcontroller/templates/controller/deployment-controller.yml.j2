@@ -97,13 +97,14 @@ spec:
         - name: VDDK_JOB_ACTIVE_DEADLINE
           value: "{{ controller_vddk_job_active_deadline_sec }}"
 {% endif %}
-{% if controller_snapshot_removal_timeout_minutes is defined and controller_snapshot_removal_timeout_minutes is number %}
-        - name: SNAPSHOT_REMOVAL_TIMEOUT_MINUTES
-          value: "{{ controller_snapshot_removal_timeout_minutes }}"
-{% elif controller_snapshot_removal_timeout_minuts is defined and controller_snapshot_removal_timeout_minuts is number %}
-        {# Deprecated misspelled field name (MTV-3263). Prefer _minutes. #}
-        - name: SNAPSHOT_REMOVAL_TIMEOUT_MINUTES
+{% if controller_snapshot_removal_timeout_minuts is defined and controller_snapshot_removal_timeout_minuts is number %}
+        {# Deprecated misspelled alias (MTV-3263). Prefer this when set so a CRD
+           default on _minutes cannot override an existing minuts value. #}
+        - name: SNAPSHOT_REMOVAL_TIMEOUT
           value: "{{ controller_snapshot_removal_timeout_minuts }}"
+{% elif controller_snapshot_removal_timeout_minutes is defined and controller_snapshot_removal_timeout_minutes is number %}
+        - name: SNAPSHOT_REMOVAL_TIMEOUT
+          value: "{{ controller_snapshot_removal_timeout_minutes }}"
 {% endif %}
 {% if controller_snapshot_status_check_rate_seconds is defined and controller_snapshot_status_check_rate_seconds is number %}
         - name: SNAPSHOT_STATUS_CHECK_RATE_SECONDS
