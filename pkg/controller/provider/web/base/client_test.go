@@ -51,15 +51,15 @@ func TestRestClientURL_UsesConfiguredScheme(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			origHost, origPort, origScheme := Settings.Host, Settings.Inventory.Port, Settings.Scheme
+			origHost, origPort, origScheme := Settings.Host, Settings.Port, Settings.Scheme
 			t.Cleanup(func() {
 				Settings.Host = origHost
-				Settings.Inventory.Port = origPort
+				Settings.Port = origPort
 				Settings.Scheme = origScheme
 			})
 
 			Settings.Host = tt.host
-			Settings.Inventory.Port = tt.port
+			Settings.Port = tt.port
 			Settings.Scheme = tt.scheme
 
 			c := &RestClient{Host: ""}

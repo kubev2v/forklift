@@ -34,6 +34,7 @@ import (
 	"github.com/kubev2v/forklift/pkg/controller/provider/model"
 	"github.com/kubev2v/forklift/pkg/controller/provider/web"
 	"github.com/kubev2v/forklift/pkg/controller/validation/policy"
+	"github.com/kubev2v/forklift/pkg/lib/clusterprofile"
 	libcnd "github.com/kubev2v/forklift/pkg/lib/condition"
 	liberr "github.com/kubev2v/forklift/pkg/lib/error"
 	libfb "github.com/kubev2v/forklift/pkg/lib/filebacked"
@@ -42,6 +43,7 @@ import (
 	libweb "github.com/kubev2v/forklift/pkg/lib/inventory/web"
 	"github.com/kubev2v/forklift/pkg/lib/logging"
 	libref "github.com/kubev2v/forklift/pkg/lib/ref"
+	"github.com/kubev2v/forklift/pkg/lib/tlsconfig"
 	"github.com/kubev2v/forklift/pkg/lib/util"
 	"github.com/kubev2v/forklift/pkg/settings"
 	"golang.org/x/crypto/ssh"
@@ -75,8 +77,12 @@ func Add(mgr manager.Manager) error {
 	libfb.WorkingDir = Settings.WorkingDir
 	container := libcontainer.New()
 	web := libweb.New(container, web.All(container, mgr.GetClient())...)
-	web.Port = Settings.Inventory.Port
-	if Settings.Inventory.TLS.Key != "" {
+	web.Port = Settings.Port
+	// Resolve the cluster TLS profile once (apiserver CR on OpenShift,
+	// FORKLIFT_TLS_PROFILE on vanilla Kubernetes). Never fails; falls
+	// back to the Intermediate floor.
+	web.TLSProfile = clusterprofile.Resolve(context.Background(), mgr.GetConfig())
+	if Settings.Inventory.TLS.Key != "" || tlsconfig.ConventionServingCertPresent() || os.Getenv(tlsconfig.DevSelfSignedEnv) == "true" {
 		web.TLS.Enabled = true
 		web.TLS.Certificate = Settings.Inventory.TLS.Certificate
 		web.TLS.Key = Settings.Inventory.TLS.Key
@@ -93,7 +99,12 @@ func Add(mgr manager.Manager) error {
 		web:       web,
 	}
 
-	web.Start()
+	// Fail fast: a broken serving certificate must fail the manager
+	// start, visibly — not show up as "inventory unreachable". The web
+	// server validates the serving certificate before starting.
+	if err := web.Start(); err != nil {
+		return liberr.Wrap(err)
+	}
 
 	policy.Agent.Start()
 

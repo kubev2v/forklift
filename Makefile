@@ -75,8 +75,6 @@ CATALOG_PUBLISHER ?= Community
 VSPHERE_OS_MAP ?= forklift-virt-customize
 OVIRT_OS_MAP ?= forklift-ovirt-osmap
 VIRT_CUSTOMIZE_MAP ?= forklift-virt-customize
-METRICS_PORT ?= 8888
-METRICS_PORT_INVENTORY ?= 8889
 INVENTORY_SERVICE_SCHEME ?= http
 
 # Use OPM_OPTS="--use-http" when using a non HTTPS registry
@@ -153,6 +151,10 @@ UI_PLUGIN_IMAGE ?= $(REGISTRY)/$(REGISTRY_ORG)/forklift-console-plugin:$(REGISTR
 # Golangci-lint version
 GOLANGCI_LINT_VERSION ?= v2.12
 GOLANGCI_LINT_BIN ?= $(GOBIN)/golangci-lint
+# Lint analyzes the module with the toolchain from go.mod (CI uses Go 1.26).
+# golangci-lint v2.12 (any build) cannot decode the export data produced by
+# Go 1.27's standard library — its x/tools supports at most export-data v4.
+GOLANGCI_LINT_TOOLCHAIN ?= go1.26.0
 
 ##@ Main Targets
 
@@ -244,7 +246,6 @@ run: generate fmt vet ensure-temp-dirs ## Run controller locally against cluster
 	OVIRT_OS_MAP=$(OVIRT_OS_MAP) \
 	VIRT_V2V_IMAGE=$(VIRT_V2V_IMAGE) \
 	VIRT_CUSTOMIZE_MAP=$(VIRT_CUSTOMIZE_MAP) \
-	METRICS_PORT=$(METRICS_PORT) \
 	AUTH_REQUIRED=false \
 	INVENTORY_SERVICE_SCHEME=$(INVENTORY_SERVICE_SCHEME) \
 	WORKING_DIR=/tmp/forklift-controller \
@@ -256,7 +257,6 @@ run-inventory: generate fmt vet ensure-temp-dirs ## Run inventory service locall
 	OVIRT_OS_MAP=$(OVIRT_OS_MAP) \
 	VIRT_V2V_IMAGE=$(VIRT_V2V_IMAGE) \
 	VIRT_CUSTOMIZE_MAP=$(VIRT_CUSTOMIZE_MAP) \
-	METRICS_PORT=$(METRICS_PORT_INVENTORY) \
 	ROLE=inventory \
 	AUTH_REQUIRED=false \
 	INVENTORY_SERVICE_SCHEME=$(INVENTORY_SERVICE_SCHEME) \
@@ -862,7 +862,7 @@ lint-install: ## Install golangci-lint
 .PHONY: lint
 lint: $(GOLANGCI_LINT_BIN) ## Run golangci-lint
 	@echo "Running golangci-lint..."
-	$(GOLANGCI_LINT_BIN) run --timeout 10m ./pkg/... ./cmd/...
+	GOTOOLCHAIN=$(GOLANGCI_LINT_TOOLCHAIN) $(GOLANGCI_LINT_BIN) run --timeout 10m ./pkg/... ./cmd/...
 
 .PHONY: update-tekton
 update-tekton:

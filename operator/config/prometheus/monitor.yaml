@@ -1,5 +1,8 @@
-
-# Prometheus Monitor Service (Metrics)
+# Prometheus Monitor Service (Metrics) — dev/kustomize-only.
+# NOTE: the operator renders the ServiceMonitor from
+# operator/roles/forkliftcontroller/templates/monitor/servicemonitor-metrics.yml.j2
+# (HTTPS :8445, scheme https, CA from the serving-cert secret). This file is
+# kept for kustomize-based dev flows; it is not used in production installs.
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
@@ -10,6 +13,10 @@ metadata:
 spec:
   endpoints:
     - path: /metrics
+      # Matches the port name of the only Service in this tree — the
+      # authproxy Service (operator/config/rbac/authproxy/service.yaml,
+      # port name "https"). That Service is commented out by default;
+      # if you enable the auth proxy, this must stay "https".
       port: https
       scheme: https
       bearerTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token

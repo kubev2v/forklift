@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"flag"
@@ -10,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -18,7 +16,6 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
-	"k8s.io/client-go/util/cert"
 
 	"github.com/kubev2v/forklift/cmd/vsphere-copy-offload-populator/internal/flashsystem"
 	"github.com/kubev2v/forklift/cmd/vsphere-copy-offload-populator/internal/infinibox"
@@ -34,6 +31,8 @@ import (
 	"github.com/kubev2v/forklift/cmd/vsphere-copy-offload-populator/internal/version"
 
 	forklift "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
+	"github.com/kubev2v/forklift/pkg/lib/clusterprofile"
+	"github.com/kubev2v/forklift/pkg/lib/tlsconfig"
 
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -485,7 +484,7 @@ func validateStorageAuthentication(token, username, password string) error {
 	return nil
 }
 
-func startMetricsServer(certFile, keyFile string, completionReady *atomic.Bool, scrapedCh chan<- struct{}) {
+func startMetricsServer(completionReady *atomic.Bool, scrapedCh chan<- struct{}) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
 		promhttp.Handler().ServeHTTP(w, r)
@@ -499,46 +498,29 @@ func startMetricsServer(certFile, keyFile string, completionReady *atomic.Bool, 
 	})
 
 	go func() {
-		cfg := tls.Config{MinVersion: tls.VersionTLS12}
-		server := http.Server{
-			Addr:      ":8443",
-			Handler:   mux,
-			TLSConfig: &cfg,
+		// The volume-populator machinery scrapes https://<PodIP>:8443/metrics
+		// with InsecureSkipVerify to drive CR progress/completion metrics,
+		// so this listener stays PodIP-reachable HTTPS with a throwaway
+		// self-signed certificate.
+		cfg, err := tlsconfig.SelfSigned(clusterprofile.FromEnv())
+		if err != nil {
+			klog.Fatal("Error building the metrics endpoint TLS configuration: ", err)
 		}
-		klog.Info("Starting metrics server")
-		if err := server.ListenAndServeTLS(certFile, keyFile); err != nil {
+		server := tlsconfig.NewServer(":8443", mux, cfg)
+		klog.Info("Starting metrics server on :8443")
+		if err := server.ListenAndServeTLS("", ""); err != nil {
 			klog.Fatal("Error starting Prometheus endpoint: ", err)
 		}
 	}()
 }
 
 func setupTracingMetrics(completionReady *atomic.Bool, scrapedCh chan<- struct{}) (*metrics.CopyMetrics, error) {
-	certsDirectory, err := os.MkdirTemp("", "certsdir")
-	if err != nil {
-		return nil, err
-	}
-
-	certBytes, keyBytes, err := cert.GenerateSelfSignedCertKey("", nil, nil)
-	if err != nil {
-		return nil, fmt.Errorf("Error generating cert for prometheus: %w", err)
-	}
-
-	certFile := path.Join(certsDirectory, "tls.crt")
-	if err = os.WriteFile(certFile, certBytes, 0600); err != nil {
-		return nil, fmt.Errorf("Error writing cert file: %w", err)
-	}
-
-	keyFile := path.Join(certsDirectory, "tls.key")
-	if err = os.WriteFile(keyFile, keyBytes, 0600); err != nil {
-		return nil, fmt.Errorf("Error writing key file: %w", err)
-	}
-
 	m, err := metrics.NewCopyMetrics()
 	if err != nil {
 		return nil, fmt.Errorf("metric not registered: %w", err)
 	}
 
-	startMetricsServer(certFile, keyFile, completionReady, scrapedCh)
+	startMetricsServer(completionReady, scrapedCh)
 
 	return m, nil
 }

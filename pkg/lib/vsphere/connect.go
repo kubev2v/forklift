@@ -51,7 +51,7 @@ func ConnectProvider(ctx context.Context, rawURL, user, password, thumbprint str
 		if err != nil {
 			return nil, liberr.Wrap(err)
 		}
-		cert, err := util.GetTlsCertificate(u, secret)
+		cert, err := util.GetTlsCertificate(u, secret, nil)
 		if err != nil {
 			return nil, liberr.Wrap(err)
 		}
@@ -73,7 +73,7 @@ func ConnectProvider(ctx context.Context, rawURL, user, password, thumbprint str
 			// endpoint certificate against the CA (secret cacert/ca.crt or
 			// the system pool) with hostname verification before any
 			// credential is sent.
-			if err := util.VerifyTlsCertificate(u, secret); err != nil {
+			if err := util.VerifyTlsCertificate(u, secret, nil); err != nil {
 				return nil, liberr.Wrap(err, "the endpoint certificate could not be authenticated", "url", rawURL)
 			}
 		}

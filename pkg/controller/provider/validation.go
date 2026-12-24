@@ -377,7 +377,7 @@ func (r *Reconciler) validateSecret(provider *api.Provider) (secret *core.Secret
 			return
 		}
 		var crt *x509.Certificate
-		crt, err = util.GetTlsCertificate(providerUrl, secret)
+		crt, err = util.GetTlsCertificate(providerUrl, secret, nil)
 		if err != nil {
 			provider.Status.Phase = ConnectionFailed
 			provider.Status.SetCondition(libcnd.Condition{

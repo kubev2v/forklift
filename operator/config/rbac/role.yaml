@@ -16,8 +16,11 @@ rules:
   resources:
   - clusterversions
   - proxies
+  - apiservers
   verbs:
   - get
+  - list
+  - watch
 - apiGroups:
   - oauth.openshift.io
   resources:

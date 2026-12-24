@@ -23,7 +23,7 @@ Misc:
 - **VDDK_JOB_ACTIVE_DEADLINE**: The deadline in seconds for the VDDK job to remain active. Defaults to `300`.
 - **PRECOPY_INTERVAL**: The interval in seconds for precopying data. Defaults to `60`.
 - **OPENSHIFT**: Boolean indicating if the environment is OpenShift. Defaults to `true`.
-- **METRICS_PORT**: The port on which metrics are exposed. Defaults to `8081`.
+- **FORKLIFT_TLS_PROFILE**: The TLS profile on vanilla Kubernetes (`intermediate` default, or `modern`). On OpenShift the apiserver CR is used. The metrics endpoint is served HTTPS on `:8445`.
 - **KUBEVIRT_CLIENT_GO_SCHEME_REGISTRATION_VERSION**: The version used for KubeVirt client registration. Defaults to `v1`.
 - **FEATURE_VSPHERE_INCREMENTAL_BACKUP**: Boolean to enable the vSphere incremental backup feature. Defaults to `true`.
 - **VSPHERE_OS_MAP**: The vSphere OS map. Defaults to `forklift-virt-customize`.

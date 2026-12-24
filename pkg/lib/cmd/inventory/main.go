@@ -247,7 +247,10 @@ func setup() (db model.DB, webSrv *web.WebServer) {
 	// Launch web server.
 	webSrv = web.New(cnt, &Endpoint{db: db})
 	webSrv.Port = 7001
-	webSrv.Start()
+	err = webSrv.Start()
+	if err != nil {
+		panic(err)
+	}
 	return
 }
 

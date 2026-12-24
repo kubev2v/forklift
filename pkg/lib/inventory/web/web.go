@@ -2,13 +2,16 @@ package web
 
 import (
 	"fmt"
+	"net"
 	"regexp"
 	"time"
 
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
+	"github.com/kubev2v/forklift/pkg/lib/clusterprofile"
 	"github.com/kubev2v/forklift/pkg/lib/inventory/container"
 	"github.com/kubev2v/forklift/pkg/lib/logging"
+	"github.com/kubev2v/forklift/pkg/lib/tlsconfig"
 )
 
 // Package logger.
@@ -35,12 +38,16 @@ type WebServer struct {
 		// Key path
 		Key string
 	}
+	// Resolved TLS profile. Nil => resolved from the environment.
+	TLSProfile *clusterprofile.Profile
 }
 
 // Start the web-server.
 // Initializes `gin` with routes and CORS origins.
-// Creates an http server to handle TLS
-func (w *WebServer) Start(middleware ...gin.HandlerFunc) {
+// Setup errors (broken TLS configuration or a listener that cannot be
+// established) are returned before any goroutine is launched; the
+// caller is expected to fail fast.
+func (w *WebServer) Start(middleware ...gin.HandlerFunc) error {
 	router := logging.GinEngine()
 	router.Use(cors.New(cors.Config{
 		AllowMethods:     []string{"GET"},
@@ -55,8 +62,22 @@ func (w *WebServer) Start(middleware ...gin.HandlerFunc) {
 	w.buildOrigins()
 	w.addRoutes(router)
 	if w.TLS.Enabled {
+		profile := clusterprofile.OrDefault(w.TLSProfile)
+		cfg, err := tlsconfig.Server(tlsconfig.Options{
+			Profile:  profile,
+			CertFile: w.TLS.Certificate,
+			KeyFile:  w.TLS.Key,
+		})
+		if err != nil {
+			return err
+		}
+		ln, err := net.Listen("tcp", w.address())
+		if err != nil {
+			return err
+		}
+		server := tlsconfig.NewServer(w.address(), router, cfg)
 		go func() {
-			if err := router.RunTLS(w.address(), w.TLS.Certificate, w.TLS.Key); err != nil {
+			if err := server.ServeTLS(ln, "", ""); err != nil {
 				log.Error(err, "web: failed to start TLS server")
 			}
 		}()
@@ -72,6 +93,7 @@ func (w *WebServer) Start(middleware ...gin.HandlerFunc) {
 		"web: engine started.",
 		"address",
 		w.address())
+	return nil
 }
 
 // Determine the address.

@@ -17,21 +17,46 @@ endpoint that is scraped by the in-cluster Prometheus stack.
 │  RecordMigrationMetrics ──┐                         │
 │  RecordPlanMetrics ───────┤  promauto (default reg) │
 │                           ▼                         │
-│              promhttp  :8443/metrics  ◄── ServiceMonitor ◄── Prometheus
+│           controller-runtime metrics server          │
+│           HTTPS :8445/metrics                        │
+│                 │                                   │
+│                 ▼                                   │
+│  Service(metrics 8445) ◄── ServiceMonitor ◄── Prometheus
 └─────────────────────────────────────────────────────┘
 ```
 
 ### Metrics endpoint
 
-Metrics are registered with `promauto` into the default Prometheus registry in
-[pkg/monitoring/metrics/forklift-controller/metrics.go](../pkg/monitoring/metrics/forklift-controller/metrics.go).
-The HTTP endpoint is started by `StartPrometheusEndpoint` in
-[pkg/metrics/promethousutil.go](../pkg/metrics/promethousutil.go), which
-generates a self-signed TLS certificate and serves on `:8443/metrics`.
+Metrics are registered with `promauto` into the **controller-runtime
+registry** (`metrics.Registry` from `sigs.k8s.io/controller-runtime/pkg/metrics`)
+in [pkg/monitoring/metrics/forklift-controller/metrics.go](../pkg/monitoring/metrics/forklift-controller/metrics.go)
+— the registry the controller-runtime manager metrics server serves.
+They are served by the controller-runtime manager's metrics server:
+**HTTPS on `:8445/metrics`** (controller container only; the inventory
+container serves no metrics endpoint). The TLS configuration honors the
+cluster TLS profile (the apiserver CR on OpenShift, `FORKLIFT_TLS_PROFILE`
+on vanilla Kubernetes) and the certificate is mounted from the serving-cert
+convention (`/var/run/secrets/serving-cert`) with hot-reload. `pprof` stays
+on `localhost:6060` (plain HTTP, localhost only).
 
 The OpenShift Prometheus stack discovers this endpoint through the
-`ServiceMonitor` resource defined in
-[operator/config/prometheus/monitor.yaml](../operator/config/prometheus/monitor.yaml).
+`ServiceMonitor` resource rendered from
+[operator/roles/forkliftcontroller/templates/monitor/servicemonitor-metrics.yml.j2](../operator/roles/forkliftcontroller/templates/monitor/servicemonitor-metrics.yml.j2),
+which selects the `metrics` port (8445) with `scheme: https` and trusts the
+serving certificate via `tlsConfig.ca` (the service-ca bundle ConfigMap on
+OCP). The ServiceMonitor is rendered on OpenShift only — on vanilla
+Kubernetes there is no ServiceMonitor, so wire your own scrape config, e.g. a
+ServiceMonitor pointing at the `metrics` port with the serving-cert secret's
+`ca.crt` (cert-manager issuer) as the CA.
+The plain-HTTP `:2112` endpoint and the `METRICS_PORT` environment variable
+were removed.
+
+Populator endpoints (`ovirt-populator`, `openstack-populator`,
+`nutanix-nfs-populator`, `nutanix-http-populator`,
+`vsphere-copy-offload-populator`) serve `/metrics` over **HTTPS on PodIP
+`:8443`** with a throwaway self-signed certificate — the volume-populator
+machinery scrapes them with `InsecureSkipVerify` to drive CR
+progress/completion metrics. Nothing else scrapes them.
 
 Two background goroutines drive the controller metrics:
 
@@ -127,10 +152,10 @@ allowed values:
 All controller-level Prometheus metrics are defined as package-level `var`
 blocks in
 [pkg/monitoring/metrics/forklift-controller/metrics.go](../pkg/monitoring/metrics/forklift-controller/metrics.go)
-using `promauto.NewCounterVec`, `promauto.NewGaugeVec`, or
-`promauto.NewHistogramVec`. The `promauto` package automatically registers
-metrics with the default Prometheus registry -- no manual `Register()` call is
-needed.
+using the package-level `registerer` (`promauto.With(metrics.Registry)`),
+which registers into the controller-runtime registry served on `:8445`.
+No manual `Register()` call is needed. Do not use bare `promauto.New*` —
+those target the default registry, which nothing scrapes.
 
 ### Where to record new metrics
 
@@ -172,5 +197,6 @@ the relevant CRs, and updates metrics.
 | `pkg/monitoring/metrics/forklift-controller/metrics.go` | Metric definitions |
 | `pkg/monitoring/metrics/forklift-controller/migration_metrics.go` | Migration metric recording loop |
 | `pkg/monitoring/metrics/forklift-controller/plan_metrics.go` | Plan metric recording loop |
-| `pkg/metrics/promethousutil.go` | TLS `/metrics` HTTP server setup |
-| `operator/config/prometheus/monitor.yaml` | ServiceMonitor for Prometheus scraping |
+| `pkg/metrics/promethousutil.go` | Populator debug `/metrics` (plain HTTP, 127.0.0.1) |
+| `cmd/forklift-controller/main.go` | controller-runtime HTTPS metrics server (`:8445`) |
+| `operator/roles/forkliftcontroller/templates/monitor/servicemonitor-metrics.yml.j2` | ServiceMonitor for Prometheus scraping |
