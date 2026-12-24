@@ -13,6 +13,7 @@ import (
 
 	"github.com/kubev2v/forklift/pkg/storage/resolver"
 	"github.com/vmware/govmomi/vim25/types"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/klog/v2"
 )
 
@@ -131,15 +132,8 @@ func extractWWN(deviceName string) (string, error) {
 	case strings.HasPrefix(deviceName, "naa."):
 		return strings.ToUpper(strings.TrimPrefix(deviceName, "naa.")), nil
 	case strings.HasPrefix(deviceName, "vml."):
-		hex := strings.TrimPrefix(deviceName, "vml.")
-		if len(hex) < 42 {
-			return "", fmt.Errorf("VML string too short to contain NAA: %s", deviceName)
-		}
-		naa := hex[10:42]
-		if !strings.HasPrefix(naa, "6") {
-			return "", fmt.Errorf("VML does not contain NAA type 6 identifier: %s", deviceName)
-		}
-		return strings.ToUpper(naa), nil
+		naa, err := resolver.NAAFromVML(deviceName)
+		return strings.ToUpper(naa), err
 	case len(deviceName) >= 42 && strings.HasPrefix(deviceName, "02"):
 		return extractWWN("vml." + deviceName)
 	default:
@@ -167,26 +161,46 @@ func (p *PowermaxImporter) deviceIDsByWWN(field, wwn string) ([]string, error) {
 	return ids, nil
 }
 
-// call performs one Unisphere sloprovisioning request and decodes the JSON response into out.
+// retryBackoff bounds the retries of transient Unisphere errors (network failures, HTTP 500 and 503).
+var retryBackoff = wait.Backoff{Duration: time.Second, Factor: 2, Jitter: 0.1, Steps: 5}
+
+// call performs one Unisphere sloprovisioning request, retrying transient errors, and decodes the JSON response into out.
 func (p *PowermaxImporter) call(method, path string, out interface{}) error {
 	reqURL := p.baseURL + "/univmax/restapi/" + apiVersion + "/sloprovisioning/symmetrix/" + url.PathEscape(p.symmetrixID) + path
-	req, err := http.NewRequest(method, reqURL, nil)
-	if err != nil {
-		return fmt.Errorf("failed to build Unisphere request: %w", err)
+	var data []byte
+	var statusCode int
+	var lastErr error
+	err := wait.ExponentialBackoff(retryBackoff, func() (bool, error) {
+		req, err := http.NewRequest(method, reqURL, nil)
+		if err != nil {
+			return false, fmt.Errorf("failed to build Unisphere request: %w", err)
+		}
+		req.SetBasicAuth(p.user, p.pass)
+		req.Header.Set("Accept", "application/json")
+		resp, err := p.client.Do(req)
+		if err != nil {
+			lastErr = fmt.Errorf("unisphere request failed: %w", err)
+			return false, nil
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if data, err = io.ReadAll(resp.Body); err != nil {
+			return false, fmt.Errorf("failed to read Unisphere response: %w", err)
+		}
+		statusCode = resp.StatusCode
+		if statusCode == http.StatusInternalServerError || statusCode == http.StatusServiceUnavailable {
+			lastErr = fmt.Errorf("unisphere API returned %d: %s", statusCode, string(data))
+			return false, nil
+		}
+		return true, nil
+	})
+	if wait.Interrupted(err) {
+		return lastErr
 	}
-	req.SetBasicAuth(p.user, p.pass)
-	req.Header.Set("Accept", "application/json")
-	resp, err := p.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("unisphere request failed: %w", err)
+		return err
 	}
-	defer func() { _ = resp.Body.Close() }()
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return fmt.Errorf("failed to read Unisphere response: %w", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("unisphere API returned %d: %s", resp.StatusCode, string(data))
+	if statusCode != http.StatusOK {
+		return fmt.Errorf("unisphere API returned %d: %s", statusCode, string(data))
 	}
 	if out != nil && len(data) > 0 {
 		if err := json.Unmarshal(data, out); err != nil {

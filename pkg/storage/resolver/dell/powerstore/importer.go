@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kubev2v/forklift/pkg/storage/resolver"
+	"github.com/vmware/govmomi/vim25/types"
 )
 
 // PowerstoreImporter implements CsiImportPlugin for Dell PowerStore via its REST API.
@@ -50,19 +51,27 @@ func NewPowerstoreImporter(host, user, pass string, skipSSL bool) (*PowerstoreIm
 const annotationKey = "import.storage.dell.com/volumeName"
 
 // Resolve returns the PVC annotations the Dell CSI PowerStore driver needs to import the source array volume.
-// Only RDM disks are supported.
+// It returns (nil, nil) for VVol and virtual-mode RDMs without snapshots so the disk falls through to other
+// migration paths. Other disk types are rejected.
 func (p *PowerstoreImporter) Resolve(backing *resolver.DiskBacking) (map[string]string, error) {
 	if backing == nil {
 		return nil, fmt.Errorf("nil disk backing")
 	}
 	switch resolver.DetectDiskType(backing) {
 	case resolver.DiskTypeVVol:
-		return nil, fmt.Errorf("PowerStore CSI import does not support VVol-backed disks: the PowerStore REST API does not expose a VVol clone endpoint (see ER-K8S-BR47246-001)")
+		return nil, nil //nolint:nilnil
 	case resolver.DiskTypeRDM:
-		if backing.CompatibilityMode == "virtualMode" && backing.VMHasSnapshots {
-			return nil, fmt.Errorf("PowerStore CSI import does not support virtual-mode RDMs with snapshots")
+		if backing.CompatibilityMode == string(types.VirtualDiskCompatibilityModeVirtualMode) {
+			if backing.VMHasSnapshots {
+				return nil, fmt.Errorf("PowerStore CSI import does not support virtual-mode RDMs with snapshots")
+			}
+			return nil, nil //nolint:nilnil
 		}
-		return p.resolveRDM(backing.DeviceName)
+		device := backing.DeviceName
+		if device == "" {
+			device = backing.LunUuid
+		}
+		return p.resolveRDM(device)
 	default:
 		return nil, fmt.Errorf("PowerStore CSI import does not support VMDK disks")
 	}
@@ -93,13 +102,9 @@ func extractWWN(deviceName string) (string, error) {
 		return lower[i:], nil
 	}
 	if i := strings.LastIndex(lower, "vml."); i >= 0 {
-		hex := lower[i+4:]
-		if len(hex) < 42 {
-			return "", fmt.Errorf("VML string too short to contain NAA: %s", deviceName)
-		}
-		naa := hex[10:42]
-		if !strings.HasPrefix(naa, "6") {
-			return "", fmt.Errorf("VML does not contain NAA type 6 identifier: %s", deviceName)
+		naa, err := resolver.NAAFromVML(lower[i:])
+		if err != nil {
+			return "", err
 		}
 		return "naa." + naa, nil
 	}
@@ -110,7 +115,7 @@ func extractWWN(deviceName string) (string, error) {
 }
 
 // volumeNameByField queries GET /api/rest/volume?<field>=eq.<value>&select=name and
-// returns the first match's name.
+// returns the matching volume's name.
 func (p *PowerstoreImporter) volumeNameByField(field, value string) (string, error) {
 	queryURL := fmt.Sprintf("%s/api/rest/volume?select=name&%s=eq.%s", p.baseURL, field, url.QueryEscape(value))
 	req, err := http.NewRequest(http.MethodGet, queryURL, nil)
@@ -139,8 +144,8 @@ func (p *PowerstoreImporter) volumeNameByField(field, value string) (string, err
 	if err := json.Unmarshal(body, &volumes); err != nil {
 		return "", fmt.Errorf("failed to parse PowerStore response: %w", err)
 	}
-	if len(volumes) == 0 {
-		return "", fmt.Errorf("no PowerStore volume found for %s=%s", field, value)
+	if len(volumes) != 1 {
+		return "", fmt.Errorf("expected 1 PowerStore volume for %s=%s, found %d", field, value, len(volumes))
 	}
 	return volumes[0].Name, nil
 }

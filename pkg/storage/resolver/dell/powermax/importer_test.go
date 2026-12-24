@@ -6,11 +6,15 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kubev2v/forklift/pkg/storage/resolver"
+	"k8s.io/apimachinery/pkg/util/wait"
 )
 
 const testSymID = "000197900046"
+
+func init() { retryBackoff = wait.Backoff{Duration: time.Millisecond, Factor: 1, Steps: 3} }
 
 // mockUnisphereAPI creates a test server that handles Unisphere volume list queries.
 // volumesByWWN maps a WWN query value to a volume ID.
@@ -355,5 +359,31 @@ func TestCallErrors(t *testing.T) {
 				t.Fatalf("expected error containing %q, got %v", tt.want, err)
 			}
 		})
+	}
+}
+
+func TestCallRetriesTransientErrors(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls++; calls < 3 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte(`{"resultList":{"result":[{"volumeId":"00A3F"}]}}`))
+	}))
+	defer srv.Close()
+	imp := &PowermaxImporter{baseURL: srv.URL, symmetrixID: testSymID, client: srv.Client()}
+	ids, err := imp.deviceIDsByWWN("wwn", "60000970000197900046533030334545")
+	if err != nil || len(ids) != 1 || calls != 3 {
+		t.Fatalf("got %v, %v after %d calls, want 1 id after 3 calls", ids, err, calls)
+	}
+}
+
+func TestCallGivesUpAfterRetries(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }))
+	defer srv.Close()
+	imp := &PowermaxImporter{baseURL: srv.URL, symmetrixID: testSymID, client: srv.Client()}
+	if _, err := imp.deviceIDsByWWN("wwn", "x"); err == nil || !strings.Contains(err.Error(), "returned 500") {
+		t.Fatalf("expected 500 error, got %v", err)
 	}
 }

@@ -77,14 +77,13 @@ func TestNewPowerstoreImporter(t *testing.T) {
 	}
 }
 
-func TestResolveVVolRejected(t *testing.T) {
+func TestResolveVVolFallsThrough(t *testing.T) {
 	srv, imp := mockPowerstoreAPI(t, map[string]string{})
 	defer srv.Close()
 
 	for _, id := range []string{"vvol:e8307953-a6a3-4adb-bce1-098c210ca53c", "naa.68ccf098000a2415fa5c15f00000000f"} {
-		_, err := imp.Resolve(&resolver.DiskBacking{VVolID: id})
-		if err == nil || !strings.Contains(err.Error(), "does not support VVol-backed disks") {
-			t.Errorf("Resolve(VVolID=%q) error = %v, want VVol rejection", id, err)
+		if annotations, err := imp.Resolve(&resolver.DiskBacking{VVolID: id}); annotations != nil || err != nil {
+			t.Errorf("Resolve(VVolID=%q) = %v, %v, want (nil, nil)", id, annotations, err)
 		}
 	}
 }
@@ -125,7 +124,7 @@ func TestResolveVirtualModeRDMWithSnapshotsRejected(t *testing.T) {
 	}
 }
 
-func TestResolveVirtualModeRDMWithoutSnapshots(t *testing.T) {
+func TestResolveVirtualModeRDMWithoutSnapshotsFallsThrough(t *testing.T) {
 	naa := "naa.68ccf098000a2415fa5c15f00000000f"
 	srv, imp := mockPowerstoreAPI(t, map[string]string{
 		"wwn=eq." + naa: "tshefi-virtual-mode-vmware",
@@ -133,12 +132,20 @@ func TestResolveVirtualModeRDMWithoutSnapshots(t *testing.T) {
 	defer srv.Close()
 
 	backing := &resolver.DiskBacking{IsRDM: true, DeviceName: naa, CompatibilityMode: "virtualMode"}
-	annotations, err := imp.Resolve(backing)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	if annotations, err := imp.Resolve(backing); annotations != nil || err != nil {
+		t.Errorf("expected (nil, nil) for virtual-mode RDM, got %v, %v", annotations, err)
 	}
-	if annotations[annotationKey] != "tshefi-virtual-mode-vmware" {
-		t.Errorf("unexpected annotation value: %v", annotations)
+}
+
+func TestResolveMultipleVolumesRejected(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode([]map[string]string{{"name": "a"}, {"name": "b"}})
+	}))
+	defer srv.Close()
+	imp := &PowerstoreImporter{baseURL: srv.URL, client: srv.Client()}
+	_, err := imp.Resolve(&resolver.DiskBacking{IsRDM: true, DeviceName: "naa.68ccf098000a2415fa5c15f00000000f"})
+	if err == nil || !strings.Contains(err.Error(), "found 2") {
+		t.Errorf("expected multiple volumes error, got %v", err)
 	}
 }
 
