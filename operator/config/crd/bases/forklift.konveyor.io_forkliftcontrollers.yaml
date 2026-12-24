@@ -409,13 +409,6 @@ spec:
                 format: int32
                 minimum: 1
                 type: integer
-              controller_vsphere_incremental_backup:
-                default: "true"
-                description: Use vSphere incremental backup.
-                enum:
-                - "true"
-                - "false"
-                type: string
               controller_vsphere_tag_fetch_concurrency:
                 description: vSphere tag fetch concurrency. Defaults to 10 when unset.
                 format: int32

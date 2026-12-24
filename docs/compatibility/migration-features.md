@@ -42,7 +42,6 @@ Warm migration uses incremental snapshots to minimize cutover downtime:
 **vSphere Requirements:**
 - Changed Block Tracking (CBT) enabled on VMs
 - vSphere 6.5+ for incremental backup support
-- Feature gate: `FEATURE_VSPHERE_INCREMENTAL_BACKUP` (enabled by default)
 - VDDK image must be configured
 
 **oVirt Requirements:**
