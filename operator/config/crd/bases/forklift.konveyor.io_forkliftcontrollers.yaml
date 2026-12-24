@@ -367,9 +367,11 @@ spec:
                 format: int32
                 minimum: 1
                 type: integer
-              controller_snapshot_removal_timeout_minuts:
+              controller_snapshot_removal_timeout_minutes:
                 default: 120
-                description: Snapshot removal timeout in minutes.
+                description: |-
+                  Snapshot removal timeout in minutes.
+                  Controller env default remains 120 when unset.
                 format: int32
                 minimum: 1
                 type: integer

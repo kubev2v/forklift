@@ -340,8 +340,8 @@ spec:
         x-descriptors:
         - urn:alm:descriptor:com.tectonic.ui:hidden
       - description: Snapshot removal timeout in minutes.
-        displayName: Controller Snapshot Removal Timeout Minuts
-        path: controller_snapshot_removal_timeout_minuts
+        displayName: Controller Snapshot Removal Timeout Minutes
+        path: controller_snapshot_removal_timeout_minutes
         x-descriptors:
         - urn:alm:descriptor:com.tectonic.ui:hidden
       - description: Snapshot status check rate in seconds.

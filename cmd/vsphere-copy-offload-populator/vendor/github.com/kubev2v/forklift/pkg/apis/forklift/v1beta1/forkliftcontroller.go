@@ -627,11 +627,12 @@ type ForkliftControllerSpec struct {
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:hidden"}
 	ControllerMaxConcurrentReconciles *int32 `json:"controller_max_concurrent_reconciles,omitempty"`
 	// Snapshot removal timeout in minutes.
+	// Controller env default remains 120 when unset.
 	// +optional
 	// +kubebuilder:default=120
 	// +kubebuilder:validation:Minimum=1
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,xDescriptors={"urn:alm:descriptor:com.tectonic.ui:hidden"}
-	ControllerSnapshotRemovalTimeoutMinuts *int32 `json:"controller_snapshot_removal_timeout_minuts,omitempty"`
+	ControllerSnapshotRemovalTimeoutMinutes *int32 `json:"controller_snapshot_removal_timeout_minutes,omitempty"`
 	// Snapshot status check rate in seconds.
 	// +optional
 	// +kubebuilder:default=10

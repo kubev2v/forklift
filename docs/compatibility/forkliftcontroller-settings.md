@@ -90,7 +90,7 @@ Feature gates enable or disable specific Forklift capabilities.
 | Setting | Default | Unit | Environment Variable | Description |
 |---------|---------|------|---------------------|-------------|
 | `controller_precopy_interval` | `60` | minutes | `PRECOPY_INTERVAL` | Interval between warm migration precopies |
-| `controller_snapshot_removal_timeout_minuts` | `120` | minutes | `SNAPSHOT_REMOVAL_TIMEOUT` | Timeout for snapshot removal |
+| `controller_snapshot_removal_timeout_minutes` | `120` | minutes | `SNAPSHOT_REMOVAL_TIMEOUT` | Timeout for snapshot removal |
 | `controller_snapshot_status_check_rate_seconds` | `10` | seconds | `SNAPSHOT_STATUS_CHECK_RATE` | Rate for checking snapshot status |
 | `controller_vddk_job_active_deadline_sec` | `300` | seconds | `VDDK_JOB_ACTIVE_DEADLINE` | Deadline for VDDK validation job |
 | `controller_tls_connection_timeout_sec` | `5` | seconds | `TLS_CONNECTION_TIMEOUT` | TLS connection timeout |
@@ -343,7 +343,7 @@ spec:
 
   # Timing
   controller_precopy_interval: 30
-  controller_snapshot_removal_timeout_minuts: 180
+  controller_snapshot_removal_timeout_minutes: 180
 
   # virt-v2v resources (for large VMs)
   virt_v2v_container_limits_cpu: "8000m"
