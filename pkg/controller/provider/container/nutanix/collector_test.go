@@ -578,3 +578,155 @@ func TestVMs_NoChangesWhenSourceUnchanged(t *testing.T) {
 		t.Fatalf("Expected 1 VM, got %d", len(vms))
 	}
 }
+
+// newRefreshCollector builds a collector pinned to the Refresh phase with
+// parity already achieved and sleep stubbed out, against a client URL that
+// is either dead (fail=true) or the provided mock server (fail=false).
+func newRefreshCollector(t *testing.T, serverURL string) (*Collector, libmodel.DB, *[]time.Duration) {
+	t.Helper()
+
+	dir := t.TempDir()
+	db := libmodel.New(filepath.Join(dir, "test.db"), model.All()...)
+	if err := db.Open(true); err != nil {
+		t.Fatalf("Failed to open test DB: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = db.Close(true)
+	})
+
+	provider := &api.Provider{
+		Spec: api.ProviderSpec{
+			Settings: map[string]string{
+				api.NutanixPrismType: api.NutanixPrismElement,
+			},
+		},
+	}
+	secret := &core.Secret{
+		Data: map[string][]byte{
+			"user":     []byte("admin"),
+			"password": []byte("password"),
+		},
+	}
+
+	collector := New(db, provider, secret)
+	collector.client.url = serverURL
+	collector.client.log = logging.WithName("test")
+	collector.client.clientTimeout = time.Second
+	collector.ctx, collector.cancel = context.WithCancel(context.Background())
+	t.Cleanup(collector.cancel)
+
+	collector.phase = Refresh
+	collector.parity.Store(true)
+	collector.lastSuccess = time.Now()
+	sleeps := &[]time.Duration{}
+	collector.sleep = func(d time.Duration) { *sleeps = append(*sleeps, d) }
+
+	return collector, db, sleeps
+}
+
+// TestRefreshFailureKeepsParity verifies that a single transient refresh
+// failure does not drop parity — the provider must stay Ready so an
+// in-flight migration is not disrupted.
+func TestRefreshFailureKeepsParity(t *testing.T) {
+	collector, _, sleeps := newRefreshCollector(t, "http://127.0.0.1:1")
+
+	_ = collector.run()
+
+	if !collector.HasParity() {
+		t.Fatal("parity was dropped on the first transient refresh failure")
+	}
+	if collector.refreshFailures != 1 {
+		t.Fatalf("expected 1 consecutive failure, got %d", collector.refreshFailures)
+	}
+	if len(*sleeps) != 1 || (*sleeps)[0] != RetryInterval {
+		t.Fatalf("expected a %v backoff sleep, got %v", RetryInterval, *sleeps)
+	}
+}
+
+// TestRefreshFailureDropsParityAfterTolerance verifies that parity is
+// dropped once the last known good inventory is older than
+// RefreshFailureTolerance, even if this is the first detected failure
+// (e.g. a single collect() that blocked for minutes on timeouts).
+func TestRefreshFailureDropsParityAfterTolerance(t *testing.T) {
+	collector, _, _ := newRefreshCollector(t, "http://127.0.0.1:1")
+
+	// Last successful collection happened more than the tolerance ago.
+	collector.lastSuccess = time.Now().Add(-RefreshFailureTolerance - time.Minute)
+	collector.refreshFailures = 0
+
+	_ = collector.run()
+
+	if collector.HasParity() {
+		t.Fatal("parity was not dropped after the inventory exceeded RefreshFailureTolerance of staleness")
+	}
+}
+
+// TestRefreshSuccessResetsStreakAndBackoff verifies that a successful
+// refresh clears the failure streak and backoff so the next failure is
+// treated as the first in a new streak.
+func TestRefreshSuccessResetsStreakAndBackoff(t *testing.T) {
+	url, setEntities, closeServer := entityServer(t)
+	defer closeServer()
+	setEntities([]map[string]interface{}{})
+
+	collector, _, sleeps := newRefreshCollector(t, url)
+	if _, err := collector.client.connect(); err != nil {
+		t.Fatalf("connect failed: %v", err)
+	}
+
+	// Seed a failure streak, backoff and a stale last-success timestamp.
+	collector.refreshFailures = 3
+	collector.lastSuccess = time.Now().Add(-time.Minute)
+	collector.failureBackoff = 20 * time.Second
+
+	_ = collector.run()
+
+	if !collector.HasParity() {
+		t.Fatal("parity should be set after a successful refresh")
+	}
+	if collector.refreshFailures != 0 {
+		t.Fatal("failure streak was not reset after a successful refresh")
+	}
+	if time.Since(collector.lastSuccess) > time.Minute {
+		t.Fatalf("last success was not refreshed after a successful refresh: %v", collector.lastSuccess)
+	}
+	if collector.failureBackoff != 0 {
+		t.Fatalf("backoff was not reset after a successful refresh: %v", collector.failureBackoff)
+	}
+	if len(*sleeps) != 1 || (*sleeps)[0] != RefreshInterval {
+		t.Fatalf("expected a %v refresh sleep, got %v", RefreshInterval, *sleeps)
+	}
+}
+
+// TestNextFailureBackoffDoublesAndCaps exercises the exponential backoff
+// schedule directly.
+func TestNextFailureBackoffDoublesAndCaps(t *testing.T) {
+	collector := &Collector{}
+	expected := []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second, 40 * time.Second, 60 * time.Second, 60 * time.Second}
+	for i, want := range expected {
+		if got := collector.nextFailureBackoff(); got != want {
+			t.Fatalf("backoff step %d: expected %v, got %v", i, want, got)
+		}
+	}
+}
+
+// TestWaitReturnsOnCancel verifies that wait() returns promptly when the
+// collector context is cancelled instead of sleeping for the full
+// duration.
+func TestWaitReturnsOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	canceller := &Collector{ctx: ctx, cancel: cancel}
+	cancel()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		canceller.wait(time.Hour)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("wait did not return after the collector context was cancelled")
+	}
+}
