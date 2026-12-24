@@ -3480,11 +3480,8 @@ func (r *KubeVirt) virtualMachine(vm *plan.VMStatus, sortVolumesByLibvirt bool) 
 	} else {
 		object, err = r.vmPreference(vm)
 		if err != nil {
-			r.Log.Info("Building VirtualMachine without a VirtualMachinePreference.",
-				"vm",
-				vm.String(),
-				"err",
-				err)
+			// No matching preference is a normal fallback (template / empty VM).
+			// Do not log it as a failure.
 			object, ok = r.vmTemplate(vm)
 			if !ok {
 				r.Log.Info("Building VirtualMachine without template.",
