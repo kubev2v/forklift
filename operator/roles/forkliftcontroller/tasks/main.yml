@@ -30,7 +30,7 @@
     set_fact:
       api_groups: "{{ lookup('k8s', cluster_info='api_groups') }}"
 
-  # k8s_info recurses to a RecursionError on an unqualified kind the cluster cannot
+  # k8s_info recurses to a RecursionError on a kind the cluster cannot
   # resolve, and the opaque MODULE FAILURE that follows pins the CR at Failure=True
   # despite the rescue in cleanup.yml. Route is the only listed kind that does not
   # resolve everywhere.
@@ -39,7 +39,7 @@
       cleanup_resources: >-
         {{ forklift_resources
            if 'route.openshift.io' in api_groups
-           else forklift_resources | reject('equalto', 'Route') | list }}
+           else forklift_resources | rejectattr('kind', 'equalto', 'Route') | list }}
 
   - when: "'route.openshift.io' not in api_groups"
     block:
@@ -563,7 +563,7 @@
     include_tasks: cleanup.yml
     loop: "{{ cleanup_resources }}"
     loop_control:
-      loop_var: resource_kind
+      loop_var: cleanup_resource
     vars:
       feature_label: "{{ ui_plugin_service_name }}"
 
@@ -572,7 +572,7 @@
     include_tasks: cleanup.yml
     loop: "{{ cleanup_resources }}"
     loop_control:
-      loop_var: resource_kind
+      loop_var: cleanup_resource
     vars:
       feature_label: "{{ cli_download_service_name }}"
 
@@ -581,7 +581,7 @@
     include_tasks: cleanup.yml
     loop: "{{ cleanup_resources }}"
     loop_control:
-      loop_var: resource_kind
+      loop_var: cleanup_resource
     vars:
       feature_label: "{{ mcp_server_service_name }}"
 
@@ -590,7 +590,7 @@
     include_tasks: cleanup.yml
     loop: "{{ cleanup_resources }}"
     loop_control:
-      loop_var: resource_kind
+      loop_var: cleanup_resource
     vars:
       feature_label: "{{ validation_service_name }}"
 
