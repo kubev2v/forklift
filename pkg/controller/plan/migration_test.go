@@ -620,6 +620,50 @@ func TestVerifyDataVolumeCompletion(t *testing.T) {
 			},
 			wantComplete: true,
 		},
+		{
+			name: "prime PVC terminating allows completion (MTV-7981)",
+			objects: []runtime.Object{
+				&core.PersistentVolumeClaim{
+					ObjectMeta: meta.ObjectMeta{
+						Name:      mainPVCName,
+						Namespace: testTargetNamespace,
+						UID:       mainUID,
+					},
+					Status: core.PersistentVolumeClaimStatus{Phase: core.ClaimBound},
+				},
+				&core.PersistentVolumeClaim{
+					ObjectMeta: meta.ObjectMeta{
+						Name:              primePVCName,
+						Namespace:         testTargetNamespace,
+						DeletionTimestamp: &meta.Time{},
+						Finalizers:        []string{"kubernetes.io/pvc-protection"},
+					},
+					Status: core.PersistentVolumeClaimStatus{Phase: core.ClaimBound},
+				},
+			},
+			wantComplete: true,
+		},
+		{
+			name: "prime PVC lost allows completion (MTV-7981)",
+			objects: []runtime.Object{
+				&core.PersistentVolumeClaim{
+					ObjectMeta: meta.ObjectMeta{
+						Name:      mainPVCName,
+						Namespace: testTargetNamespace,
+						UID:       mainUID,
+					},
+					Status: core.PersistentVolumeClaimStatus{Phase: core.ClaimBound},
+				},
+				&core.PersistentVolumeClaim{
+					ObjectMeta: meta.ObjectMeta{
+						Name:      primePVCName,
+						Namespace: testTargetNamespace,
+					},
+					Status: core.PersistentVolumeClaimStatus{Phase: core.ClaimLost},
+				},
+			},
+			wantComplete: true,
+		},
 	}
 
 	for _, tt := range tests {
