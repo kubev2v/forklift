@@ -221,6 +221,30 @@ var _ = Describe("checkScriptVersion", func() {
 		})
 	})
 
+	Context("when authorized_keys falls back to SSH_OK", func() {
+		It("should blame authorized_keys, not an old Python script", func() {
+			client.executeResponse = "SSH_OK"
+
+			err := checkScriptVersion(context.Background(), client, datastore, "0.3.3", publicKey)
+			Expect(err).To(HaveOccurred())
+			Expect(errors.Is(err, errAuthorizedKeysMisconfigured)).To(BeTrue())
+			Expect(err.Error()).To(ContainSubstring("datastore test-datastore"))
+			Expect(err.Error()).To(ContainSubstring("over-escaping"))
+			Expect(err.Error()).NotTo(ContainSubstring("old script format"))
+			Expect(err.Error()).NotTo(ContainSubstring("Python-based"))
+		})
+
+		It("should treat empty output the same way", func() {
+			client.executeResponse = ""
+
+			err := checkScriptVersion(context.Background(), client, datastore, "0.3.3", publicKey)
+			Expect(err).To(HaveOccurred())
+			Expect(errors.Is(err, errAuthorizedKeysMisconfigured)).To(BeTrue())
+			Expect(err.Error()).To(ContainSubstring("datastore test-datastore"))
+			Expect(err.Error()).NotTo(ContainSubstring("old script format"))
+		})
+	})
+
 	Context("when status is non-zero", func() {
 		It("should return error", func() {
 			client.executeResponse = `<?xml version="1.0" ?>
