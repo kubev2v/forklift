@@ -1159,13 +1159,13 @@ arches:
     name: virt-win-reg
     evr: 1.52.2-6.el9
     sourcerpm: guestfs-tools-1.52.2-6.el9.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/appstream/os/Packages/w/webkit2gtk3-jsc-2.54.3-1.el9_9.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/appstream/os/Packages/w/webkit2gtk3-jsc-2.54.4-1.el9_9.x86_64.rpm
     repoid: rhel-9-for-x86_64-appstream-rpms
-    size: 9521670
-    checksum: sha256:e80d47585d14c06f61e909a631d2cd4b15dfd1c55e7dfa3c284a18dca59f8f79
+    size: 9520562
+    checksum: sha256:375a5e98a8e26cd95dc6676b19a72b62d21748f355e7ed533658158361fb8860
     name: webkit2gtk3-jsc
-    evr: 2.54.3-1.el9_9
-    sourcerpm: webkit2gtk3-2.54.3-1.el9_9.src.rpm
+    evr: 2.54.4-1.el9_9
+    sourcerpm: webkit2gtk3-2.54.4-1.el9_9.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/appstream/os/Packages/x/xmlsec1-1.2.29-13.el9.x86_64.rpm
     repoid: rhel-9-for-x86_64-appstream-rpms
     size: 196578
@@ -1495,13 +1495,13 @@ arches:
     name: elfutils-libs
     evr: 0.195-1.el9
     sourcerpm: elfutils-0.195-1.el9.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/baseos/os/Packages/e/expat-2.5.0-9.el9_9.8.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/baseos/os/Packages/e/expat-2.5.0-9.el9_9.11.x86_64.rpm
     repoid: rhel-9-for-x86_64-baseos-rpms
-    size: 132507
-    checksum: sha256:86b667aa4d1254fe4fbc0dd2febadba3e020f40e5c460d3245c606397eedcbfe
+    size: 133111
+    checksum: sha256:e3e3460ef658d0d867275ffd2a1a7d1f886bb8d92ce769a0f755410d0628f800
     name: expat
-    evr: 2.5.0-9.el9_9.8
-    sourcerpm: expat-2.5.0-9.el9_9.8.src.rpm
+    evr: 2.5.0-9.el9_9.11
+    sourcerpm: expat-2.5.0-9.el9_9.11.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/baseos/os/Packages/f/file-5.39-19.el9.x86_64.rpm
     repoid: rhel-9-for-x86_64-baseos-rpms
     size: 55304
@@ -1600,34 +1600,34 @@ arches:
     name: glib2
     evr: 2.68.4-29.el9_9.2
     sourcerpm: glib2-2.68.4-29.el9_9.2.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/baseos/os/Packages/g/glibc-2.34-290.el9_9.2.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/baseos/os/Packages/g/glibc-2.34-290.el9_9.3.x86_64.rpm
     repoid: rhel-9-for-x86_64-baseos-rpms
-    size: 2084959
-    checksum: sha256:ec14a172d9d50cb84956a4771b97693a6533d4ba5121287a8384fc121dd15b7e
+    size: 2084733
+    checksum: sha256:7a1fdc14257771728a76d39068126edf61b6a90629a773ec9c70797f78bc49fe
     name: glibc
-    evr: 2.34-290.el9_9.2
-    sourcerpm: glibc-2.34-290.el9_9.2.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/baseos/os/Packages/g/glibc-common-2.34-290.el9_9.2.x86_64.rpm
+    evr: 2.34-290.el9_9.3
+    sourcerpm: glibc-2.34-290.el9_9.3.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/baseos/os/Packages/g/glibc-common-2.34-290.el9_9.3.x86_64.rpm
     repoid: rhel-9-for-x86_64-baseos-rpms
-    size: 321438
-    checksum: sha256:98e2a11467d4e461f70813b501d6a302cd75a8393f7e74c05b31fd6d760fdc54
+    size: 321266
+    checksum: sha256:f1c3fedce009101d9dd0d6bb089f97ed265033f442ce9df4abc91b14fe265f2a
     name: glibc-common
-    evr: 2.34-290.el9_9.2
-    sourcerpm: glibc-2.34-290.el9_9.2.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/baseos/os/Packages/g/glibc-gconv-extra-2.34-290.el9_9.2.x86_64.rpm
+    evr: 2.34-290.el9_9.3
+    sourcerpm: glibc-2.34-290.el9_9.3.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/baseos/os/Packages/g/glibc-gconv-extra-2.34-290.el9_9.3.x86_64.rpm
     repoid: rhel-9-for-x86_64-baseos-rpms
-    size: 1770196
-    checksum: sha256:7f858c57f0136b4d9324fffe78b42fdef35fa5dd8c101807026c71b8e403598f
+    size: 1769785
+    checksum: sha256:5e70f243fd380decbf431babd989e4485dabd01fb58dd9dc2b605be697d8657f
     name: glibc-gconv-extra
-    evr: 2.34-290.el9_9.2
-    sourcerpm: glibc-2.34-290.el9_9.2.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/baseos/os/Packages/g/glibc-minimal-langpack-2.34-290.el9_9.2.x86_64.rpm
+    evr: 2.34-290.el9_9.3
+    sourcerpm: glibc-2.34-290.el9_9.3.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/baseos/os/Packages/g/glibc-minimal-langpack-2.34-290.el9_9.3.x86_64.rpm
     repoid: rhel-9-for-x86_64-baseos-rpms
-    size: 30441
-    checksum: sha256:d326da350a3b63f2061ce9a1fc1c00b12842f1d0cc23f989ba08ae51772450dd
+    size: 30237
+    checksum: sha256:d5868dab8faf878b6596e7354510c220f9f6cb79b79ff795834d3ce0e1cbfc64
     name: glibc-minimal-langpack
-    evr: 2.34-290.el9_9.2
-    sourcerpm: glibc-2.34-290.el9_9.2.src.rpm
+    evr: 2.34-290.el9_9.3
+    sourcerpm: glibc-2.34-290.el9_9.3.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/baseos/os/Packages/g/gmp-6.2.0-13.el9.x86_64.rpm
     repoid: rhel-9-for-x86_64-baseos-rpms
     size: 326840
@@ -1796,20 +1796,20 @@ arches:
     name: kbd-misc
     evr: 2.4.0-12.el9_8
     sourcerpm: kbd-2.4.0-12.el9_8.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/baseos/os/Packages/k/kernel-core-5.14.0-741.35.1.el9_9.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/baseos/os/Packages/k/kernel-core-5.14.0-741.37.1.el9_9.x86_64.rpm
     repoid: rhel-9-for-x86_64-baseos-rpms
-    size: 18242501
-    checksum: sha256:fa938f2e90b9f0527025a9b80c6bec6707b317dacacc752f81c78cdafc766683
+    size: 18265833
+    checksum: sha256:6b5de14dada1bd6c76a4bbf5d2d696c44a0058adfd0cebd389609120b45aa959
     name: kernel-core
-    evr: 5.14.0-741.35.1.el9_9
-    sourcerpm: kernel-5.14.0-741.35.1.el9_9.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/baseos/os/Packages/k/kernel-modules-core-5.14.0-741.35.1.el9_9.x86_64.rpm
+    evr: 5.14.0-741.37.1.el9_9
+    sourcerpm: kernel-5.14.0-741.37.1.el9_9.src.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/baseos/os/Packages/k/kernel-modules-core-5.14.0-741.37.1.el9_9.x86_64.rpm
     repoid: rhel-9-for-x86_64-baseos-rpms
-    size: 32820213
-    checksum: sha256:6e9652393602f2eb2979ae01695cf2b3656848487cef345dfb52ef21cfbe7dbc
+    size: 32840105
+    checksum: sha256:16822cfb7a8c92a71ef9a55321147bf4f40de52308b3ed0a68ed25ce1e81a0ee
     name: kernel-modules-core
-    evr: 5.14.0-741.35.1.el9_9
-    sourcerpm: kernel-5.14.0-741.35.1.el9_9.src.rpm
+    evr: 5.14.0-741.37.1.el9_9
+    sourcerpm: kernel-5.14.0-741.37.1.el9_9.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/baseos/os/Packages/k/keyutils-1.6.3-1.el9.x86_64.rpm
     repoid: rhel-9-for-x86_64-baseos-rpms
     size: 79682
@@ -2370,13 +2370,13 @@ arches:
     name: libxcrypt
     evr: 4.4.18-3.el9
     sourcerpm: libxcrypt-4.4.18-3.el9.src.rpm
-  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/baseos/os/Packages/l/libxml2-2.9.13-18.el9_9.1.x86_64.rpm
+  - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/baseos/os/Packages/l/libxml2-2.9.13-18.el9_9.2.x86_64.rpm
     repoid: rhel-9-for-x86_64-baseos-rpms
-    size: 772877
-    checksum: sha256:3de03b2b546cdc40ecfae4e5c3174593f550b3811f157a5d99fbe1c8cb863632
+    size: 773412
+    checksum: sha256:78275ec8bf025ce37f5fe57d10c50b696c188c4cde312225c3dfb1b42640dfd7
     name: libxml2
-    evr: 2.9.13-18.el9_9.1
-    sourcerpm: libxml2-2.9.13-18.el9_9.1.src.rpm
+    evr: 2.9.13-18.el9_9.2
+    sourcerpm: libxml2-2.9.13-18.el9_9.2.src.rpm
   - url: https://cdn.redhat.com/content/dist/rhel9/9/x86_64/baseos/os/Packages/l/libyaml-0.2.5-7.el9.x86_64.rpm
     repoid: rhel-9-for-x86_64-baseos-rpms
     size: 64674
