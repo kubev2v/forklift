@@ -4,8 +4,10 @@ package plan
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
 	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/plan"
@@ -88,6 +90,15 @@ var _ = ginkgo.Describe("VMStatus", func() {
 			vm.AddError("First error")
 			vm.AddError("Second error")
 			gomega.Expect(vm.Error.Reasons).To(gomega.HaveLen(2))
+		})
+
+		ginkgo.It("should move a re-added reason to the end", func() {
+			vm.AddError("disk-space error")
+			vm.AddError("connection error")
+			vm.AddError("disk-space error")
+			gomega.Expect(vm.Error.Reasons).To(gomega.Equal([]string{
+				"connection error", "disk-space error",
+			}))
 		})
 	})
 
@@ -1059,4 +1070,117 @@ type stubImportCredentialRefresher struct {
 func (s *stubImportCredentialRefresher) RefreshImportCredentials(_ *cdi.DataVolume) (bool, error) {
 	s.calls++
 	return s.refreshed, nil
+}
+
+func TestPlanFailedMessage(t *testing.T) {
+	g := gomega.NewGomegaWithT(t)
+
+	failedVM := func(name, phase string, reasons ...string) *plan.VMStatus {
+		vm := &plan.VMStatus{
+			VM:    plan.VM{Ref: ref.Ref{ID: name + "-id", Name: name}},
+			Phase: phase,
+		}
+		vm.SetCondition(libcnd.Condition{
+			Type:     api.ConditionFailed,
+			Status:   libcnd.True,
+			Category: api.CategoryAdvisory,
+			Message:  "The VM migration has FAILED.",
+			Durable:  true,
+		})
+		for _, reason := range reasons {
+			vm.AddError(reason)
+		}
+		return vm
+	}
+
+	g.Expect(planFailedMessage(nil)).To(gomega.Equal("The plan execution has FAILED."))
+
+	g.Expect(planFailedMessage([]*plan.VMStatus{
+		failedVM("fedora-cold", "CopyDisks", "Unable to connect to http data source"),
+	})).To(gomega.Equal(
+		"The plan execution has FAILED. fedora-cold (CopyDisks): Unable to connect to http data source"))
+
+	g.Expect(planFailedMessage([]*plan.VMStatus{
+		failedVM("vm1", "", strings.Repeat("x", 300)),
+	})).To(gomega.Equal(
+		"The plan execution has FAILED. vm1: " + strings.Repeat("x", 256) + "..."))
+
+	// Truncate on a rune boundary, not mid-UTF-8 sequence.
+	utf8msg := planFailedMessage([]*plan.VMStatus{
+		failedVM("vm-utf8", "", strings.Repeat("a", 255)+"日本語"),
+	})
+	g.Expect(utf8msg).To(gomega.HaveSuffix("..."))
+	g.Expect(utf8.ValidString(utf8msg)).To(gomega.BeTrue())
+
+	g.Expect(planFailedMessage([]*plan.VMStatus{
+		failedVM("a", "", "err-a"),
+		failedVM("b", "", "err-b"),
+		failedVM("c", "", "err-c"),
+		failedVM("d", "", "err-d"),
+	})).To(gomega.Equal(
+		"The plan execution has FAILED. a: err-a; b: err-b; c: err-c; +1 more"))
+
+	g.Expect(planFailedMessage([]*plan.VMStatus{failedVM("bare", "")})).To(gomega.Equal(
+		"The plan execution has FAILED. bare"))
+
+	// Multi-reason across phases: Phase stays on the first error, so omit it.
+	// Last reason is the stopping cause (call sites append terminal last).
+	retryVM := &plan.VMStatus{
+		VM:    plan.VM{Ref: ref.Ref{ID: "retry-id", Name: "retry-vm"}},
+		Phase: "CopyDisks",
+	}
+	retryVM.SetCondition(libcnd.Condition{
+		Type:     api.ConditionFailed,
+		Status:   libcnd.True,
+		Category: api.CategoryAdvisory,
+		Durable:  true,
+	})
+	retryVM.AddError("transient dial timeout")
+	retryVM.Phase = "CreateVM"
+	retryVM.AddError("certificate signed by unknown authority")
+	g.Expect(retryVM.Error.Phase).To(gomega.Equal("CopyDisks"))
+	g.Expect(planFailedMessage([]*plan.VMStatus{retryVM})).To(gomega.Equal(
+		"The plan execution has FAILED. retry-vm: certificate signed by unknown authority"))
+
+	// Importer-style order after updateCopyProgress: historical events first,
+	// termination message last.
+	importerVM := failedVM("disk-vm", "CopyDisks", "connection error", "disk-space error")
+	g.Expect(planFailedMessage([]*plan.VMStatus{importerVM})).To(gomega.Equal(
+		"The plan execution has FAILED. disk-vm: disk-space error"))
+
+	// Terminal message already appeared in historical events. Error.Add must
+	// promote the re-added reason to the end, not drop it as a duplicate.
+	dupVM := &plan.VMStatus{
+		VM:    plan.VM{Ref: ref.Ref{ID: "dup-id", Name: "dup-vm"}},
+		Phase: "CopyDisks",
+	}
+	dupVM.SetCondition(libcnd.Condition{
+		Type:     api.ConditionFailed,
+		Status:   libcnd.True,
+		Category: api.CategoryAdvisory,
+		Durable:  true,
+	})
+	dupVM.AddError("disk-space error")
+	dupVM.AddError("connection error")
+	dupVM.AddError("disk-space error")
+	g.Expect(dupVM.Error.Reasons).To(gomega.Equal([]string{
+		"connection error", "disk-space error",
+	}))
+	g.Expect(planFailedMessage([]*plan.VMStatus{dupVM})).To(gomega.Equal(
+		"The plan execution has FAILED. dup-vm: disk-space error"))
+
+	// Empty Name falls back to ID.
+	idOnly := &plan.VMStatus{
+		VM:    plan.VM{Ref: ref.Ref{ID: "vm-uuid-1"}},
+		Phase: "Synchronization",
+	}
+	idOnly.SetCondition(libcnd.Condition{
+		Type:     api.ConditionFailed,
+		Status:   libcnd.True,
+		Category: api.CategoryAdvisory,
+		Durable:  true,
+	})
+	idOnly.AddError("the VMI does not exist")
+	g.Expect(planFailedMessage([]*plan.VMStatus{idOnly})).To(gomega.Equal(
+		"The plan execution has FAILED. vm-uuid-1 (Synchronization): the VMI does not exist"))
 }
