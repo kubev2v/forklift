@@ -148,7 +148,7 @@ func (f *FlashArrayClonner) Map(
 		if err != nil {
 			if strings.Contains(err.Error(), "Connection already exists.") {
 				f.log.V(2).Info("volume already mapped to host", "volume", targetLUN.Name, "host", host)
-				continue
+				return targetLUN, nil
 			}
 			return populator.LUN{}, fmt.Errorf("connect host %q to volume %q: %w", host, targetLUN.Name, err)
 		}

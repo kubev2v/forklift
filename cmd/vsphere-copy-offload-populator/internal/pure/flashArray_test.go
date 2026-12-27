@@ -5,6 +5,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/kubev2v/forklift/cmd/vsphere-copy-offload-populator/internal/populator"
+	"k8s.io/klog/v2"
 )
 
 func TestFcUIDToWWPN(t *testing.T) {
@@ -325,6 +328,70 @@ func TestAuthenticationMethods(t *testing.T) {
 				if client == nil {
 					t.Errorf("expected client to be created, but got nil")
 				}
+			}
+		})
+	}
+}
+
+func TestMapConnectHostResponses(t *testing.T) {
+	tests := []struct {
+		name         string
+		statuses     []int
+		bodies       []string
+		wantErr      string
+		wantRequests int
+	}{
+		{
+			name:         "already connected host is success",
+			statuses:     []int{http.StatusBadRequest},
+			bodies:       []string{"Connection already exists."},
+			wantRequests: 1,
+		},
+		{
+			name:         "other error is returned",
+			statuses:     []int{http.StatusInternalServerError},
+			bodies:       []string{"boom"},
+			wantErr:      "boom",
+			wantRequests: 1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			requests := 0
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tt.statuses[requests])
+				_, _ = w.Write([]byte(tt.bodies[requests]))
+				requests++
+			}))
+			defer server.Close()
+			f := &FlashArrayClonner{
+				restClient: &RestClient{
+					hostname:   strings.TrimPrefix(server.URL, "https://"),
+					httpClient: server.Client(),
+					authToken:  "token",
+					apiV2:      "2.26",
+				},
+				log: klog.Background(),
+			}
+			lun := populator.LUN{Name: "vol1"}
+			ctx := populator.MappingContext{"hosts": []string{"h1", "h2"}}
+
+			got, err := f.Map("grp", lun, ctx)
+
+			if requests != tt.wantRequests {
+				t.Fatalf("requests = %d, want %d", requests, tt.wantRequests)
+			}
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("err = %v, want containing %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got.Name != lun.Name {
+				t.Fatalf("lun = %+v, want %+v", got, lun)
 			}
 		})
 	}
