@@ -1,0 +1,50 @@
+apiVersion: template.kubevirt.io/v1beta1
+kind: VirtualMachineTemplate
+metadata:
+  annotations: {}
+  labels: {}
+  name: minimal-template
+  namespace: target-ns
+spec:
+  message: Imported from a VMware (vSphere) template by Forklift.
+  parameters:
+  - description: The name of the virtual machine created from this template.
+    displayName: Name
+    from: minimal-template-[a-z0-9]{16}
+    generate: expression
+    name: NAME
+    required: true
+  virtualMachine:
+    apiVersion: kubevirt.io/v1
+    kind: VirtualMachine
+    metadata:
+      annotations: {}
+      labels:
+        app: ${NAME}
+      name: ${NAME}
+      namespace: target-ns
+    spec:
+      runStrategy: Halted
+      template:
+        metadata:
+          labels:
+            app: ${NAME}
+        spec:
+          domain:
+            devices:
+              disks:
+              - disk:
+                  bus: virtio
+                name: vol-0
+              inputs: []
+              interfaces: []
+              tpm:
+                enabled: false
+            firmware:
+              bootloader:
+                bios: {}
+          networks: []
+          volumes:
+          - name: vol-0
+            persistentVolumeClaim:
+              claimName: pvc-vol-0

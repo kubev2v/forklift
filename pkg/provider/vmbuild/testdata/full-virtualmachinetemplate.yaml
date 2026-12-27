@@ -1,0 +1,119 @@
+apiVersion: template.kubevirt.io/v1beta1
+kind: VirtualMachineTemplate
+metadata:
+  annotations:
+    source: vsphere
+  labels:
+    team: virt
+  name: imported-template
+  namespace: target-ns
+spec:
+  message: Imported from a VMware (vSphere) template by Forklift.
+  parameters:
+  - description: The name of the virtual machine created from this template.
+    displayName: Name
+    from: imported-template-[a-z0-9]{16}
+    generate: expression
+    name: NAME
+    required: true
+  virtualMachine:
+    apiVersion: kubevirt.io/v1
+    kind: VirtualMachine
+    metadata:
+      annotations:
+        source: vsphere
+      labels:
+        app: ${NAME}
+        team: virt
+      name: ${NAME}
+      namespace: target-ns
+    spec:
+      dataVolumeTemplates:
+      - metadata:
+          name: ${NAME}-vol-0
+        spec:
+          source:
+            pvc:
+              name: pvc-vol-0
+              namespace: target-ns
+          storage:
+            resources:
+              requests:
+                storage: 50Gi
+      - metadata:
+          name: ${NAME}-vol-1
+        spec:
+          source:
+            pvc:
+              name: pvc-vol-1
+              namespace: target-ns
+          storage:
+            resources:
+              requests:
+                storage: 100Gi
+      runStrategy: Halted
+      template:
+        metadata:
+          labels:
+            app: ${NAME}
+            env: prod
+        spec:
+          affinity:
+            nodeAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                nodeSelectorTerms:
+                - matchExpressions:
+                  - key: kubernetes.io/arch
+                    operator: In
+                    values:
+                    - amd64
+          domain:
+            cpu:
+              cores: 2
+              sockets: 2
+            devices:
+              disks:
+              - bootOrder: 1
+                disk:
+                  bus: virtio
+                name: vol-0
+              - disk:
+                  bus: sata
+                name: vol-1
+              inputs:
+              - bus: virtio
+                name: tablet
+                type: tablet
+              interfaces:
+              - masquerade: {}
+                model: virtio
+                name: net-0
+              - bridge: {}
+                model: e1000e
+                name: net-1
+              tpm:
+                persistent: true
+            features:
+              smm:
+                enabled: true
+            firmware:
+              bootloader:
+                efi:
+                  secureBoot: true
+            memory:
+              guest: 8192Mi
+          networks:
+          - name: net-0
+            pod: {}
+          - multus:
+              networkName: my-nad
+            name: net-1
+          nodeSelector:
+            disktype: ssd
+          volumes:
+          - dataVolume:
+              name: ${NAME}-vol-0
+            name: vol-0
+          - dataVolume:
+              name: ${NAME}-vol-1
+            name: vol-1

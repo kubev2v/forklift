@@ -992,15 +992,18 @@ func (r *Migration) execute(vm *plan.VMStatus) (err error) {
 
 				// Verify target VM name uniqueness in the destination namespace.
 				// Return error if name exists since we do not want to mutate explicit name assignments.
-				nameExist, errName := r.kubevirt.checkIfVmNameExistsInNamespace(vm.NewName, r.Plan.Spec.TargetNamespace)
-				if errName != nil {
-					err = liberr.Wrap(errName)
-					return
-				}
-				if nameExist {
-					err = fmt.Errorf("VM name '%s' already exists in the target namespace '%s'", vm.NewName, r.Plan.Spec.TargetNamespace)
-					r.Log.Error(err, "Failed to update the VM name to targetName.")
-					return
+				// Template plans create a VMTemplate, not a VM, so a same-named VM does not conflict.
+				if r.Plan.Spec.Type != api.MigrationTemplate {
+					nameExist, errName := r.kubevirt.checkIfVmNameExistsInNamespace(vm.NewName, r.Plan.Spec.TargetNamespace)
+					if errName != nil {
+						err = liberr.Wrap(errName)
+						return
+					}
+					if nameExist {
+						err = fmt.Errorf("VM name '%s' already exists in the target namespace '%s'", vm.NewName, r.Plan.Spec.TargetNamespace)
+						r.Log.Error(err, "Failed to update the VM name to targetName.")
+						return
+					}
 				}
 			} else {
 				// Check if the VM name meets DNS1123 protocol requirements

@@ -999,7 +999,7 @@ func (r *Builder) VirtualMachine(vmRef ref.Ref, object *cnv.VirtualMachineSpec, 
 		return
 	}
 
-	if vm.IsTemplate {
+	if vm.IsTemplate && r.Plan.Spec.Type != api.MigrationTemplate {
 		err = liberr.New(
 			fmt.Sprintf(
 				"VM %s is a template",

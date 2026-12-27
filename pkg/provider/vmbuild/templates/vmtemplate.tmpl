@@ -1,0 +1,15 @@
+apiVersion: template.kubevirt.io/v1beta1
+kind: VirtualMachineTemplate
+metadata:
+{{ template "objectMeta" . }}
+spec:
+  message: Imported from a VMware (vSphere) template by Forklift.
+  parameters:
+    - name: NAME
+      displayName: Name
+      description: The name of the virtual machine created from this template.
+      from: '{{ .Name | trunc 40 | trimSuffix "-" }}-[a-z0-9]{16}'
+      generate: expression
+      required: true
+  virtualMachine:
+{{ renderVM . | indent 4 }}

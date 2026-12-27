@@ -76,7 +76,7 @@ spec:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `type` | string | `cold` | Migration type: `cold`, `warm`, `live`, `conversion` |
+| `type` | string | `cold` | Migration type: `cold`, `warm`, `live`, `conversion`, `template` (vSphere only) |
 | `warm` | bool | `false` | **Deprecated**: Use `type: warm` instead |
 | `archived` | bool | `false` | Archive plan after completion |
 
@@ -88,6 +88,9 @@ spec:
 | `type: warm` | Yes | Yes* | No | No | No | No | No |
 | `type: live` | No | No | No | Yes** | No | No | No |
 | `type: conversion` | Yes | No | No | No | No | No | No |
+| `type: template` | Yes† | No | No | No | No | No | No |
+
+†`type: template` imports selected vSphere templates as VMTemplate CRs (CNV 5.0) instead of VMs. Configuration and behavior are documented in `pkg/provider/vmwaretemplate/README.md`.
 
 *oVirt warm migration requires `FEATURE_OVIRT_WARM_MIGRATION` feature gate
 **OpenShift live migration requires `FEATURE_OCP_LIVE_MIGRATION` feature gate and KubeVirt `DecentralizedLiveMigration` on both clusters

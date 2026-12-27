@@ -186,7 +186,7 @@ func (r *Source) build(ctx *Context) (err error) {
 		}
 	}
 
-	r.Inventory, err = web.NewClient(r.Provider)
+	r.Inventory, err = web.NewClient(r.Provider, ctx.Plan.Spec.Type == api.MigrationTemplate)
 	if err != nil {
 		err = liberr.Wrap(err)
 		return

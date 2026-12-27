@@ -11964,13 +11964,15 @@ spec:
                 type: object
                 x-kubernetes-map-type: atomic
               type:
-                description: Migration type. e.g. "cold", "warm", "live", "conversion".
-                  Supersedes the `warm` boolean if set.
+                description: |-
+                  Migration type: "cold", "warm", "live", "conversion" or "template".
+                  Supersedes the `warm` boolean when set. `template` rejects `warm: true`.
                 enum:
                 - cold
                 - warm
                 - live
                 - conversion
+                - template
                 type: string
               useCompatibilityMode:
                 default: true
@@ -14273,6 +14275,19 @@ rules:
   - delete
   - deletecollection
 - apiGroups:
+  - template.kubevirt.io
+  resources:
+  - virtualmachinetemplates
+  - virtualmachinetemplates/finalizers
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+- apiGroups:
   - kubevirt.io
   resources:
   - kubevirts
@@ -14602,6 +14617,19 @@ rules:
   - multicluster.x-k8s.io
   resources:
   - serviceexports
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+- apiGroups:
+  - template.kubevirt.io
+  resources:
+  - virtualmachinetemplates
+  - virtualmachinetemplates/finalizers
   verbs:
   - get
   - list

@@ -1,0 +1,35 @@
+{{- /* vmSpec: the VirtualMachine spec embedded by both outputs */ -}}
+{{- define "vmSpec" }}
+{{- if .InstanceType }}
+  instancetype:
+{{- if .InstanceTypeKind }}
+    kind: {{ .InstanceTypeKind | toJson }}
+{{- end }}
+    name: {{ .InstanceType | toJson }}
+{{- end }}
+{{- if .Preference }}
+  preference:
+{{- if .PreferenceKind }}
+    kind: {{ .PreferenceKind | toJson }}
+{{- end }}
+    name: {{ .Preference | toJson }}
+{{- end }}
+  runStrategy: Halted
+  template:
+    metadata:
+      labels: {{ .TargetLabels | withApp .Name | toJson }}
+    spec:
+{{- if .TargetNodeSelector }}
+      nodeSelector: {{ .TargetNodeSelector | toJson }}
+{{- end }}
+{{- if .TargetAffinity }}
+      affinity: {{ .TargetAffinity | toJson }}
+{{- end }}
+{{ template "domain" . }}
+{{ template "networks" . }}
+{{ template "volumes" . }}
+{{- if .DataVolumes }}
+{{ template "dataVolumeTemplates" . }}
+{{- end }}
+{{- end }}
+
