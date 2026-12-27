@@ -12,21 +12,18 @@ type Error struct {
 	Reasons []string `json:"reasons"`
 }
 
-// Add.
+// Add appends reasons. If a reason is already present, it is moved to the end
+// so a re-added terminal cause stays last (planFailedMessage uses the last
+// reason as the stopping cause).
 func (e *Error) Add(reason ...string) {
-	find := func(reason string) (found bool) {
-		for _, r := range e.Reasons {
-			if r == reason {
-				found = true
+	for _, r := range reason {
+		for i, existing := range e.Reasons {
+			if existing == r {
+				e.Reasons = append(e.Reasons[:i], e.Reasons[i+1:]...)
 				break
 			}
 		}
-		return
-	}
-	for _, r := range reason {
-		if !find(r) {
-			e.Reasons = append(e.Reasons, r)
-		}
+		e.Reasons = append(e.Reasons, r)
 	}
 }
 
