@@ -426,7 +426,9 @@ func TestDatacenterRenameAfterConnect(t *testing.T) {
 		}
 		if time.Now().After(deadline) {
 			cancel()
-			<-done
+			if doneErr := <-done; doneErr != nil {
+				t.Logf("collector returned after cancel: %v", doneErr)
+			}
 			t.Fatalf("collector never applied the update made after the datacenter rename; name=%q err=%v", collected.Name, err)
 		}
 		time.Sleep(20 * time.Millisecond)

@@ -1,0 +1,11 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ service_ca_configmap_name }}
+  namespace: {{ app_namespace }}
+  annotations:
+    service.beta.openshift.io/inject-cabundle: "true"
+  labels:
+    app: {{ app_name }}
+data: {}

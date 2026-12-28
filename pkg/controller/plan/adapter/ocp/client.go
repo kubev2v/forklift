@@ -202,14 +202,39 @@ func (r *Client) PreTransferActions(vmRef ref.Ref) (ready bool, err error) {
 		}
 	}
 	if vmExport.Status != nil && vmExport.Status.Phase == export.Ready {
+		if err = r.validateExportVolumeCount(vmRef, vmExport); err != nil {
+			return true, err
+		}
 		r.Log.Info("VM-export is ready.", "vm", vmRef.Name)
 		return true, nil
 	}
 	if vmExport.Status != nil && vmExport.Status.Phase == export.Skipped {
+		if err = r.validateExportVolumeCount(vmRef, vmExport); err != nil {
+			return true, err
+		}
 		r.Log.Info("VM-export is skipped (no exportable volumes), will migrate VM definition only.", "vm", vmRef.Name)
 		return true, nil
 	}
 
 	r.Log.Info("Waiting for VM-export to be ready...", "vm", vmRef.Name)
 	return false, nil
+}
+
+// validateExportVolumeCount fails when VMExport lists fewer volumes than the VM's PVC/DV disks.
+// That mismatch used to advance into CopyDisks with zero DataVolumes and hang until timeout.
+func (r *Client) validateExportVolumeCount(vmRef ref.Ref, vmExport *export.VirtualMachineExport) error {
+	vm := &cnv.VirtualMachine{}
+	err := r.sourceClient.Get(context.Background(), k8sclient.ObjectKey{Namespace: vmRef.Namespace, Name: vmRef.Name}, vm)
+	if err != nil {
+		return liberr.Wrap(err, VM_NOT_FOUND, "vm", vmRef.String())
+	}
+	expected := len(pvcOrDVClaimNames(vm))
+	if expected == 0 {
+		return nil
+	}
+	listed := exportListedVolumeCount(vmExport)
+	if listed != expected {
+		return exportVolumeMismatchError(vmRef.Name, expected, listed)
+	}
+	return nil
 }

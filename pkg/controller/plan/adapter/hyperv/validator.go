@@ -182,6 +182,10 @@ func (r *Validator) ExcludedDisks(_ ref.Ref) (bool, string, string, error) {
 	return true, "", "", nil
 }
 
+func (r *Validator) ExportableVolumes(_ ref.Ref) (bool, string, string, error) {
+	return true, "", "", nil
+}
+
 // NO-OP
 func (r *Validator) ChangeTrackingEnabled(_ ref.Ref) (bool, error) {
 	return true, nil

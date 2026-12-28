@@ -53,6 +53,15 @@ go run ./cmd/forklift-controller/main.go
 [...]
 ```
 
+## Environment variables (TLS)
+
+- **`FORKLIFT_TLS_PROFILE`** — vanilla Kubernetes and appliances: `intermediate` (default) or `modern`. On OpenShift the apiserver CR (`apiservers.config.openshift.io/cluster`, `spec.tlsSecurityProfile`, including `groups` on OCP 5.0) is used instead.
+- **`FORKLIFT_DEV_SELF_SIGNED`** — set to `true` to allow a throwaway self-signed certificate when no serving cert is available (dev/e2e only; logged loudly). Not set by `make run`: without certs, the local inventory serves plain HTTP on both the server and the client (as before). To exercise TLS locally, set `FORKLIFT_DEV_SELF_SIGNED=true` together with `INVENTORY_SERVICE_SCHEME=https`.
+- **Serving certificates** — in-cluster components serve HTTPS from `/var/run/secrets/serving-cert/{tls.crt,tls.key}` (service-ca on OCP, cert-manager on vanilla Kubernetes). Hot reload: rotated certs are picked up without a restart.
+- **forklift-api** keeps optional `API_TLS_CERTIFICATE`/`API_TLS_KEY` (webhooks) and `SERVICES_TLS_CERTIFICATE`/`SERVICES_TLS_KEY` (services) env overrides; otherwise the convention applies.
+
+See [docs/tls.md](docs/tls.md) for the full picture.
+
 ## Useful `make` targets
 
 There are several useful Makefile targets for forklift-controller that developers

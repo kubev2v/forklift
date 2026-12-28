@@ -1,0 +1,19 @@
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ metric_certificate_name }}
+  namespace: {{ app_namespace }}
+spec:
+  dnsNames:
+  - {{ metric_service_name }}.{{ app_namespace }}.svc
+  - {{ metric_service_name }}.{{ app_namespace }}.svc.cluster.local
+  commonName: {{ metric_certificate_name }}
+  secretName: {{ metric_tls_secret_name }}
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    name: {{ app_name }}-issuer
+    kind: Issuer
+    group: cert-manager.io

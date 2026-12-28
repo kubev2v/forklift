@@ -160,7 +160,7 @@ func (r *Builder) fetchOVirtCACert() (cert []byte, err error) {
 		},
 	}
 
-	cacert, err := util.GetTlsCertificate(parsedURL, tempSecret)
+	cacert, err := util.GetTlsCertificate(parsedURL, tempSecret, nil)
 	if err != nil {
 		return nil, liberr.Wrap(err, "failed to fetch certificate from oVirt engine")
 	}

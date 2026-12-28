@@ -29,6 +29,14 @@ rules:
   verbs:
   - get
 - apiGroups:
+  - config.openshift.io
+  resources:
+  - apiservers
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
   - ""
   resources:
   - pods
@@ -136,6 +144,21 @@ rules:
   - patch
   - delete
   - deletecollection
+# VMTemplate (CNV 5.0) — destination of `migration type: template` plans.
+# GVK verified on CNV 5.0.3: template.kubevirt.io/v1beta1, kind=VirtualMachineTemplate.
+- apiGroups:
+  - template.kubevirt.io
+  resources:
+  - virtualmachinetemplates
+  - virtualmachinetemplates/finalizers
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
 - apiGroups:
   - kubevirt.io
   resources:

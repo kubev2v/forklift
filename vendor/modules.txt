@@ -666,6 +666,7 @@ github.com/onsi/gomega/types
 github.com/openshift/api/apps/v1
 github.com/openshift/api/authorization/v1
 github.com/openshift/api/build/v1
+github.com/openshift/api/config/v1
 github.com/openshift/api/image/docker10
 github.com/openshift/api/image/dockerpre012
 github.com/openshift/api/image/v1
@@ -694,6 +695,7 @@ github.com/openshift/client-go/image/clientset/versioned/typed/image/v1
 github.com/openshift/custom-resource-status/conditions/v1
 # github.com/openshift/library-go v0.0.0-20261204193326-b4b59726a7c4
 ## explicit; go 1.26.0
+github.com/openshift/library-go/pkg/crypto
 github.com/openshift/library-go/pkg/legacyapi/legacygroupification
 github.com/openshift/library-go/pkg/template/generator
 github.com/openshift/library-go/pkg/template/templateprocessing
@@ -1158,6 +1160,7 @@ k8s.io/apimachinery/third_party/forked/golang/json
 k8s.io/apimachinery/third_party/forked/golang/reflect
 # k8s.io/apiserver v0.37.1
 ## explicit; go 1.26.0
+k8s.io/apiserver/pkg/authentication/user
 k8s.io/apiserver/pkg/storage/names
 # k8s.io/client-go v0.37.1
 ## explicit; go 1.26.0

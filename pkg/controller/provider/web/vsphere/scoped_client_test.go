@@ -270,15 +270,15 @@ func pointClientAt(t *testing.T, srv *httptest.Server) {
 	}
 	s := base.Settings
 	origScheme, origHost, origPort, origAuth :=
-		s.Scheme, s.Host, s.Inventory.Port, s.AuthRequired
+		s.Scheme, s.Host, s.Port, s.AuthRequired
 	s.Scheme = "http"
 	s.Host = host
-	s.Inventory.Port = nPort
+	s.Port = nPort
 	s.AuthRequired = false
 	t.Cleanup(func() {
 		s.Scheme = origScheme
 		s.Host = origHost
-		s.Inventory.Port = origPort
+		s.Port = origPort
 		s.AuthRequired = origAuth
 	})
 }

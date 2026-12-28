@@ -6,6 +6,7 @@ import (
 
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
 	"github.com/kubev2v/forklift/pkg/controller/base"
+	"github.com/kubev2v/forklift/pkg/lib/clusterprofile"
 	libcnd "github.com/kubev2v/forklift/pkg/lib/condition"
 	liberr "github.com/kubev2v/forklift/pkg/lib/error"
 	"github.com/kubev2v/forklift/pkg/lib/logging"
@@ -24,12 +25,19 @@ import (
 
 // Add the controller to the manager and watch CopyAppliance resources.
 func Add(mgr manager.Manager) error {
+	// Resolve the cluster TLS profile once (apiserver CR on OpenShift,
+	// FORKLIFT_TLS_PROFILE on vanilla Kubernetes). The appliance never
+	// sees the CR; it gets a clamped value via orchestrator.env. Never
+	// fails: Intermediate is the floor.
+	tlsProfile := clusterprofile.ApplianceValue(clusterprofile.Resolve(context.Background(), mgr.GetConfig()))
+	log.Info("resolved appliance TLS profile", "applianceProfile", tlsProfile)
 	reconciler := &Reconciler{
 		Reconciler: base.Reconciler{
 			Client:        mgr.GetClient(),
 			EventRecorder: mgr.GetEventRecorder(Name),
 			Log:           log,
 		},
+		TLSProfile: tlsProfile,
 	}
 	cnt, err := controller.New(
 		Name,
@@ -58,6 +66,8 @@ var _ reconcile.Reconciler = &Reconciler{}
 // Reconciles a CopyAppliance object.
 type Reconciler struct {
 	base.Reconciler
+	// Clamped appliance-serveable TLS profile (intermediate|modern).
+	TLSProfile string
 }
 
 // Reconcile a CopyAppliance CR.
@@ -239,7 +249,7 @@ func (r *Reconciler) ApplianceContext(ctx context.Context, appliance *api.CopyAp
 	if err != nil {
 		return
 	}
-	ac, err = NewApplianceContext(ctx, appliance, template.Status.Template.Moref, provider, secret, applianceSecret, r.Log)
+	ac, err = NewApplianceContext(ctx, appliance, template.Status.Template.Moref, provider, secret, applianceSecret, r.Log, r.TLSProfile)
 	if err != nil {
 		return
 	}

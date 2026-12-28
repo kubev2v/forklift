@@ -60,11 +60,7 @@ func main() {
 		klog.Fatal("volume-path and source-path are required")
 	}
 
-	certsDir, err := os.MkdirTemp("", "certsdir")
-	if err != nil {
-		klog.Fatal(err)
-	}
-	metrics.StartPrometheusEndpoint(certsDir)
+	metrics.StartPrometheusEndpoint()
 
 	progress := prometheus.NewGaugeVec(
 		prometheus.GaugeOpts{

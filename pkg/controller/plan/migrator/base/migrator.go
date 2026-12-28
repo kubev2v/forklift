@@ -70,6 +70,7 @@ func (r *BaseMigrator) Reset(vm *plan.VMStatus, pipeline []*plan.Step) {
 	}
 }
 
+// Pipeline builds the pipeline for vm from its itinerary.
 func (r *BaseMigrator) Pipeline(vm plan.VM) (pipeline []*plan.Step, err error) {
 	itinerary := r.Itinerary(vm)
 	steps, err := itinerary.List()
@@ -521,6 +522,13 @@ func (r *BaseMigrator) resumeConversionItinerary() *libitr.Itinerary {
 			{Name: api.PhaseCompleted},
 		},
 	}
+}
+
+// NewPredicate builds the shared itinerary predicate (hooks, conversion,
+// CDI/v2v-for-transfer, inspection, reboot wait) for vm, so migrators with
+// their own itinerary can reuse the shared flag evaluation.
+func NewPredicate(context *plancontext.Context, vm *plan.VM) *BasePredicate {
+	return &BasePredicate{vm: vm, context: context}
 }
 
 // BasePredicate decides which itinerary steps apply to a VM.

@@ -741,8 +741,8 @@ func (in *ForkliftControllerSpec) DeepCopyInto(out *ForkliftControllerSpec) {
 		*out = new(int32)
 		**out = **in
 	}
-	if in.ControllerSnapshotRemovalTimeoutMinuts != nil {
-		in, out := &in.ControllerSnapshotRemovalTimeoutMinuts, &out.ControllerSnapshotRemovalTimeoutMinuts
+	if in.ControllerSnapshotRemovalTimeoutMinutes != nil {
+		in, out := &in.ControllerSnapshotRemovalTimeoutMinutes, &out.ControllerSnapshotRemovalTimeoutMinutes
 		*out = new(int32)
 		**out = **in
 	}

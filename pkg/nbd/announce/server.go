@@ -3,7 +3,6 @@ package announce
 
 import (
 	"context"
-	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"fmt"
@@ -14,7 +13,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
+
+	"github.com/kubev2v/forklift/pkg/lib/clusterprofile"
+	"github.com/kubev2v/forklift/pkg/lib/tlsconfig"
 )
 
 // Server announces the current set of exports over HTTPS with mutual TLS.
@@ -26,21 +27,14 @@ type Server struct {
 }
 
 // New builds an HTTPS server that presents ServerCert/ServerKey from certsDir
-// and requires a client certificate signed by CACert.
+// and requires a client certificate signed by CACert. The TLS configuration
+// honors the FORKLIFT_TLS_PROFILE environment variable (the appliance never
+// sees the apiserver CR) via pkg/lib/tlsconfig.
 func New(addr, certsDir string) (*Server, error) {
 	certPEM, err := os.ReadFile(filepath.Join(certsDir, ServerCert))
 	if err != nil {
 		return nil, fmt.Errorf("reading server certificate: %w", err)
 	}
-	key, err := os.ReadFile(filepath.Join(certsDir, ServerKey))
-	if err != nil {
-		return nil, fmt.Errorf("reading server key: %w", err)
-	}
-	cert, err := tls.X509KeyPair(certPEM, key)
-	if err != nil {
-		return nil, fmt.Errorf("loading server keypair: %w", err)
-	}
-
 	caPEM, err := os.ReadFile(filepath.Join(certsDir, CACert))
 	if err != nil {
 		return nil, fmt.Errorf("reading %s: %w", CACert, err)
@@ -64,17 +58,21 @@ func New(addr, certsDir string) (*Server, error) {
 		_, _ = w.Write([]byte("ok\n"))
 	})
 
-	s.http = &http.Server{
-		Addr:    addr,
-		Handler: mux,
-		TLSConfig: &tls.Config{
-			MinVersion:   tls.VersionTLS12,
-			Certificates: []tls.Certificate{cert},
-			ClientAuth:   tls.RequireAndVerifyClientCert,
-			ClientCAs:    pool,
-		},
-		ReadHeaderTimeout: 10 * time.Second,
+	// Appliances map FORKLIFT_TLS_PROFILE (shipped in orchestrator.env);
+	// they have no route to the apiserver CR.
+	profile := clusterprofile.FromEnv()
+	cfg, err := tlsconfig.Server(tlsconfig.Options{
+		Profile:           profile,
+		CertFile:          filepath.Join(certsDir, ServerCert),
+		KeyFile:           filepath.Join(certsDir, ServerKey),
+		ClientCAs:         pool,
+		RequireClientCert: true,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("configuring TLS: %w", err)
 	}
+
+	s.http = tlsconfig.NewServer(addr, mux, cfg)
 	return s, nil
 }
 
@@ -103,14 +101,10 @@ func (s *Server) handleDisks(w http.ResponseWriter, _ *http.Request) {
 	}
 }
 
-// ListenAndServe starts serving. The key/cert are already loaded into TLSConfig, so
-// the empty string arguments to ServeTLS are intentional.
+// ListenAndServe starts serving. The TLS config carries a hot-reloading
+// GetCertificate, so rotation of the certs directory does not need a restart.
 func (s *Server) ListenAndServe() error {
-	ln, err := tls.Listen("tcp", s.http.Addr, s.http.TLSConfig)
-	if err != nil {
-		return err
-	}
-	return s.http.Serve(ln)
+	return s.http.ListenAndServeTLS("", "")
 }
 
 // Shutdown gracefully stops the server.

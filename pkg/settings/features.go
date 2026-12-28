@@ -11,7 +11,6 @@ const (
 	FeatureOvirtWarmMigration           = "FEATURE_OVIRT_WARM_MIGRATION"
 	FeatureRetainPrecopyImporterPods    = "FEATURE_RETAIN_PRECOPY_IMPORTER_PODS"
 	FeatureStaticUdnIpAddresses         = "FEATURE_STATIC_UDN_IP_ADDRESSES"
-	FeatureVsphereIncrementalBackup     = "FEATURE_VSPHERE_INCREMENTAL_BACKUP"
 	FeatureCopyOffload                  = "FEATURE_COPY_OFFLOAD"
 	FeatureOCPLiveMigration             = "FEATURE_OCP_LIVE_MIGRATION"
 	FeatureVmwareSystemSerialNumber     = "FEATURE_VMWARE_SYSTEM_SERIAL_NUMBER"
@@ -51,8 +50,6 @@ type Features struct {
 	// Whether importer pods should be retained during warm migration.
 	// Workaround for https://bugzilla.redhat.com/show_bug.cgi?id=2016290
 	RetainPrecopyImporterPods bool
-	// Whether to use changeID-based incremental backup workflow (with a version of CDI that supports it)
-	VsphereIncrementalBackup bool
 	// Where to use copy offload plugins
 	CopyOffload bool
 	// Whether to enable support for OCP cross-cluster live migration.
@@ -112,7 +109,6 @@ func (r *Features) Load() (err error) {
 	r.OvirtWarmMigration = getEnvBool(FeatureOvirtWarmMigration, false)
 	r.RetainPrecopyImporterPods = getEnvBool(FeatureRetainPrecopyImporterPods, false)
 	r.StaticUdnIpAddresses = getEnvBool(FeatureStaticUdnIpAddresses, false) && r.isOpenShiftVersionAboveMinimum(ocpMinForUdnPreserveStaticIp)
-	r.VsphereIncrementalBackup = getEnvBool(FeatureVsphereIncrementalBackup, false)
 	r.CopyOffload = getEnvBool(FeatureCopyOffload, false)
 	r.OCPLiveMigration = getEnvBool(FeatureOCPLiveMigration, false)
 	r.VmwareSystemSerialNumber = getEnvBool(FeatureVmwareSystemSerialNumber, true) && r.isOpenShiftVersionAboveMinimum(ocpMinForVmwareSystemSerial)

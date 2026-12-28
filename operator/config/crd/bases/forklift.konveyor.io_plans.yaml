@@ -2548,13 +2548,15 @@ spec:
                 type: object
                 x-kubernetes-map-type: atomic
               type:
-                description: Migration type. e.g. "cold", "warm", "live", "conversion".
-                  Supersedes the `warm` boolean if set.
+                description: |-
+                  Migration type: "cold", "warm", "live", "conversion" or "template".
+                  Supersedes the `warm` boolean when set. `template` rejects `warm: true`.
                 enum:
                 - cold
                 - warm
                 - live
                 - conversion
+                - template
                 type: string
               useCompatibilityMode:
                 default: true

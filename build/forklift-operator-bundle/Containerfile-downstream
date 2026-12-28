@@ -11,13 +11,13 @@ ARG DEFAULT_CHANNEL
 ARG REGISTRY
 ARG OCP_VERSIONS
 
-ARG API_IMAGE="registry.redhat.io/mtv-candidate/mtv-api-rhel9@sha256:8eeb1dd87d7c8d160d3817f3c56dbe2da10b6eef506152413f81d89f69f7263a"
+ARG API_IMAGE="registry.redhat.io/mtv-candidate/mtv-api-rhel9@sha256:ae7ae77d48273edfc2f5285265a69363077171c8e7612b8f48b2e4aefb5b0ea1"
 
 ARG CLI_DOWNLOAD_IMAGE="registry.redhat.io/mtv-candidate/mtv-cli-download-rhel9@sha256:cf42abfe6bed62025781ed773827807f8e98385f1f9f45f81cca885ae8f20d46"
 
-ARG CONTROLLER_IMAGE="registry.redhat.io/mtv-candidate/mtv-controller-rhel9@sha256:a90ce184bf8fd0e5339e8653b6a001142093ba721184619588879941e350d209"
+ARG CONTROLLER_IMAGE="registry.redhat.io/mtv-candidate/mtv-controller-rhel9@sha256:a8ae7329fdc6d176a1fcf0b2c554c27357b96420bcc79f0fba38a898b6cc77be"
 
-ARG COPY_APPLIANCE_TEMPLATE_BUILDER_IMAGE="registry.redhat.io/mtv-candidate/mtv-copy-appliance-builder-rhel9@sha256:c9fdfb9b8733d6e672263233c8afe5dc74670b61779534921f7c4784dbf9fb14"
+ARG COPY_APPLIANCE_TEMPLATE_BUILDER_IMAGE="registry.redhat.io/mtv-candidate/mtv-copy-appliance-builder-rhel9@sha256:53fc783784674986b32e65718d33ac3a3ba58f3c3fde533fc0095826b5b679b6"
 
 ARG DEEP_INSPECTION_IMAGE="registry.redhat.io/mtv-candidate/mtv-deep-inspection-rhel10@sha256:791984923720a3b1b1496a6981131b778620c5ad66015995b2061ad5d244f9e0"
 
@@ -29,29 +29,29 @@ ARG HYPERV_PROVIDER_SERVER_IMAGE="registry.redhat.io/mtv-candidate/mtv-hyperv-pr
 
 ARG MUST_GATHER_IMAGE="registry.redhat.io/mtv-candidate/mtv-must-gather-rhel9@sha256:467dbdfee92cbb0762864ef40cdf6549bfaf5908588f7a88ca71cee099e221f5"
 
-ARG NUTANIX_NFS_POPULATOR_IMAGE="registry.redhat.io/mtv-candidate/mtv-nutanix-nfs-populator-rhel9@sha256:98de358c220aa476be9f735a0359ef5de83e7f9e6c2ae4640b6f3717998a42a2"
+ARG NUTANIX_NFS_POPULATOR_IMAGE="registry.redhat.io/mtv-candidate/mtv-nutanix-nfs-populator-rhel9@sha256:b88efc7564f16f8cd91f203b4fd03546e479f68fa3e3d17ec9e5a63d59d76b65"
 
 ARG OPENSTACK_POPULATOR_IMAGE="registry.redhat.io/mtv-candidate/mtv-openstack-populator-rhel9@sha256:f474f17994630adb94450a85c794aa37ea9d7cc41d31892de9aadb6c61d9d48e"
 
-ARG OPERATOR_IMAGE="registry.redhat.io/mtv-candidate/mtv-rhel9-operator@sha256:881a1bc1211683f741f0c859af65ee127fed422ded4e51a81b286424cecfb86d"
+ARG OPERATOR_IMAGE="registry.redhat.io/mtv-candidate/mtv-rhel9-operator@sha256:b1439c824ede556f98d4f1f25ed7ad733b016880017da9100b23e40530c8c85b"
 
 ARG OVA_PROVIDER_SERVER_IMAGE="registry.redhat.io/mtv-candidate/mtv-ova-provider-server-rhel9@sha256:ae6bdfef960bb5f054a6f8f9dc1caf39655496098dcaf8ea7b5fb74d64742a4c"
 
 ARG OVA_PROXY_IMAGE="registry.redhat.io/mtv-candidate/mtv-ova-proxy-rhel9@sha256:b12966e697d0964a3ad9fbd90ab4caaeeb88133c3bf790cf74c77786819c39b7"
 
-ARG OVIRT_POPULATOR_IMAGE="registry.redhat.io/mtv-candidate/mtv-rhv-populator-rhel8@sha256:fb13c3aae1f46b7586952242bf6f936ac2f06a21d59a49f8dbf633d2d0eaae81"
+ARG OVIRT_POPULATOR_IMAGE="registry.redhat.io/mtv-candidate/mtv-rhv-populator-rhel8@sha256:edcccf2b3991e2880fdedd23765485c422dcfa5e838972491a775fc3324cd709"
 
 ARG POPULATOR_CONTROLLER_IMAGE="registry.redhat.io/mtv-candidate/mtv-populator-controller-rhel9@sha256:843be05e23ff5a41fb8cbe9ff27fff474749a29625d1c85b4db34243c7769ab3"
 
-ARG UI_PLUGIN_IMAGE="registry.redhat.io/mtv-candidate/mtv-console-plugin-rhel9@sha256:8021252f3913dd3e7b76a78178b14347d7ff30e0afc0d31a8c27df6fd0059f71"
+ARG UI_PLUGIN_IMAGE="registry.redhat.io/mtv-candidate/mtv-console-plugin-rhel9@sha256:712d1d2f02516f201a65f37b6ee7247081ec95c0688e2287009bf9f4b9c5e528"
 
 ARG VALIDATION_IMAGE="registry.redhat.io/mtv-candidate/mtv-validation-rhel9@sha256:db8646523543bc9b4d25dd8692878dab0882adea471d078670d54b7bfa7fbf4d"
 
-ARG VIRT_V2V_IMAGE="registry.redhat.io/mtv-candidate/mtv-virt-v2v-rhel10@sha256:4c8baabdcd2647e68ad6ebcc8f071645bba0b385826bee5d573ed4e656e1730d"
+ARG VIRT_V2V_IMAGE="registry.redhat.io/mtv-candidate/mtv-virt-v2v-rhel10@sha256:d14ccfa24c95aa3d2c2aa558ce51ceb67c09e5668fba12decf5d797ce56c3fe9"
 
 ARG VIRT_V2V_IMAGE_RHEL9="registry.redhat.io/mtv-candidate/mtv-virt-v2v-rhel9kernel@sha256:c056605d3af37e6d3c4cfaca73a2f98bc7796285b6594ccc12f53073d450ea90"
 
-ARG VSPHERE_COPY_OFFLOAD_POPULATOR_IMAGE="registry.redhat.io/mtv-candidate/mtv-vsphere-copy-offload-populator-rhel9@sha256:62320572fa0f225eb5fac45fb2e6b2dce20f3ab5f8198097d85f26b25c5293d7"
+ARG VSPHERE_COPY_OFFLOAD_POPULATOR_IMAGE="registry.redhat.io/mtv-candidate/mtv-vsphere-copy-offload-populator-rhel9@sha256:45208385c8577a5e9e2323516574a7ccda249ef2aac17143cc609d6a5278d480"
 
 USER root
 

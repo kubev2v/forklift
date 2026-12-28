@@ -22,6 +22,7 @@ package apis
 
 import (
 	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
+	configv1 "github.com/openshift/api/config/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
@@ -30,6 +31,7 @@ var AddToSchemes runtime.SchemeBuilder
 
 func init() {
 	AddToSchemes = append(AddToSchemes, v1beta1.SchemeBuilder.AddToScheme)
+	AddToSchemes = append(AddToSchemes, configv1.AddToScheme)
 }
 
 // Adds all Resources to the Scheme.

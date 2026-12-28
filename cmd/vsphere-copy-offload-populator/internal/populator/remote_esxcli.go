@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -512,6 +513,9 @@ func deleteDeadDevices(ctx context.Context, client vmware.Client, host *object.H
 	return nil
 }
 
+// Bad authorized_keys (often over-escaped) so the secure script never ran.
+var errAuthorizedKeysMisconfigured = errors.New("invalid authorized_keys")
+
 // getScriptVersion queries the remote wrapper script version via SSH.
 func getScriptVersion(ctx context.Context, sshClient vmware.SSHClient, datastore string) (string, error) {
 	output, err := sshClient.ExecuteCommand(ctx, datastore, "--version")
@@ -519,8 +523,15 @@ func getScriptVersion(ctx context.Context, sshClient vmware.SSHClient, datastore
 		return "", fmt.Errorf("version command failed: %w", err)
 	}
 
+	trimmed := strings.TrimSpace(output)
+	// SSH_OK/empty: DS= parse failed, wrapper skipped.
+	if trimmed == "SSH_OK" || trimmed == "" {
+		return "", fmt.Errorf("%w: datastore %s got %q, expected script output (check for over-escaping)",
+			errAuthorizedKeysMisconfigured, datastore, trimmed)
+	}
+
 	var resp XMLResponse
-	if err := xml.Unmarshal([]byte(output), &resp); err != nil {
+	if err := xml.Unmarshal([]byte(trimmed), &resp); err != nil {
 		return "", fmt.Errorf("failed to parse version response: %w", err)
 	}
 
@@ -550,6 +561,9 @@ func getScriptVersion(ctx context.Context, sshClient vmware.SSHClient, datastore
 func checkScriptVersion(ctx context.Context, sshClient vmware.SSHClient, datastore, embeddedVersion string, publicKey []byte) error {
 	remoteVersion, err := getScriptVersion(ctx, sshClient, datastore)
 	if err != nil {
+		if errors.Is(err, errAuthorizedKeysMisconfigured) {
+			return err
+		}
 		return fmt.Errorf("old script format detected (likely Python-based). Update script on datastore %s to version %s or newer: %w", datastore, embeddedVersion, err)
 	}
 

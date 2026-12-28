@@ -335,7 +335,7 @@ func (c *RestClient) url(path string) string {
 		c.Host = fmt.Sprintf(
 			"%s:%d",
 			Settings.Host,
-			Settings.Inventory.Port)
+			Settings.Port)
 	}
 	path = (&Handler{}).Link(path, c.Params)
 	url, _ := liburl.Parse(path)

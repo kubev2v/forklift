@@ -41,10 +41,6 @@ spec:
                 fieldRef:
                   apiVersion: v1
                   fieldPath: metadata.namespace
-            - name: API_TLS_CERTIFICATE
-              value: "/var/run/secrets/{{ api_tls_secret_name }}/tls.crt"
-            - name: API_TLS_KEY
-              value: "/var/run/secrets/{{ api_tls_secret_name }}/tls.key"
             - name: API_HOST
               value: {{ inventory_service_name }}.{{ app_namespace }}.svc.cluster.local
             - name: API_PORT
@@ -62,7 +58,7 @@ spec:
               memory: {{ api_container_requests_memory }}
           volumeMounts:
             - name: {{ api_tls_secret_name }}
-              mountPath: /var/run/secrets/{{ api_tls_secret_name }}
+              mountPath: /var/run/secrets/serving-cert
             - name: {{ services_tls_secret_name }}
               mountPath: /var/run/secrets/{{ services_tls_secret_name }}
       volumes:

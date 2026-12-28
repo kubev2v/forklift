@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
@@ -991,15 +992,18 @@ func (r *Migration) execute(vm *plan.VMStatus) (err error) {
 
 				// Verify target VM name uniqueness in the destination namespace.
 				// Return error if name exists since we do not want to mutate explicit name assignments.
-				nameExist, errName := r.kubevirt.checkIfVmNameExistsInNamespace(vm.NewName, r.Plan.Spec.TargetNamespace)
-				if errName != nil {
-					err = liberr.Wrap(errName)
-					return
-				}
-				if nameExist {
-					err = fmt.Errorf("VM name '%s' already exists in the target namespace '%s'", vm.NewName, r.Plan.Spec.TargetNamespace)
-					r.Log.Error(err, "Failed to update the VM name to targetName.")
-					return
+				// Template plans create a VMTemplate, not a VM, so a same-named VM does not conflict.
+				if r.Plan.Spec.Type != api.MigrationTemplate {
+					nameExist, errName := r.kubevirt.checkIfVmNameExistsInNamespace(vm.NewName, r.Plan.Spec.TargetNamespace)
+					if errName != nil {
+						err = liberr.Wrap(errName)
+						return
+					}
+					if nameExist {
+						err = fmt.Errorf("VM name '%s' already exists in the target namespace '%s'", vm.NewName, r.Plan.Spec.TargetNamespace)
+						r.Log.Error(err, "Failed to update the VM name to targetName.")
+						return
+					}
 				}
 			} else {
 				// Check if the VM name meets DNS1123 protocol requirements
@@ -2133,6 +2137,64 @@ func (r *Migration) resetPrecopyTasks(vm *plan.VMStatus, step *plan.Step) {
 	}
 }
 
+// truncateUTF8 cuts s to at most max bytes on a rune boundary, then appends "...".
+func truncateUTF8(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	for max > 0 && !utf8.RuneStart(s[max]) {
+		max--
+	}
+	return s[:max] + "..."
+}
+
+// planFailedMessage builds the plan Failed condition message from failed VMs.
+func planFailedMessage(vms []*plan.VMStatus) string {
+	const (
+		maxVMs       = 3
+		maxReasonLen = 256
+	)
+	msg := "The plan execution has FAILED."
+	var parts []string
+	failed := 0
+	for _, vm := range vms {
+		if !vm.HasCondition(api.ConditionFailed) {
+			continue
+		}
+		failed++
+		if len(parts) >= maxVMs {
+			continue
+		}
+		name := vm.Name
+		if name == "" {
+			name = vm.ID
+		}
+		if vm.Error != nil && len(vm.Error.Reasons) > 0 {
+			// Last reason is the stopping cause. Call sites append context
+			// first and the terminal message last (see updateCopyProgress).
+			// Error.Phase is stamped only on the first AddError, so show it
+			// only when there is a single reason. Otherwise it may describe
+			// an earlier phase than the last reason.
+			reason := truncateUTF8(vm.Error.Reasons[len(vm.Error.Reasons)-1], maxReasonLen)
+			if vm.Error.Phase != "" && len(vm.Error.Reasons) == 1 {
+				parts = append(parts, fmt.Sprintf("%s (%s): %s", name, vm.Error.Phase, reason))
+			} else {
+				parts = append(parts, fmt.Sprintf("%s: %s", name, reason))
+			}
+		} else {
+			parts = append(parts, name)
+		}
+	}
+	if len(parts) == 0 {
+		return msg
+	}
+	detail := strings.Join(parts, "; ")
+	if failed > maxVMs {
+		detail = fmt.Sprintf("%s; +%d more", detail, failed-maxVMs)
+	}
+	return msg + " " + detail
+}
+
 // End the migration.
 func (r *Migration) end() (completed bool, err error) {
 	failed := 0
@@ -2161,7 +2223,7 @@ func (r *Migration) end() (completed bool, err error) {
 				Type:     api.ConditionFailed,
 				Status:   True,
 				Category: api.CategoryAdvisory,
-				Message:  "The plan execution has FAILED.",
+				Message:  planFailedMessage(r.Plan.Status.Migration.VMs),
 				Durable:  true,
 			})
 	} else if succeeded > 0 {
@@ -2552,26 +2614,28 @@ func (r *Migration) updateCopyProgress(vm *plan.VMStatus, step *plan.Step) (err 
 				if restartLimitExceeded(importer) {
 					task.MarkedCompleted()
 					msg, _ := terminationMessage(importer)
-					task.AddError(msg)
-
-					if r.Plan.Status.Migration.Started == nil { // Check for failure events since plan start time
-						continue
-					}
-					events, evtErr := r.failedImporterEvents(dv.Status.ClaimName)
-					if evtErr != nil {
-						log.Error(
-							evtErr,
-							"Could not get importer pod events from DataVolume, failed disk transfer will only show the final error message.",
-							"vm",
-							vm.String(),
-							"dv",
-							path.Join(dv.Namespace, dv.Name))
-					}
-					for _, event := range events.Items {
-						if event.LastTimestamp.After(r.Plan.Status.Migration.Started.Time) {
-							task.AddError(event.Message) // Depend on AddError to avoid duplicate messages
+					// Append historical importer events first, then the
+					// termination message last. planFailedMessage uses the
+					// last reason as the stopping cause.
+					if r.Plan.Status.Migration.Started != nil {
+						events, evtErr := r.failedImporterEvents(dv.Status.ClaimName)
+						if evtErr != nil {
+							log.Error(
+								evtErr,
+								"Could not get importer pod events from DataVolume, failed disk transfer will only show the final error message.",
+								"vm",
+								vm.String(),
+								"dv",
+								path.Join(dv.Namespace, dv.Name))
+						} else {
+							for _, event := range events.Items {
+								if event.LastTimestamp.After(r.Plan.Status.Migration.Started.Time) {
+									task.AddError(event.Message)
+								}
+							}
 						}
 					}
+					task.AddError(msg)
 				}
 			case cdi.PendingPopulation:
 				pending++

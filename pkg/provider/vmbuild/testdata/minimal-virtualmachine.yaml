@@ -1,0 +1,29 @@
+apiVersion: kubevirt.io/v1
+kind: VirtualMachine
+metadata:
+  name: minimal-template
+  namespace: target-ns
+spec:
+  runStrategy: Halted
+  template:
+    metadata:
+      labels:
+        app: minimal-template
+    spec:
+      domain:
+        devices:
+          disks:
+          - disk:
+              bus: virtio
+            name: vol-0
+          tpm:
+            enabled: false
+        firmware:
+          bootloader:
+            bios: {}
+        resources: {}
+      volumes:
+      - name: vol-0
+        persistentVolumeClaim:
+          claimName: pvc-vol-0
+status: {}

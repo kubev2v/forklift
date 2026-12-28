@@ -30,6 +30,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/kubev2v/forklift/pkg/lib/clusterprofile"
+	"github.com/kubev2v/forklift/pkg/lib/tlsconfig"
 	"github.com/kubev2v/forklift/pkg/metrics"
 	"github.com/prometheus/client_golang/prometheus"
 	"k8s.io/klog/v2"
@@ -93,11 +95,7 @@ func main() {
 		klog.Fatal("pvc-size must be greater than 0")
 	}
 
-	certsDir, err := os.MkdirTemp("", "certsdir")
-	if err != nil {
-		klog.Fatal(err)
-	}
-	metrics.StartPrometheusEndpoint(certsDir)
+	metrics.StartPrometheusEndpoint()
 
 	progress := prometheus.NewGaugeVec(
 		prometheus.GaugeOpts{
@@ -526,7 +524,11 @@ func resetVolume(file *os.File) error {
 }
 
 func tlsConfigFromEnv() *tls.Config {
-	cfg := &tls.Config{MinVersion: tls.VersionTLS12}
+	// Dial with the environment/default profile (Intermediate floor).
+	cfg, err := tlsconfig.Client(clusterprofile.FromEnv(), nil)
+	if err != nil {
+		klog.Fatalf("failed to build the TLS client configuration: %v", err)
+	}
 	if os.Getenv("insecureSkipVerify") == "true" {
 		cfg.InsecureSkipVerify = true // #nosec G402 - honoring the provider's insecureSkipVerify setting
 	}

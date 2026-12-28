@@ -15,6 +15,7 @@ import (
 	"github.com/kubev2v/forklift/pkg/lib/logging"
 	core "k8s.io/api/core/v1"
 	k8serr "k8s.io/apimachinery/pkg/api/errors"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -29,7 +30,10 @@ type Ensurer struct {
 	// DestinationClient is the k8s client for the cluster where pods and
 	// PVCs are created. For host providers it equals Client.
 	DestinationClient client.Client
-	Log               logging.LevelLogger
+	// localDestination is true when pods are created on this cluster
+	// (empty Destination or host provider), so Conversion ownerRefs are valid.
+	localDestination bool
+	Log              logging.LevelLogger
 }
 
 // ErrNoPodFound is returned by GetPod / GetPodByLabels when no
@@ -41,25 +45,25 @@ var ErrNoPodFound = errors.New("no matching pod found")
 // spec references a remote destination provider a remote client is
 // constructed automatically otherwise the local client is reused.
 func NewEnsurer(localClient client.Client, log logging.LevelLogger, spec api.ConversionSpec) (*Ensurer, error) {
-	dest, err := resolveDestinationClient(localClient, spec)
+	dest, local, err := resolveDestinationClient(localClient, spec)
 	if err != nil {
 		return nil, err
 	}
 	return &Ensurer{
 		Client:            localClient,
 		DestinationClient: dest,
+		localDestination:  local,
 		Log:               log,
 	}, nil
 }
 
 // resolveDestinationClient returns a k8s client for the cluster where
-// pods and PVCs should be managed. When the Conversion spec has a
-// Destination pointing to a remote cluster, a new client is built from
-// the provider URL and its secret. Otherwise the supplied local client
-// is returned unchanged.
-func resolveDestinationClient(localClient client.Client, spec api.ConversionSpec) (client.Client, error) {
+// pods and PVCs should be managed, and whether that cluster is local
+// (empty Destination or host provider). Remote providers get a client
+// built from the provider URL and secret.
+func resolveDestinationClient(localClient client.Client, spec api.ConversionSpec) (client.Client, bool, error) {
 	if spec.Destination.Name == "" {
-		return localClient, nil
+		return localClient, true, nil
 	}
 
 	provider := &api.Provider{}
@@ -68,30 +72,100 @@ func resolveDestinationClient(localClient client.Client, spec api.ConversionSpec
 		Name:      spec.Destination.Name,
 	}, provider)
 	if err != nil {
-		return nil, liberr.Wrap(err)
+		return nil, false, liberr.Wrap(err)
 	}
 
 	if provider.IsHost() {
-		return ocp.Client(provider, nil)
+		cl, err := ocp.Client(provider, nil)
+		if err != nil {
+			return nil, false, err
+		}
+		return cl, true, nil
 	}
 
 	secret := &core.Secret{}
 	key, err := provider.SecretKey()
 	if err != nil {
-		return nil, liberr.Wrap(err)
+		return nil, false, liberr.Wrap(err)
 	}
 	err = localClient.Get(context.TODO(), key, secret)
 	if err != nil {
-		return nil, liberr.Wrap(err)
+		return nil, false, liberr.Wrap(err)
 	}
 
-	return ocp.Client(provider, secret)
+	cl, err := ocp.Client(provider, secret)
+	if err != nil {
+		return nil, false, err
+	}
+	return cl, false, nil
+}
+
+// conversionOwnerRefs owns the pod with the Conversion when GC can work
+// (same namespace). Cross-namespace pods still need a finalizer + DeletePod.
+func conversionOwnerRefs(conversion *api.Conversion, podNS string) []meta.OwnerReference {
+	if conversion.UID == "" || podNS != conversion.Namespace {
+		return nil
+	}
+	return []meta.OwnerReference{
+		*meta.NewControllerRef(conversion, api.SchemeGroupVersion.WithKind("Conversion")),
+	}
+}
+
+// ensurePodOwnerRefs patches Conversion ownership onto an existing local pod
+// when cfg carries ownerRefs (create already sets them via Builder). Preserves
+// other refs. Optimistic lock + conflict retry so a concurrent ownerRef change
+// is not discarded. Used so upgrade-time reuse does not leave ownerless pods.
+func (e *Ensurer) ensurePodOwnerRefs(pod *core.Pod, refs []meta.OwnerReference) (*core.Pod, error) {
+	if pod == nil || len(refs) == 0 {
+		return pod, nil
+	}
+	key := client.ObjectKeyFromObject(pod)
+	for attempt := 0; attempt < 5; attempt++ {
+		merged := append([]meta.OwnerReference(nil), pod.OwnerReferences...)
+		added := false
+		for _, want := range refs {
+			found := false
+			for _, have := range merged {
+				if have.UID == want.UID && have.APIVersion == want.APIVersion && have.Kind == want.Kind {
+					found = true
+					break
+				}
+			}
+			if !found {
+				merged = append(merged, want)
+				added = true
+			}
+		}
+		if !added {
+			return pod, nil
+		}
+		base := pod.DeepCopy()
+		pod.OwnerReferences = merged
+		err := e.DestinationClient.Patch(context.TODO(), pod,
+			client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
+		if err == nil {
+			return pod, nil
+		}
+		if !k8serr.IsConflict(err) {
+			return nil, liberr.Wrap(err)
+		}
+		fresh := &core.Pod{}
+		if gerr := e.DestinationClient.Get(context.TODO(), key, fresh); gerr != nil {
+			return nil, liberr.Wrap(gerr)
+		}
+		pod = fresh
+	}
+	return nil, liberr.New("timed out patching conversion ownerRefs on pod",
+		"namespace", key.Namespace, "name", key.Name)
 }
 
 // EnsurePod creates the pod for the Conversion CR if it does not already exist
 // and returns it. Returns error when the conversion type is not recognised.
 func (e *Ensurer) EnsurePod(conversion *api.Conversion) (*core.Pod, error) {
 	cfg := convctx.PodConfigFromSpec(conversion)
+	if e.localDestination {
+		cfg.OwnerReferences = conversionOwnerRefs(conversion, cfg.TargetNamespace)
+	}
 
 	switch conversion.Spec.Type {
 	case api.Remote, api.InPlace:
@@ -116,7 +190,7 @@ func (e *Ensurer) ensureDeepInspectionPodFromSpec(conversion *api.Conversion, cf
 		return nil, err
 	}
 	if pod != nil {
-		return pod, nil
+		return e.ensurePodOwnerRefs(pod, cfg.OwnerReferences)
 	}
 
 	secret := &core.Secret{}
@@ -183,7 +257,7 @@ func (e *Ensurer) ensureVirtV2vPodFromSpec(conversion *api.Conversion, cfg convc
 		return nil, err
 	}
 	if pod != nil {
-		return pod, nil
+		return e.ensurePodOwnerRefs(pod, cfg.OwnerReferences)
 	}
 
 	secret := &core.Secret{}

@@ -1,6 +1,7 @@
 package ocp
 
 import (
+	"strings"
 	"testing"
 
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
@@ -308,6 +309,105 @@ func TestNICNetworkRefs_VMNotFound(t *testing.T) {
 	_, err := validator.NICNetworkRefs(ref.Ref{Name: "nonexistent", Namespace: "test-ns"})
 	if err == nil {
 		t.Errorf("expected error for missing VM, got nil")
+	}
+}
+
+func TestExportableVolumes(t *testing.T) {
+	longName := strings.Repeat("a", 64)
+	vm := &cnv.VirtualMachine{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-vm", Namespace: "test-ns"},
+		Spec: cnv.VirtualMachineSpec{
+			Template: &cnv.VirtualMachineInstanceTemplateSpec{
+				Spec: cnv.VirtualMachineInstanceSpec{
+					Volumes: []cnv.Volume{
+						{Name: "vol-0", VolumeSource: cnv.VolumeSource{
+							PersistentVolumeClaim: &cnv.PersistentVolumeClaimVolumeSource{
+								PersistentVolumeClaimVolumeSource: corev1.PersistentVolumeClaimVolumeSource{ClaimName: longName},
+							},
+						}},
+					},
+				},
+			},
+		},
+	}
+	client := newFakeClient(vm).Build()
+	vmRef := ref.Ref{Name: "test-vm", Namespace: "test-ns"}
+
+	t.Run("cold rejects overlong claim name", func(t *testing.T) {
+		validator := &Validator{
+			log:          logging.WithName("test").WithValues("test", "exportable-volumes"),
+			sourceClient: client,
+			Context:      &plancontext.Context{Plan: &api.Plan{}},
+		}
+		ok, msg, category, err := validator.ExportableVolumes(vmRef)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if ok {
+			t.Fatal("expected ok=false for overlong PVC name")
+		}
+		if category != api.CategoryCritical {
+			t.Fatalf("expected Critical category, got %q", category)
+		}
+		if !strings.Contains(msg, longName) {
+			t.Fatalf("expected message to include PVC name, got %q", msg)
+		}
+	})
+
+	t.Run("live skips exportability check", func(t *testing.T) {
+		validator := &Validator{
+			log:          logging.WithName("test").WithValues("test", "exportable-volumes-live"),
+			sourceClient: client,
+			Context: &plancontext.Context{
+				Plan: &api.Plan{Spec: api.PlanSpec{Type: api.MigrationLive}},
+			},
+		}
+		ok, _, _, err := validator.ExportableVolumes(vmRef)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !ok {
+			t.Fatal("expected ok=true for live plans")
+		}
+	})
+
+	t.Run("dotted claim name is allowed", func(t *testing.T) {
+		dottedVM := &cnv.VirtualMachine{
+			ObjectMeta: metav1.ObjectMeta{Name: "dotted-vm", Namespace: "test-ns"},
+			Spec: cnv.VirtualMachineSpec{
+				Template: &cnv.VirtualMachineInstanceTemplateSpec{
+					Spec: cnv.VirtualMachineInstanceSpec{
+						Volumes: []cnv.Volume{
+							{Name: "vol-0", VolumeSource: cnv.VolumeSource{
+								PersistentVolumeClaim: &cnv.PersistentVolumeClaimVolumeSource{
+									PersistentVolumeClaimVolumeSource: corev1.PersistentVolumeClaimVolumeSource{ClaimName: "data.disk1"},
+								},
+							}},
+						},
+					},
+				},
+			},
+		}
+		dottedClient := newFakeClient(dottedVM).Build()
+		validator := &Validator{
+			log:          logging.WithName("test").WithValues("test", "exportable-volumes-dotted"),
+			sourceClient: dottedClient,
+			Context:      &plancontext.Context{Plan: &api.Plan{}},
+		}
+		ok, _, _, err := validator.ExportableVolumes(ref.Ref{Name: "dotted-vm", Namespace: "test-ns"})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !ok {
+			t.Fatal("expected ok=true for dotted PVC names like data.disk1")
+		}
+	})
+}
+
+func TestInvalidExportClaimNames(t *testing.T) {
+	got := invalidExportClaimNames([]string{"data.disk1", "disk-a", strings.Repeat("a", 63), strings.Repeat("a", 64)})
+	if len(got) != 1 || got[0] != strings.Repeat("a", 64) {
+		t.Fatalf("expected only the 64-char name, got %v", got)
 	}
 }
 

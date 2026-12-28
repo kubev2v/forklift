@@ -1,0 +1,6 @@
+{{- define "objectMeta" }}
+  name: {{ .Name | toJson }}
+  namespace: {{ .Namespace | toJson }}
+  labels: {{ or .Labels dict | toJson }}
+  annotations: {{ or .Annotations dict | toJson }}
+{{- end }}

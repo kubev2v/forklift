@@ -1,0 +1,16 @@
+{{- define "networks" }}
+{{- if .NICs }}
+      networks:
+{{- range .NICs }}
+        - name: {{ .Name | toJson }}
+{{- if eq .Network "pod" }}
+          pod: {}
+{{- else }}
+          multus:
+            networkName: {{ .Network | toJson }}
+{{- end }}
+{{- end }}
+{{- else }}
+      networks: []
+{{- end }}
+{{- end }}

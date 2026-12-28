@@ -21,6 +21,11 @@ const (
 	VMRoot       = VMsRoot + "/:" + VMParam
 )
 
+// IncludeTemplatesParam is the query parameter that opts a VM list request
+// into returning vSphere templates (marked with IsTemplate). Templates are
+// excluded by default so they cannot be selected for regular plans.
+const IncludeTemplatesParam = "includeTemplates"
+
 // Virtual Machine handler.
 type VMHandler struct {
 	Handler
@@ -60,6 +65,7 @@ func (h VMHandler) List(ctx *gin.Context) {
 
 	// We need model.MaxDetail for retrieving IsTemplate field from the database
 	h.Detail = model.MaxDetail
+	includeTemplates := ctx.Request.URL.Query().Get(IncludeTemplatesParam) == "true"
 	db := h.Collector.DB()
 	list := []model.VM{}
 	err = db.List(&list, h.ListOptions(ctx))
@@ -73,11 +79,7 @@ func (h VMHandler) List(ctx *gin.Context) {
 	}
 	pb := PathBuilder{DB: db}
 	for _, m := range list {
-		if m.IsTemplate {
-			log.Info(
-				"Skipping template VM",
-				"vmID", m.ID,
-				"isTemplate", m.IsTemplate)
+		if m.IsTemplate && !includeTemplates {
 			continue
 		}
 		if m.UUID == "" && m.InstanceUUID == "" && m.Host == "" {

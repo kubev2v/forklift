@@ -50,12 +50,7 @@ func main() {
 		klog.Fatal("pvc-size must be greater than 0")
 	}
 
-	certsDirectory, err := os.MkdirTemp("", "certsdir")
-	if err != nil {
-		klog.Fatal(err)
-	}
-
-	metrics.StartPrometheusEndpoint(certsDirectory)
+	metrics.StartPrometheusEndpoint()
 
 	populate(engineUrl, diskID, volPath, ownerUID, *pvcSize)
 }

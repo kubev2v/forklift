@@ -2,14 +2,21 @@ package conversion
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
 	"github.com/kubev2v/forklift/pkg/lib/logging"
+	. "github.com/onsi/gomega"
 	core "k8s.io/api/core/v1"
+	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 func testEnsurer(t *testing.T, objs ...runtime.Object) *Ensurer {
@@ -25,6 +32,7 @@ func testEnsurer(t *testing.T, objs ...runtime.Object) *Ensurer {
 	return &Ensurer{
 		Client:            cl,
 		DestinationClient: cl,
+		localDestination:  true,
 		Log:               logging.WithName("test"),
 	}
 }
@@ -346,4 +354,147 @@ func TestVolumesFromDiskRefs(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestConversionOwnerRefs(t *testing.T) {
+	g := NewWithT(t)
+
+	conversion := &api.Conversion{
+		ObjectMeta: meta.ObjectMeta{
+			Name:      "di-1",
+			Namespace: "mtv-test",
+			UID:       types.UID("uid-1"),
+		},
+	}
+
+	refs := conversionOwnerRefs(conversion, "mtv-test")
+	g.Expect(refs).To(HaveLen(1))
+	g.Expect(refs[0].Kind).To(Equal("Conversion"))
+	g.Expect(refs[0].Name).To(Equal("di-1"))
+	g.Expect(refs[0].UID).To(Equal(types.UID("uid-1")))
+	g.Expect(refs[0].Controller).ToNot(BeNil())
+	g.Expect(*refs[0].Controller).To(BeTrue())
+
+	// Cross-namespace ownerRefs are invalid. Needs a finalizer + DeletePod.
+	g.Expect(conversionOwnerRefs(conversion, "other-ns")).To(BeEmpty())
+
+	// NewControllerRef needs a UID. Skip until the Conversion is persisted.
+	g.Expect(conversionOwnerRefs(&api.Conversion{
+		ObjectMeta: meta.ObjectMeta{Name: "di-1", Namespace: "mtv-test"},
+	}, "mtv-test")).To(BeEmpty())
+}
+
+// TestEnsurePod_AdoptsOwnerRefsOnReuse patches Conversion ownership onto an
+// existing ownerless local pod (upgrade-time reuse). Create already sets refs
+// via Builder; reuse must not leave the pod ownerless.
+func TestEnsurePod_AdoptsOwnerRefsOnReuse(t *testing.T) {
+	g := NewWithT(t)
+
+	conversion := &api.Conversion{
+		ObjectMeta: meta.ObjectMeta{
+			Name:      "di-1",
+			Namespace: "mtv-test",
+			UID:       types.UID("uid-1"),
+			Labels:    map[string]string{"app": "forklift"},
+		},
+		Spec: api.ConversionSpec{
+			Type:            api.DeepInspection,
+			TargetNamespace: "mtv-test",
+		},
+	}
+	existing := &core.Pod{
+		ObjectMeta: meta.ObjectMeta{
+			Name:            "di-1-abc",
+			Namespace:       "mtv-test",
+			ResourceVersion: "1",
+			Labels: map[string]string{
+				"app":        "forklift",
+				"conversion": "di-1",
+			},
+		},
+	}
+
+	ensurer := testEnsurer(t, existing)
+	pod, err := ensurer.EnsurePod(conversion)
+	g.Expect(err).ToNot(HaveOccurred())
+	g.Expect(pod.OwnerReferences).To(HaveLen(1))
+	g.Expect(pod.OwnerReferences[0].UID).To(Equal(types.UID("uid-1")))
+	g.Expect(pod.OwnerReferences[0].Kind).To(Equal("Conversion"))
+
+	// Idempotent: already owned, no duplicate refs.
+	pod, err = ensurer.EnsurePod(conversion)
+	g.Expect(err).ToNot(HaveOccurred())
+	g.Expect(pod.OwnerReferences).To(HaveLen(1))
+}
+
+// TestEnsurePodOwnerRefs_RetriesOnConflict re-reads and merges again when
+// another client changes ownerRefs between read and patch.
+func TestEnsurePodOwnerRefs_RetriesOnConflict(t *testing.T) {
+	g := NewWithT(t)
+
+	otherRef := meta.OwnerReference{
+		APIVersion: "v1",
+		Kind:       "ConfigMap",
+		Name:       "other",
+		UID:        types.UID("uid-other"),
+	}
+	existing := &core.Pod{
+		ObjectMeta: meta.ObjectMeta{
+			Name:            "di-1-abc",
+			Namespace:       "mtv-test",
+			ResourceVersion: "1",
+		},
+	}
+	conversionRefs := []meta.OwnerReference{
+		{
+			APIVersion: api.SchemeGroupVersion.String(),
+			Kind:       "Conversion",
+			Name:       "di-1",
+			UID:        types.UID("uid-1"),
+		},
+	}
+
+	patches := 0
+	scheme := runtime.NewScheme()
+	g.Expect(core.AddToScheme(scheme)).To(Succeed())
+	cl := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithRuntimeObjects(existing).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+				patches++
+				if patches == 1 {
+					stored := &core.Pod{}
+					if err := c.Get(ctx, client.ObjectKeyFromObject(obj), stored); err != nil {
+						return err
+					}
+					// Concurrent writer lands first. Keep the stored RV so
+					// Update succeeds, then surface Conflict to the caller.
+					stored.OwnerReferences = append(append([]meta.OwnerReference(nil), stored.OwnerReferences...), otherRef)
+					if err := c.Update(ctx, stored); err != nil {
+						return err
+					}
+					return k8serr.NewConflict(
+						schema.GroupResource{Group: "", Resource: "pods"},
+						stored.Name,
+						fmt.Errorf("concurrent ownerRef update"),
+					)
+				}
+				return c.Patch(ctx, obj, patch, opts...)
+			},
+		}).
+		Build()
+
+	ensurer := &Ensurer{
+		Client:            cl,
+		DestinationClient: cl,
+		localDestination:  true,
+		Log:               logging.WithName("test"),
+	}
+	pod, err := ensurer.ensurePodOwnerRefs(existing.DeepCopy(), conversionRefs)
+	g.Expect(err).ToNot(HaveOccurred())
+	g.Expect(patches).To(Equal(2))
+	g.Expect(pod.OwnerReferences).To(HaveLen(2))
+	uids := []types.UID{pod.OwnerReferences[0].UID, pod.OwnerReferences[1].UID}
+	g.Expect(uids).To(ConsistOf(types.UID("uid-other"), types.UID("uid-1")))
 }

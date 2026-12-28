@@ -13,7 +13,9 @@ import (
 	"time"
 
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
+	"github.com/kubev2v/forklift/pkg/lib/clusterprofile"
 	liberr "github.com/kubev2v/forklift/pkg/lib/error"
+	"github.com/kubev2v/forklift/pkg/lib/tlsconfig"
 	"github.com/kubev2v/forklift/pkg/settings"
 	core "k8s.io/api/core/v1"
 )
@@ -45,8 +47,13 @@ func extractServerName(address string) string {
 	return host
 }
 
-func GetTlsCertificate(url *liburl.URL, secret *core.Secret) (crt *x509.Certificate, err error) {
-	cfg, err := tlsConfig(secret)
+// GetTlsCertificate fetches the endpoint's certificate WITHOUT verifying it.
+// The caller is expected to authenticate it afterwards — by fingerprint
+// (thumbprint pinning) or with VerifyTlsCertificate. Used by the
+// /tls-certificate service and by the provider connect flows.
+// A nil profile falls back to FORKLIFT_TLS_PROFILE (Intermediate floor).
+func GetTlsCertificate(url *liburl.URL, secret *core.Secret, profile *clusterprofile.Profile) (crt *x509.Certificate, err error) {
+	cfg, err := tlsConfig(secret, profile)
 	if err != nil {
 		return
 	}
@@ -67,7 +74,9 @@ func GetTlsCertificate(url *liburl.URL, secret *core.Secret) (crt *x509.Certific
 
 	//cfg.ServerName ensures the TLS handshake checks the correct hostname is in the server’s certificate
 	cfg.ServerName = extractServerName(host)
-	// disable verification since we don't trust it yet
+	// Deliberately unverified: the whole point is to fetch the certificate
+	// before trusting it. Callers authenticate it afterwards (fingerprint
+	// pinning or VerifyTlsCertificate).
 	cfg.InsecureSkipVerify = true
 	conn, err := dialTLSWithTimeout(host, cfg, time.Duration(settings.Settings.TlsConnectionTimeout)*time.Second)
 	if err == nil && len(conn.ConnectionState().PeerCertificates) > 0 {
@@ -78,20 +87,33 @@ func GetTlsCertificate(url *liburl.URL, secret *core.Secret) (crt *x509.Certific
 	return
 }
 
-func tlsConfig(secret *core.Secret) (cfg *tls.Config, err error) {
-	cfg = &tls.Config{}
+// tlsConfig builds the base client config from the profile (nil =>
+// FORKLIFT_TLS_PROFILE, Intermediate floor) and the trust root from the
+// secret (ca.crt/cacert) or the system pool. InsecureSkipVerify is set
+// only when the secret explicitly opts in (insecureSkipVerify).
+func tlsConfig(secret *core.Secret, profile *clusterprofile.Profile) (cfg *tls.Config, err error) {
+	profile = clusterprofile.OrDefault(profile)
+	pool := (*x509.CertPool)(nil)
 	if InsecureProvider(secret) {
-		cfg.InsecureSkipVerify = true
-	} else if cacert, ok := GetCACert(secret); ok {
-		cfg.RootCAs = x509.NewCertPool()
-		if ok := cfg.RootCAs.AppendCertsFromPEM(cacert); !ok {
+		cfg, err = tlsconfig.Client(profile, nil)
+		if err == nil {
+			cfg.InsecureSkipVerify = true
+		}
+		return
+	}
+	if cacert, ok := GetCACert(secret); ok {
+		pool = x509.NewCertPool()
+		if ok := pool.AppendCertsFromPEM(cacert); !ok {
 			err = liberr.New("failed to parse the specified certificate")
+			return
 		}
 	} else {
-		if cfg.RootCAs, err = x509.SystemCertPool(); err != nil {
+		if pool, err = x509.SystemCertPool(); err != nil {
 			err = liberr.Wrap(err)
+			return
 		}
 	}
+	cfg, err = tlsconfig.Client(profile, pool)
 	return
 }
 
@@ -121,8 +143,9 @@ func NormalizeEndpointHost(s string) string {
 // cacert) or the system pool; the server name is taken from the URL and
 // verified by the handshake. The explicit insecureSkipVerify mode is not
 // affected by this function.
-func VerifyTlsCertificate(url *liburl.URL, secret *core.Secret) error {
-	cfg, err := tlsConfig(secret)
+// A nil profile falls back to FORKLIFT_TLS_PROFILE (Intermediate floor).
+func VerifyTlsCertificate(url *liburl.URL, secret *core.Secret, profile *clusterprofile.Profile) error {
+	cfg, err := tlsConfig(secret, profile)
 	if err != nil {
 		return liberr.Wrap(err)
 	}

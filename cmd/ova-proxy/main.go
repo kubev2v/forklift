@@ -1,19 +1,24 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"os"
 	"path"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/go-logr/logr"
 	"github.com/kubev2v/forklift/cmd/ova-proxy/settings"
 	"github.com/kubev2v/forklift/pkg/apis"
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
+	"github.com/kubev2v/forklift/pkg/lib/clusterprofile"
 	"github.com/kubev2v/forklift/pkg/lib/logging"
+	"github.com/kubev2v/forklift/pkg/lib/tlsconfig"
 	k8serr "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/scheme"
@@ -46,6 +51,8 @@ type ProxyServer struct {
 	Client    k8sclient.Client
 	Log       logr.Logger
 	Cache     *ProxyCache
+	// Resolved TLS profile. Nil => resolved from the environment.
+	TLSProfile *clusterprofile.Profile
 }
 
 func (r *ProxyServer) Run() (err error) {
@@ -56,7 +63,25 @@ func (r *ProxyServer) Run() (err error) {
 	router := logging.GinEngine()
 	router.Any(ProviderRoute, r.Proxy)
 	if r.TLS.Enabled {
-		err = router.RunTLS(r.address(), r.TLS.Certificate, r.TLS.Key)
+		profile := clusterprofile.OrDefault(r.TLSProfile)
+		cfg, cfgErr := tlsconfig.Server(tlsconfig.Options{
+			Profile:  profile,
+			CertFile: r.TLS.Certificate,
+			KeyFile:  r.TLS.Key,
+		})
+		if cfgErr != nil {
+			r.Log.Error(cfgErr, "failed to configure TLS")
+			return cfgErr
+		}
+		// Uploads stream a whole OVA (can be GBs) through this proxy.
+		// ReadHeaderTimeout and IdleTimeout stay hardened; the whole-body
+		// ReadTimeout and the WriteTimeout would cut long uploads and
+		// late responses — both are disabled here.
+		server := tlsconfig.NewServer(r.address(), router, cfg, tlsconfig.Timeouts{
+			ReadHeaderTimeout: 10 * time.Second,
+			IdleTimeout:       120 * time.Second,
+		})
+		err = server.ListenAndServeTLS("", "")
 		if err != nil {
 			r.Log.Error(err, "failed to start with TLS")
 			return
@@ -130,6 +155,14 @@ func (r *ProxyServer) init() (err error) {
 	if err != nil {
 		return
 	}
+	// Resolve the cluster TLS profile once (apiserver CR on OpenShift,
+	// FORKLIFT_TLS_PROFILE on vanilla Kubernetes) unless the caller
+	// already supplied one explicitly. Never fails: falls back to the
+	// Intermediate profile.
+	if r.TLSProfile == nil {
+		r.TLSProfile = clusterprofile.ResolveWithClient(context.Background(), r.Client)
+	}
+	r.Log.Info("resolved TLS profile", "profile", r.TLSProfile.String())
 	return
 }
 
@@ -168,7 +201,7 @@ func main() {
 	proxy := ProxyServer{
 		Cache: NewProxyCache(Settings.Cache.TTL),
 	}
-	if Settings.TLS.Key != "" {
+	if Settings.TLS.Key != "" || tlsconfig.ConventionServingCertPresent() || os.Getenv(tlsconfig.DevSelfSignedEnv) == "true" {
 		proxy.TLS.Enabled = true
 		proxy.TLS.Certificate = Settings.TLS.Certificate
 		proxy.TLS.Key = Settings.TLS.Key

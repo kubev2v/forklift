@@ -8,6 +8,7 @@ import (
 	api "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
 	model "github.com/kubev2v/forklift/pkg/controller/provider/model/ocp"
 	"github.com/kubev2v/forklift/pkg/controller/provider/web/base"
+	k8serr "k8s.io/apimachinery/pkg/api/errors"
 )
 
 // Routes.
@@ -50,7 +51,9 @@ func (h NadHandler) List(ctx *gin.Context) {
 			err,
 			"url",
 			ctx.Request.URL)
-		ctx.Status(http.StatusInternalServerError)
+		status := listStatus(err)
+		ctx.Status(status)
+		base.SetForkliftError(ctx, err)
 		return
 	}
 
@@ -80,7 +83,9 @@ func (h NadHandler) Get(ctx *gin.Context) {
 			err,
 			"url",
 			ctx.Request.URL)
-		ctx.Status(http.StatusInternalServerError)
+		status := listStatus(err)
+		ctx.Status(status)
+		base.SetForkliftError(ctx, err)
 		return
 	}
 	for _, m := range nads {
@@ -126,4 +131,16 @@ func (r *NetworkAttachmentDefinition) Content(detail int) interface{} {
 	}
 
 	return r
+}
+
+// listStatus maps k8s errors to HTTP status so Forbidden is not reported as 500.
+func listStatus(err error) int {
+	switch {
+	case k8serr.IsForbidden(err):
+		return http.StatusForbidden
+	case k8serr.IsUnauthorized(err):
+		return http.StatusUnauthorized
+	default:
+		return http.StatusInternalServerError
+	}
 }

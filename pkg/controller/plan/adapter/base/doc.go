@@ -296,6 +296,8 @@ type Validator interface {
 	SharedDisks(vmRef ref.Ref, client client.Client) (ok bool, msg string, category string, err error)
 	// Validate excludeDisks. Returns msg and category; providers that do not support disk exclusion should no-op (ok=true).
 	ExcludedDisks(vmRef ref.Ref) (ok bool, msg string, category string, err error)
+	// Validate that VM disks can be exported for transfer (OCP cold). Other providers no-op (ok=true).
+	ExportableVolumes(vmRef ref.Ref) (ok bool, msg string, category string, err error)
 	// Validate that the vm has the change tracking enabled
 	ChangeTrackingEnabled(vmRef ref.Ref) (bool, error)
 	// Validate that VM has no pre-existing snapshots for warm migration

@@ -39,7 +39,10 @@ type ApplianceContext struct {
 	VCenter         *govmomi.Client
 	Log             logging.LevelLogger
 	// NbdSsl requires mutual TLS on nbdkit exports (provider copyApplianceNbdSsl).
-	NbdSsl        bool
+	NbdSsl bool
+	// TLSProfile is the clamped appliance-serveable profile (intermediate|modern),
+	// resolved from the apiserver CR with clusterprofile.ApplianceValue.
+	TLSProfile    string
 	finder        *find.Finder
 	folder        *object.Folder
 	templateMoRef string
@@ -57,7 +60,10 @@ func GetDatacenter(provider *api.Provider) (string, error) {
 // NewApplianceContext connects to the source vCenter and resolves the
 // provider's datacenter and the appliance's inventory folder. The caller owns the returned
 // context and must Close it.
-func NewApplianceContext(ctx context.Context, appliance *api.CopyAppliance, templateMoRef string, provider *api.Provider, secret, applianceSecret *core.Secret, log logging.LevelLogger) (ac *ApplianceContext, err error) {
+func NewApplianceContext(ctx context.Context, appliance *api.CopyAppliance, templateMoRef string, provider *api.Provider, secret, applianceSecret *core.Secret, log logging.LevelLogger, tlsProfile string) (ac *ApplianceContext, err error) {
+	if tlsProfile == "" {
+		tlsProfile = "intermediate"
+	}
 	name, err := GetDatacenter(provider)
 	if err != nil {
 		return
@@ -69,6 +75,7 @@ func NewApplianceContext(ctx context.Context, appliance *api.CopyAppliance, temp
 		ApplianceSecret: applianceSecret,
 		Log:             log,
 		NbdSsl:          provider.CopyApplianceNbdSsl(),
+		TLSProfile:      tlsProfile,
 	}
 	ac.VCenter, err = libvsphere.ConnectProvider(
 		ctx,

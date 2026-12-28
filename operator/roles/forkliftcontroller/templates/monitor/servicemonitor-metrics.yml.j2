@@ -12,6 +12,18 @@ spec:
   endpoints:
     - interval: {{ metric_interval }}
       port: {{ metric_port_name }}
+      scheme: https
+      tlsConfig:
+        # The serving certificate is for the metrics Service FQDN, while
+        # Prometheus endpoints dial pod IPs — pin the expected name.
+        serverName: {{ metric_service_name }}.{{ app_namespace }}.svc.cluster.local
+        ca:
+          # service-ca: the serving-cert secret has no CA; use the
+          # service-ca bundle injected into the bundle ConfigMap.
+          # (This template renders on OpenShift only.)
+          configMap:
+            name: {{ service_ca_configmap_name }}
+            key: service-ca.crt
   namespaceSelector:
     matchNames:
       - {{ app_namespace }}

@@ -8,6 +8,9 @@ import (
 	"fmt"
 	"net/http"
 	"time"
+
+	"github.com/kubev2v/forklift/pkg/lib/clusterprofile"
+	"github.com/kubev2v/forklift/pkg/lib/tlsconfig"
 )
 
 // ServerName is the logical name the announce server's certificate is issued
@@ -38,18 +41,22 @@ func NewClient(ca, certificate, key []byte) (*Client, error) {
 		return nil, fmt.Errorf("the CA bundle contained no valid certificates")
 	}
 
+	// Dial with the environment/default profile (Intermediate floor).
+	// The appliance serves the clamped profile shipped in
+	// orchestrator.env; its floor is never below this.
+	tlsCfg, err := tlsconfig.Client(clusterprofile.FromEnv(), pool)
+	if err != nil {
+		return nil, err
+	}
+	tlsCfg.Certificates = []tls.Certificate{pair}
+	// The server is reached by address but named ServerName; see the constant.
+	tlsCfg.ServerName = ServerName
+
 	return &Client{
 		http: &http.Client{
 			Timeout: clientTimeout,
 			Transport: &http.Transport{
-				TLSClientConfig: &tls.Config{
-					MinVersion:   tls.VersionTLS12,
-					RootCAs:      pool,
-					Certificates: []tls.Certificate{pair},
-					// The server is reached by address but named
-					// ServerName; see the constant.
-					ServerName: ServerName,
-				},
+				TLSClientConfig: tlsCfg,
 			},
 		},
 	}, nil

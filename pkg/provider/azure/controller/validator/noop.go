@@ -56,6 +56,11 @@ func (r *Validator) ExcludedDisks(vmRef ref.Ref) (ok bool, msg string, category 
 	return
 }
 
+func (r *Validator) ExportableVolumes(_ ref.Ref) (ok bool, msg string, category string, err error) {
+	ok = true
+	return
+}
+
 func (r *Validator) StaticIPs(vmRef ref.Ref) (bool, error) {
 	return true, nil
 }

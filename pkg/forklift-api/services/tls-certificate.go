@@ -6,18 +6,19 @@ import (
 	"net/http"
 	"net/url"
 
+	"github.com/kubev2v/forklift/pkg/lib/clusterprofile"
 	"github.com/kubev2v/forklift/pkg/lib/util"
 	core "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-func serveTlsCertificate(resp http.ResponseWriter, req *http.Request, client client.Client) {
+func serveTlsCertificate(resp http.ResponseWriter, req *http.Request, client client.Client, profile *clusterprofile.Profile) {
 	if url, err := url.Parse(req.URL.Query().Get("URL")); err == nil {
 		log.Info("received a request to retrieve certificate", "URL", url)
 		secret := &core.Secret{
 			Data: map[string][]byte{"insecureSkipVerify": []byte("true")},
 		}
-		if cacert, err := util.GetTlsCertificate(url, secret); err == nil {
+		if cacert, err := util.GetTlsCertificate(url, secret, profile); err == nil {
 			encoded := pem.EncodeToMemory(&pem.Block{
 				Type:  "CERTIFICATE",
 				Bytes: cacert.Raw,

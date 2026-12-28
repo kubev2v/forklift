@@ -1,0 +1,38 @@
+{{- define "volumes" }}
+      volumes:
+{{- range $i, $disk := .Disks }}
+        - name: {{ $disk.Name | toJson }}
+{{- if $.DataVolumes }}
+          dataVolume:
+            name: {{ (index $.DataVolumes $i).Name | toJson }}
+{{- else }}
+          persistentVolumeClaim:
+            claimName: {{ $disk.PVCName | toJson }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- define "dataVolumeTemplates" }}
+{{- if .DataVolumes }}
+  dataVolumeTemplates:
+{{- range .DataVolumes }}
+    - metadata:
+        name: {{ .Name | toJson }}
+      spec:
+{{- $dv := . }}
+{{- with .SourcePVC }}
+        source:
+          pvc:
+            name: {{ . | toJson }}
+            namespace: {{ $dv.SourceNamespace | toJson }}
+{{- end }}
+        storage:
+{{- with .StorageClass }}
+          storageClassName: {{ . | toJson }}
+{{- end }}
+          resources:
+            requests:
+              storage: {{ .SizeGiB }}Gi
+{{- end }}
+{{- end }}
+{{- end }}

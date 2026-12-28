@@ -1,0 +1,104 @@
+apiVersion: kubevirt.io/v1
+kind: VirtualMachine
+metadata:
+  annotations:
+    source: vsphere
+  labels:
+    team: virt
+  name: imported-template
+  namespace: target-ns
+spec:
+  dataVolumeTemplates:
+  - metadata:
+      name: ${NAME}-vol-0
+    spec:
+      source:
+        pvc:
+          name: pvc-vol-0
+          namespace: target-ns
+      storage:
+        resources:
+          requests:
+            storage: 50Gi
+  - metadata:
+      name: ${NAME}-vol-1
+    spec:
+      source:
+        pvc:
+          name: pvc-vol-1
+          namespace: target-ns
+      storage:
+        resources:
+          requests:
+            storage: 100Gi
+  runStrategy: Halted
+  template:
+    metadata:
+      labels:
+        app: imported-template
+        env: prod
+    spec:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions:
+              - key: kubernetes.io/arch
+                operator: In
+                values:
+                - amd64
+      domain:
+        cpu:
+          cores: 2
+          sockets: 2
+        devices:
+          disks:
+          - bootOrder: 1
+            disk:
+              bus: virtio
+            name: vol-0
+          - disk:
+              bus: sata
+            name: vol-1
+          inputs:
+          - bus: virtio
+            name: tablet
+            type: tablet
+          interfaces:
+          - macAddress: 00:50:56:aa:bb:cc
+            masquerade: {}
+            model: virtio
+            name: net-0
+          - bridge: {}
+            macAddress: 00:50:56:dd:ee:ff
+            model: e1000e
+            name: net-1
+          tpm:
+            persistent: true
+        features:
+          acpi: {}
+          smm:
+            enabled: true
+        firmware:
+          bootloader:
+            efi:
+              secureBoot: true
+        memory:
+          guest: 8Gi
+        resources: {}
+      networks:
+      - name: net-0
+        pod: {}
+      - multus:
+          networkName: my-nad
+        name: net-1
+      nodeSelector:
+        disktype: ssd
+      volumes:
+      - dataVolume:
+          name: ${NAME}-vol-0
+        name: vol-0
+      - dataVolume:
+          name: ${NAME}-vol-1
+        name: vol-1
+status: {}

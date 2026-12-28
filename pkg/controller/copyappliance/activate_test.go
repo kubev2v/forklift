@@ -36,6 +36,7 @@ var _ = Describe("Service activation over SSH", func() {
 		ac := sshContext(t, private, server.addr)
 		ac.Appliance.Spec.AttachDisks = nil
 		ac.NbdSsl = true
+		ac.TLSProfile = "intermediate"
 		guest := filepath.Join(t.TempDir(), "nbd")
 		const start = "systemctl restart " + orchestratorUnit
 		var active string
@@ -50,13 +51,14 @@ var _ = Describe("Service activation over SSH", func() {
 				return err
 			case strings.Contains(command, "-check-config="):
 				args := strings.Fields(command)
-				ip := strings.TrimPrefix(args[len(args)-3], "-check-config=")
-				ca := strings.TrimPrefix(args[len(args)-2], "-ca-sha256=")
-				encrypted, err := strconv.ParseBool(strings.TrimPrefix(args[len(args)-1], "-tls="))
+				ip := strings.TrimPrefix(args[len(args)-4], "-check-config=")
+				ca := strings.TrimPrefix(args[len(args)-3], "-ca-sha256=")
+				encrypted, err := strconv.ParseBool(strings.TrimPrefix(args[len(args)-2], "-tls="))
 				if err != nil {
 					return err
 				}
-				dir, err := credentials.Installed(guest, ca, ip, encrypted)
+				tlsProfile := strings.TrimPrefix(args[len(args)-1], "-tls-profile=")
+				dir, err := credentials.Installed(guest, ca, ip, encrypted, tlsProfile)
 				if err != nil {
 					return checkStatus(credentials.Invalid)
 				}
@@ -117,5 +119,37 @@ var _ = Describe("Service activation over SSH", func() {
 		ac.NbdSsl = false
 		Expect(activate()).To(BeTrue())
 		Expect(string(read("orchestrator.env"))).To(ContainSubstring("NBD_TLS=false\n"))
+		// A cluster profile change to TLS 1.3-only re-triggers
+		// (re)configuration and propagates as clamped "modern".
+		ac.TLSProfile = "modern"
+		Expect(activate()).To(BeTrue())
+		Expect(string(read("orchestrator.env"))).To(ContainSubstring("FORKLIFT_TLS_PROFILE=modern\n"))
+	})
+
+	It("fails clearly against an appliance whose nbd-orchestrator predates -tls-profile", func() {
+		t := GinkgoTB()
+		private, public := testKeyPair(t)
+		server := startSSHServer(t, public)
+		ac := sshContext(t, private, server.addr)
+		ac.Appliance.Spec.AttachDisks = nil
+		ac.NbdSsl = true
+		ac.TLSProfile = "modern"
+		server.exec = func(command string, _ []byte) error {
+			if strings.Contains(command, "-tls-profile=") {
+				// The Go flag package exits 2 on an undefined flag.
+				return checkStatus(2)
+			}
+			return fmt.Errorf("unexpected command: %s", command)
+		}
+		orch := Orchestrator{context: ac, ssh: loginAt(t, private, server.addr)}
+		defer func() { _ = orch.Close() }()
+		done, err := orch.EnsureStarted()
+		Expect(err).To(HaveOccurred())
+		Expect(done).To(BeFalse())
+		Expect(err.Error()).To(ContainSubstring("does not support -tls-profile"))
+		// It must not try to reconfigure: an old binary cannot learn the flag.
+		for _, command := range server.Ran() {
+			Expect(command).NotTo(ContainSubstring(applianceCertsDir))
+		}
 	})
 })

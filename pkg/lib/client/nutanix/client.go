@@ -20,9 +20,11 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/kubev2v/forklift/pkg/controller/base"
+	"github.com/kubev2v/forklift/pkg/lib/clusterprofile"
 	liberr "github.com/kubev2v/forklift/pkg/lib/error"
 	libweb "github.com/kubev2v/forklift/pkg/lib/inventory/web"
 	"github.com/kubev2v/forklift/pkg/lib/logging"
+	"github.com/kubev2v/forklift/pkg/lib/tlsconfig"
 	"github.com/kubev2v/forklift/pkg/lib/util"
 	core "k8s.io/api/core/v1"
 )
@@ -76,11 +78,14 @@ func (r *Client) Connect() (status int, err error) {
 		r.Log = logging.WithName("client|nutanix")
 	}
 
+	// Dial with the environment/default profile (Intermediate floor):
+	// the provider runs out-of-cluster; FORKLIFT_TLS_PROFILE applies.
+	legacyProfile := clusterprofile.FromEnv()
 	var tlsClientConfig *tls.Config
 	if base.GetInsecureSkipVerifyFlag(r.Secret) {
-		tlsClientConfig = &tls.Config{
-			InsecureSkipVerify: true,
-			MinVersion:         tls.VersionTLS12,
+		tlsClientConfig, err = tlsconfig.Client(legacyProfile, nil)
+		if err == nil {
+			tlsClientConfig.InsecureSkipVerify = true
 		}
 	} else if cacert, found := util.GetCACert(r.Secret); found {
 		roots := x509.NewCertPool()
@@ -89,15 +94,13 @@ func (r *Client) Connect() (status int, err error) {
 			err = liberr.New("failed to parse CA certificate")
 			return http.StatusBadRequest, err
 		}
-		tlsClientConfig = &tls.Config{
-			RootCAs:    roots,
-			MinVersion: tls.VersionTLS12,
-		}
+		tlsClientConfig, err = tlsconfig.Client(legacyProfile, roots)
 	} else {
-		tlsClientConfig = &tls.Config{
-			InsecureSkipVerify: false,
-			MinVersion:         tls.VersionTLS12,
-		}
+		tlsClientConfig, err = tlsconfig.Client(legacyProfile, nil)
+	}
+	if err != nil {
+		err = liberr.Wrap(err, "failed to build the TLS client configuration")
+		return http.StatusInternalServerError, err
 	}
 
 	r.URL = strings.TrimRight(r.URL, "/")

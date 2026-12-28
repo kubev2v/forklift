@@ -6428,9 +6428,11 @@ spec:
                 format: int32
                 minimum: 1
                 type: integer
-              controller_snapshot_removal_timeout_minuts:
+              controller_snapshot_removal_timeout_minutes:
                 default: 120
-                description: Snapshot removal timeout in minutes.
+                description: |-
+                  Snapshot removal timeout in minutes.
+                  Controller env default remains 120 when unset.
                 format: int32
                 minimum: 1
                 type: integer
@@ -6470,13 +6472,6 @@ spec:
                 format: int32
                 minimum: 1
                 type: integer
-              controller_vsphere_incremental_backup:
-                default: "true"
-                description: Use vSphere incremental backup.
-                enum:
-                - "true"
-                - "false"
-                type: string
               controller_vsphere_tag_fetch_concurrency:
                 description: vSphere tag fetch concurrency. Defaults to 10 when unset.
                 format: int32
@@ -11969,13 +11964,15 @@ spec:
                 type: object
                 x-kubernetes-map-type: atomic
               type:
-                description: Migration type. e.g. "cold", "warm", "live", "conversion".
-                  Supersedes the `warm` boolean if set.
+                description: |-
+                  Migration type: "cold", "warm", "live", "conversion" or "template".
+                  Supersedes the `warm` boolean when set. `template` rejects `warm: true`.
                 enum:
                 - cold
                 - warm
                 - live
                 - conversion
+                - template
                 type: string
               useCompatibilityMode:
                 default: true
@@ -14092,6 +14089,14 @@ metadata:
   name: forklift-api-role
 rules:
 - apiGroups:
+  - config.openshift.io
+  resources:
+  - apiservers
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
   - forklift.konveyor.io
   resources:
   - plans
@@ -14157,6 +14162,14 @@ rules:
   - networks
   verbs:
   - get
+- apiGroups:
+  - config.openshift.io
+  resources:
+  - apiservers
+  verbs:
+  - get
+  - list
+  - watch
 - apiGroups:
   - ""
   resources:
@@ -14263,6 +14276,19 @@ rules:
   - patch
   - delete
   - deletecollection
+- apiGroups:
+  - template.kubevirt.io
+  resources:
+  - virtualmachinetemplates
+  - virtualmachinetemplates/finalizers
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
 - apiGroups:
   - kubevirt.io
   resources:
@@ -14601,6 +14627,19 @@ rules:
   - update
   - patch
   - delete
+- apiGroups:
+  - template.kubevirt.io
+  resources:
+  - virtualmachinetemplates
+  - virtualmachinetemplates/finalizers
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -14755,8 +14794,11 @@ rules:
   resources:
   - clusterversions
   - proxies
+  - apiservers
   verbs:
   - get
+  - list
+  - watch
 - apiGroups:
   - oauth.openshift.io
   resources:
@@ -15597,7 +15639,7 @@ spec:
         - urn:alm:descriptor:com.tectonic.ui:hidden
       - description: Snapshot removal timeout in minutes (default 120)
         displayName: Snapshot Removal Timeout
-        path: controller_snapshot_removal_timeout_minuts
+        path: controller_snapshot_removal_timeout_minutes
         x-descriptors:
         - urn:alm:descriptor:com.tectonic.ui:hidden
       - description: Snapshot status check rate in seconds (default 10)
@@ -15623,11 +15665,6 @@ spec:
       - description: TLS connection timeout seconds (default 5)
         displayName: TLS Connection Timeout
         path: controller_tls_connection_timeout_sec
-        x-descriptors:
-        - urn:alm:descriptor:com.tectonic.ui:hidden
-      - description: Use vSphere incremental backup (default true)
-        displayName: vSphere Incremental Backup
-        path: controller_vsphere_incremental_backup
         x-descriptors:
         - urn:alm:descriptor:com.tectonic.ui:hidden
       - description: Enable oVirt warm migration (default true)

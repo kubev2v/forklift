@@ -10,7 +10,7 @@ This document details migration types, guest conversion, and storage features su
 
 ## Migration Types
 
-Forklift supports four migration types, specified via `spec.type` in the Plan CR:
+Forklift supports the following migration types, specified via `spec.type` in the Plan CR:
 
 | Type | Description |
 |------|-------------|
@@ -18,6 +18,7 @@ Forklift supports four migration types, specified via `spec.type` in the Plan CR
 | `warm` | Initial disk copy while VM runs, brief downtime for final sync. |
 | `live` | Minimal downtime migration using KubeVirt live migration. |
 | `conversion` | Only perform guest OS conversion without disk transfer. |
+| `template` | Import a VMware template as a VMTemplate CR (CNV 5.0) instead of as a VM. See `pkg/provider/vmwaretemplate/README.md`. |
 
 ### Support Matrix
 
@@ -27,6 +28,9 @@ Forklift supports four migration types, specified via `spec.type` in the Plan CR
 | `warm` | Yes | Yes* | No | No | No | No | No | No |
 | `live` | No | No | No | Yes** | No | No | No | No |
 | `conversion` | Yes | No | No | No | No | No | No | No |
+| `template` | Yes† | No | No | No | No | No | No | No |
+
+†`template` requires selection of vSphere templates only (regular VMs are rejected), and vSphere forbids combining it with `warm: true`.
 
 *oVirt warm migration requires feature gate `FEATURE_OVIRT_WARM_MIGRATION`
 **OpenShift live migration requires feature gate `FEATURE_OCP_LIVE_MIGRATION`
@@ -42,7 +46,6 @@ Warm migration uses incremental snapshots to minimize cutover downtime:
 **vSphere Requirements:**
 - Changed Block Tracking (CBT) enabled on VMs
 - vSphere 6.5+ for incremental backup support
-- Feature gate: `FEATURE_VSPHERE_INCREMENTAL_BACKUP` (enabled by default)
 - VDDK image must be configured
 
 **oVirt Requirements:**

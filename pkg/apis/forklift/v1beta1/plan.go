@@ -40,6 +40,7 @@ const (
 	MigrationWarm           MigrationType = "warm"
 	MigrationLive           MigrationType = "live"
 	MigrationOnlyConversion MigrationType = "conversion"
+	MigrationTemplate       MigrationType = "template"
 )
 
 const (
@@ -388,9 +389,10 @@ type PlanSpec struct {
 	// - false: Use high-performance VirtIO devices (requires VirtIO drivers already installed in source VM)
 	// +kubebuilder:default:=true
 	UseCompatibilityMode bool `json:"useCompatibilityMode,omitempty"`
-	// Migration type. e.g. "cold", "warm", "live", "conversion". Supersedes the `warm` boolean if set.
+	// Migration type: "cold", "warm", "live", "conversion" or "template".
+	// Supersedes the `warm` boolean when set. `template` rejects `warm: true`.
 	// +optional
-	// +kubebuilder:validation:Enum=cold;warm;live;conversion
+	// +kubebuilder:validation:Enum=cold;warm;live;conversion;template
 	Type MigrationType `json:"type,omitempty"`
 	// TargetPowerState specifies the desired power state of the target VM after migration.
 	// - "on": Target VM will be powered on after migration
