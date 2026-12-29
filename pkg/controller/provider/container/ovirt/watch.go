@@ -621,3 +621,91 @@ func (r *DiskProfileHandler) validate(profile *model.DiskProfile) {
 		return
 	}
 }
+
+// Watch for StorageDomain changes and validate VMs as needed.
+type StorageDomainHandler struct {
+	libmodel.StockEventHandler
+	// DB.
+	DB libmodel.DB
+	// Logger.
+	log logging.LevelLogger
+}
+
+// Storage domain updated.
+// Analyze all referencing VMs so concerns like inactive domains refresh.
+func (r *StorageDomainHandler) Updated(event libmodel.Event) {
+	sd, cast := event.Model.(*model.StorageDomain)
+	if cast {
+		r.validate(sd)
+	}
+}
+
+// Report errors.
+func (r *StorageDomainHandler) Error(err error) {
+	r.log.Error(liberr.Wrap(err), err.Error())
+}
+
+// Analyze all of the VMs with disks referencing the storage domain.
+func (r *StorageDomainHandler) validate(sd *model.StorageDomain) {
+	tx, err := r.DB.Begin()
+	if err != nil {
+		r.log.Error(err, "begin tx failed.")
+		return
+	}
+	defer func() {
+		_ = tx.End()
+	}()
+	affectedDisks := map[string]bool{}
+	itr, err := tx.Find(
+		&model.Disk{},
+		model.ListOptions{
+			Detail: model.MaxDetail,
+		})
+	if err != nil {
+		r.log.Error(err, "list Disk failed.")
+		return
+	}
+	for {
+		disk := &model.Disk{}
+		hasNext := itr.NextWith(disk)
+		if hasNext {
+			if disk.StorageDomain == sd.ID {
+				affectedDisks[disk.ID] = true
+			}
+		} else {
+			break
+		}
+	}
+	itr, err = tx.Find(
+		&model.VM{},
+		model.ListOptions{
+			Detail: model.MaxDetail,
+		})
+	if err != nil {
+		r.log.Error(err, "list VM failed.")
+		return
+	}
+	for {
+		vm := &model.VM{}
+		hasNext := itr.NextWith(vm)
+		if !hasNext {
+			break
+		}
+		for _, da := range vm.DiskAttachments {
+			if _, affected := affectedDisks[da.Disk]; !affected {
+				continue
+			}
+			vm.RevisionValidated = 0
+			err = tx.Update(vm)
+			if err != nil {
+				r.log.Error(err, "VM (update) failed.")
+				return
+			}
+		}
+	}
+	err = tx.Commit()
+	if err != nil {
+		r.log.Error(err, "Tx commit failed.")
+		return
+	}
+}

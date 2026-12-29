@@ -416,6 +416,18 @@ func (r *Collector) beginWatch() (err error) {
 	} else {
 		return
 	}
+	// StorageDomain
+	w, err = r.db.Watch(
+		&model.StorageDomain{},
+		&StorageDomainHandler{
+			DB:  r.db,
+			log: r.log,
+		})
+	if err == nil {
+		r.watches = append(r.watches, w)
+	} else {
+		return
+	}
 
 	return
 }
