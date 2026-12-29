@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1"
 	planapi "github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/plan"
@@ -37,9 +38,31 @@ const (
 	removeSnapshotTaskName = "vim.vm.Snapshot.remove"
 )
 
+// snapshotQueryTimeout bounds the snapshot queries so a stalled
+// vCenter cannot block the bounded final removal wait.
+// A var so tests can force the deadline.
+var snapshotQueryTimeout = time.Minute
+
 var ErrTaskNotFound = errors.New("not found")
 var ErrTaskNotFoundPropSet = errors.New("not found property set")
 var ErrTaskValueNotFound = errors.New("no task value found for task")
+
+// errNoSnapshotId means the precopy has no snapshot id and the removal
+// cannot be confirmed. The bounded wait in the plan controller decides.
+var errNoSnapshotId = errors.New("no snapshot id recorded for the precopy; snapshot removal cannot be confirmed")
+
+// RemoveSnapshotErrored is returned when the removal task ended with an
+// error. The snapshot tree decides if the wait can end.
+type RemoveSnapshotErrored struct {
+	// Removal task id.
+	TaskId string
+	// Task error message.
+	Message string
+}
+
+func (e *RemoveSnapshotErrored) Error() string {
+	return fmt.Sprintf("snapshot removal task %s ended in error: %s", e.TaskId, e.Message)
+}
 
 // errWarmSnapshotNotReady means vCenter does not yet expose this create's precopy.
 // Soft-retry in CheckSnapshotReady. Other errors are propagated.
@@ -78,7 +101,7 @@ func (r *Client) CreateSnapshot(vmRef ref.Ref, hostsFunc util.HostsFunc) (snapsh
 // Check if there's already a running CreateSnapshot task on the VM to prevent duplicates
 func (r *Client) findRunningSnapshotTask(vmRef ref.Ref, vm *object.VirtualMachine, hosts util.HostsFunc, snapshotTaskName string) string {
 	// Get the ESXi client
-	client, err := r.getClientFromVmRef(vmRef, hosts)
+	client, err := r.getClientFromVmRef(context.TODO(), vmRef, hosts)
 	if err != nil {
 		return ""
 	}
@@ -303,7 +326,7 @@ func (r *Client) PreTransferActions(vmRef ref.Ref) (ready bool, err error) {
 func (r *Client) GetSnapshotDeltas(vmRef ref.Ref, snapshotId string, hosts util.HostsFunc) (changeIdMapping map[string]string, err error) {
 	// Read deltas via the provider URL client so a stored vCenter MoRef resolves.
 	// snapshotIDOnClient also covers in-flight plans that still hold an ESXi MoRef.
-	vm, err := r.getProviderVM(vmRef)
+	vm, err := r.getProviderVM(context.TODO(), vmRef)
 	if err != nil {
 		return
 	}
@@ -348,38 +371,165 @@ func (r *Client) GetSnapshotDeltas(vmRef ref.Ref, snapshotId string, hosts util.
 	return
 }
 
-// Check if a snapshot is removed
+// Check if a snapshot is removed. Unless the removal task reports
+// success the snapshot tree decides. Snapshots from other tools do
+// not block the wait.
 func (r *Client) CheckSnapshotRemove(vmRef ref.Ref, precopy planapi.Precopy, hosts util.HostsFunc) (bool, error) {
 	r.Log.Info("Check Snapshot Remove", "vmRef", vmRef, "precopy", precopy)
 
-	taskInfo, err := r.getTaskById(vmRef, precopy.RemoveTaskId, hosts)
-	if err == nil {
-		return r.checkTaskStatus(taskInfo)
+	// Bound the remote calls so a stalled endpoint cannot block the
+	// bounded final removal wait.
+	ctx, cancel := context.WithTimeout(context.TODO(), snapshotQueryTimeout)
+	defer cancel()
+
+	var taskErr *RemoveSnapshotErrored
+	if strings.TrimSpace(precopy.RemoveTaskId) == "" {
+		// No removal task recorded. The snapshot tree decides.
+		r.Log.Info("Snapshot removal task id not recorded, checking the snapshot tree", "vmRef", vmRef)
+	} else {
+		taskInfo, err := r.getTaskById(ctx, vmRef, precopy.RemoveTaskId, hosts)
+		if err == nil {
+			switch taskInfo.State {
+			case types.TaskInfoStateSuccess:
+				r.Log.Info("Snapshot removal task succeeded",
+					"vmRef", vmRef, "taskId", precopy.RemoveTaskId)
+				return true, nil
+			case types.TaskInfoStateError:
+				// The task failed. The tree decides if the wait can end.
+				taskErr = &RemoveSnapshotErrored{
+					TaskId:  precopy.RemoveTaskId,
+					Message: taskInfo.Error.LocalizedMessage,
+				}
+				r.Log.Info("Snapshot removal task errored, checking the snapshot tree",
+					"vmRef", vmRef, "taskId", precopy.RemoveTaskId, "taskError", taskErr.Message)
+			default:
+				// Queued or running. A healthy consolidation can take a long time.
+				r.Log.Info("Snapshot removal task still running",
+					"vmRef", vmRef, "taskId", precopy.RemoveTaskId, "taskState", taskInfo.State)
+				return false, nil
+			}
+		} else {
+			notFound := errors.Is(err, ErrTaskNotFound) ||
+				errors.Is(err, ErrTaskNotFoundPropSet) ||
+				errors.Is(err, ErrTaskValueNotFound) ||
+				fault.Is(err, &types.ManagedObjectNotFound{}) ||
+				fault.Is(err, &types.InvalidArgument{})
+			if !notFound {
+				// The query timed out. Retry instead of failing the wait.
+				if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+					r.Log.Info("Snapshot removal check timed out, will retry",
+						"vmRef", vmRef, "taskId", precopy.RemoveTaskId, "error", err)
+					return false, nil
+				}
+				return false, liberr.Wrap(err)
+			}
+			// The task record is gone or cannot be resolved. The tree decides.
+			r.Log.V(2).Info("Snapshot removal task not found, checking the snapshot tree",
+				"vmRef", vmRef, "taskId", precopy.RemoveTaskId, "error", err)
+		}
 	}
 
-	notFound := errors.Is(err, ErrTaskNotFound) || errors.Is(err, ErrTaskNotFoundPropSet) || errors.Is(err, ErrTaskValueNotFound)
-	alreadyDeleted := fault.Is(err, &types.ManagedObjectNotFound{})
-	if !notFound && !alreadyDeleted {
-		return false, liberr.Wrap(err)
+	// Ask vCenter directly for the snapshot tree and the consolidation state.
+	ready, queryErr := r.snapshotRemoved(ctx, vmRef, precopy.Snapshot)
+	if queryErr == nil {
+		if taskErr != nil {
+			// Report the task error. Readiness comes from the tree.
+			return ready, taskErr
+		}
+		return ready, nil
+	}
+	if errors.Is(queryErr, errNoSnapshotId) {
+		// Cannot confirm. Do not fall back to the inventory check.
+		if taskErr != nil {
+			return false, taskErr
+		}
+		return false, queryErr
 	}
 
-	// If the task is done and gone, make sure the snapshot itself is gone
-	r.Log.Info("Snapshot removal task not found, checking for existing snapshot", "vmRef", vmRef, "precopy", precopy)
+	// Fall back to the cached inventory. An unconfirmed snapshot stays
+	// retryable, the caller waits and tries again.
+	r.Log.Info("Direct snapshot query failed, falling back to cached inventory",
+		"vmRef", vmRef, "error", queryErr)
 	vm := &model.VM{}
 	if err := r.Source.Inventory.Find(vm, vmRef); err != nil {
 		return false, liberr.Wrap(err)
 	}
-	if vm.Snapshot.ID == "" {
-		return true, nil
+	r.Log.Info("Snapshot removal cached-inventory check",
+		"vmRef", vmRef, "snapshot", vm.Snapshot.ID, "consolidationNeeded", vm.ConsolidationNeeded)
+	ready = vm.Snapshot.ID == "" && !vm.ConsolidationNeeded
+	if taskErr != nil {
+		// Report the task error alongside the fallback verdict.
+		return ready, taskErr
+	}
+	return ready, nil
+}
+
+// snapshotRemoved queries vCenter for the snapshot tree and consolidation
+// state. Ready when the precopy snapshot is gone and no consolidation is
+// pending. An empty snapshot id is an error.
+func (r *Client) snapshotRemoved(ctx context.Context, vmRef ref.Ref, snapshotId string) (ready bool, err error) {
+	if strings.TrimSpace(snapshotId) == "" {
+		return false, errNoSnapshotId
+	}
+	vm, err := r.getProviderVM(ctx, vmRef)
+	if err != nil {
+		return false, err
+	}
+	var props mo.VirtualMachine
+	err = vm.Properties(
+		ctx,
+		vm.Reference(),
+		[]string{"snapshot", "runtime.consolidationNeeded"},
+		&props)
+	if err != nil {
+		return false, liberr.Wrap(err, "vm", vmRef.String())
 	}
 
-	return false, nil
+	nodes := snapshotTreeNodes(props.Snapshot)
+	consolidationNeeded := props.Runtime.ConsolidationNeeded != nil && *props.Runtime.ConsolidationNeeded
+	r.Log.Info("Snapshot removal direct query",
+		"vmRef", vmRef,
+		"snapshot", snapshotId,
+		"snapshotTree", nodes,
+		"consolidationNeeded", consolidationNeeded)
+
+	for _, node := range nodes {
+		// Match the stored MoRef. Also match the precopy name so a plan
+		// holding a host-local MoRef is still recognized.
+		if node.id == snapshotId || node.name == snapshotName {
+			// The precopy snapshot is still present.
+			return false, nil
+		}
+	}
+	// Only foreign snapshots remain.
+	return !consolidationNeeded, nil
+}
+
+type snapshotTreeNode struct {
+	id   string
+	name string
+}
+
+// snapshotTreeNodes collects the MoRefs and names of all snapshots in the
+// snapshot tree.
+func snapshotTreeNodes(info *types.VirtualMachineSnapshotInfo) (nodes []snapshotTreeNode) {
+	var walk func(tree []types.VirtualMachineSnapshotTree)
+	walk = func(tree []types.VirtualMachineSnapshotTree) {
+		for _, node := range tree {
+			nodes = append(nodes, snapshotTreeNode{id: node.Snapshot.Value, name: node.Name})
+			walk(node.ChildSnapshotList)
+		}
+	}
+	if info != nil {
+		walk(info.RootSnapshotList)
+	}
+	return
 }
 
 // Check if a snapshot is ready to transfer.
 func (r *Client) CheckSnapshotReady(vmRef ref.Ref, precopy planapi.Precopy, hosts util.HostsFunc) (ready bool, snapshotId string, err error) {
 	r.Log.Info("Check Snapshot Ready", "vmRef", vmRef, "precopy", precopy)
-	taskInfo, err := r.getTaskById(vmRef, precopy.CreateTaskId, hosts)
+	taskInfo, err := r.getTaskById(context.TODO(), vmRef, precopy.CreateTaskId, hosts)
 	if err != nil {
 		return false, "", liberr.Wrap(err)
 	}
@@ -421,31 +571,31 @@ func (r *Client) checkTaskStatus(taskInfo *types.TaskInfo) (ready bool, err erro
 	}
 }
 
-func (r *Client) getClientFromVmRef(vmRef ref.Ref, hosts util.HostsFunc) (client *vim25.Client, err error) {
+func (r *Client) getClientFromVmRef(ctx context.Context, vmRef ref.Ref, hosts util.HostsFunc) (client *vim25.Client, err error) {
 	vm := &model.VM{}
 	err = r.Source.Inventory.Find(vm, vmRef)
 	if err != nil {
 		return nil, liberr.Wrap(err, "vm", vmRef.String())
 	}
-	return r.getClient(vm, hosts)
+	return r.getClient(ctx, vm, hosts)
 }
 
-func (r *Client) getTaskById(vmRef ref.Ref, taskId string, hosts util.HostsFunc) (*types.TaskInfo, error) {
+func (r *Client) getTaskById(ctx context.Context, vmRef ref.Ref, taskId string, hosts util.HostsFunc) (*types.TaskInfo, error) {
 	r.Log.V(1).Info("Get task by id", "taskId", taskId, "vmRef", vmRef)
 
 	// Get the ESXi client for the haTasks
-	client, err := r.getClientFromVmRef(vmRef, hosts)
+	client, err := r.getClientFromVmRef(ctx, vmRef, hosts)
 	if err != nil {
 		return nil, err
 	}
 	// Create a collector to receive the tasks
 	pc := property.DefaultCollector(client)
-	pc, err = pc.Create(context.TODO())
+	pc, err = pc.Create(ctx)
 	if err != nil {
 		return nil, err
 	}
 	//nolint:errcheck
-	defer pc.Destroy(context.TODO())
+	defer pc.Destroy(ctx)
 
 	// Retrieve the task from ESXi host
 	taskRef := types.ManagedObjectReference{
@@ -453,7 +603,7 @@ func (r *Client) getTaskById(vmRef ref.Ref, taskId string, hosts util.HostsFunc)
 		Value: taskId,
 	}
 	var content []types.ObjectContent
-	err = pc.RetrieveOne(context.TODO(), taskRef, []string{"info"}, &content)
+	err = pc.RetrieveOne(ctx, taskRef, []string{"info"}, &content)
 	if err != nil {
 		return nil, err
 	}
@@ -470,7 +620,7 @@ func (r *Client) getTaskById(vmRef ref.Ref, taskId string, hosts util.HostsFunc)
 	return &task, nil
 }
 
-func (r *Client) getClient(vm *model.VM, hosts util.HostsFunc) (client *vim25.Client, err error) {
+func (r *Client) getClient(ctx context.Context, vm *model.VM, hosts util.HostsFunc) (client *vim25.Client, err error) {
 	if useV2vForTransfer, vErr := r.Plan.ShouldUseV2vForTransfer(ref.Ref{ID: vm.ID}); vErr == nil && useV2vForTransfer {
 		// when virt-v2v runs the migration, forklift-controller should interact only
 		// with the component that serves the SDK endpoint of the provider
@@ -500,7 +650,7 @@ func (r *Client) getClient(vm *model.VM, hosts util.HostsFunc) (client *vim25.Cl
 	if hostMap, hostsErr := hosts(); hostsErr == nil {
 		if hostDef, found := hostMap[host.ID]; found {
 			// create a new client for the ESXi host we are going to transfer the disk(s) from, and cache it
-			client, err = r.getHostClient(hostDef, host)
+			client, err = r.getHostClient(ctx, hostDef, host)
 		} else {
 			// there is no network defined for the ESXi host, so we will transfer the disk(s) from vCenter and
 			// thus there is no need in a client for the ESXi host but we use the client for vCenter instead
@@ -512,11 +662,11 @@ func (r *Client) getClient(vm *model.VM, hosts util.HostsFunc) (client *vim25.Cl
 	return
 }
 
-func (r *Client) getHostClient(hostDef *v1beta1.Host, host *model.Host) (client *vim25.Client, err error) {
+func (r *Client) getHostClient(ctx context.Context, hostDef *v1beta1.Host, host *model.Host) (client *vim25.Client, err error) {
 	ref := hostDef.Spec.Secret
 	secret := &core.Secret{}
 	err = r.Get(
-		context.TODO(),
+		ctx,
 		k8sclient.ObjectKey{
 			Namespace: ref.Namespace,
 			Name:      ref.Name,
@@ -543,7 +693,7 @@ func (r *Client) getHostClient(hostDef *v1beta1.Host, host *model.Host) (client 
 
 	rawURL := "https://" + formatHostAddress(hostDef.Spec.IpAddress) + "/sdk"
 	hostClient, err := libvsphere.ConnectProvider(
-		context.TODO(),
+		ctx,
 		rawURL,
 		string(connectionSecret.Data["user"]),
 		string(connectionSecret.Data["password"]),
@@ -571,26 +721,26 @@ func (r *Client) getVM(vmRef ref.Ref, hosts util.HostsFunc) (vsphereVm *object.V
 		return
 	}
 
-	client, err := r.getClient(vm, hosts)
+	client, err := r.getClient(context.TODO(), vm, hosts)
 	if err != nil {
 		return
 	}
-	return r.virtualMachine(vm, client)
+	return r.virtualMachine(context.TODO(), vm, client)
 }
 
 // getProviderVM returns the VM on the provider URL client (vCenter, or ESXi if that is the provider).
-func (r *Client) getProviderVM(vmRef ref.Ref) (*object.VirtualMachine, error) {
+func (r *Client) getProviderVM(ctx context.Context, vmRef ref.Ref) (*object.VirtualMachine, error) {
 	vm := &model.VM{}
 	if err := r.Source.Inventory.Find(vm, vmRef); err != nil {
 		return nil, liberr.Wrap(err, "vm", vmRef.String())
 	}
-	return r.virtualMachine(vm, r.client.Client)
+	return r.virtualMachine(ctx, vm, r.client.Client)
 }
 
 // providerSnapshotMoref returns the warm precopy MoRef from the provider URL client (vCenter).
 // Previous precopy is removed before the next create, so name lookup is enough.
 func (r *Client) providerSnapshotMoref(vmRef ref.Ref) (string, error) {
-	vm, err := r.getProviderVM(vmRef)
+	vm, err := r.getProviderVM(context.TODO(), vmRef)
 	if err != nil {
 		return "", err
 	}
@@ -649,14 +799,14 @@ func snapshotIDOnClient(vm *object.VirtualMachine, snapshotId string) (string, e
 	return ref.Value, nil
 }
 
-func (r *Client) virtualMachine(vm *model.VM, client *vim25.Client) (vsphereVm *object.VirtualMachine, err error) {
+func (r *Client) virtualMachine(ctx context.Context, vm *model.VM, client *vim25.Client) (vsphereVm *object.VirtualMachine, err error) {
 	searchIndex := object.NewSearchIndex(client)
 	uuid := vm.InstanceUUID
 	useInstanceUUID := uuid != ""
 	if !useInstanceUUID {
 		uuid = vm.UUID
 	}
-	vsphereRef, err := searchIndex.FindByUuid(context.TODO(), nil, uuid, true, ptr.To(useInstanceUUID))
+	vsphereRef, err := searchIndex.FindByUuid(ctx, nil, uuid, true, ptr.To(useInstanceUUID))
 	if err != nil {
 		err = liberr.Wrap(err)
 		return

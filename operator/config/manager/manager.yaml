@@ -60,10 +60,10 @@ spec:
           value: ${VIRT_V2V_IMAGE_RHEL9}
         - name: VIRT_V2V_DONT_REQUEST_KVM
           value: ${VIRT_V2V_DONT_REQUEST_KVM}
-        - name: SNAPSHOT_REMOVAL_TIMEOUT
-          value: ${SNAPSHOT_REMOVAL_TIMEOUT}
-        - name: SNAPSHOT_STATUS_CHECK_RATE
-          value: ${SNAPSHOT_STATUS_CHECK_RATE}
+        - name: SNAPSHOT_REMOVAL_TIMEOUT_MINUTES
+          value: ${SNAPSHOT_REMOVAL_TIMEOUT_MINUTES}
+        - name: SNAPSHOT_STATUS_CHECK_RATE_SECONDS
+          value: ${SNAPSHOT_STATUS_CHECK_RATE_SECONDS}
         - name: CLEANUP_RETRIES
           value: ${CLEANUP_RETRIES}
         - name: CDI_EXPORT_TOKEN_TTL

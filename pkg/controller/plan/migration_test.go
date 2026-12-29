@@ -3,6 +3,7 @@ package plan
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -14,7 +15,9 @@ import (
 	"github.com/kubev2v/forklift/pkg/apis/forklift/v1beta1/ref"
 	"github.com/kubev2v/forklift/pkg/controller/plan/adapter/base"
 	plancontext "github.com/kubev2v/forklift/pkg/controller/plan/context"
+	"github.com/kubev2v/forklift/pkg/controller/plan/util"
 	libcnd "github.com/kubev2v/forklift/pkg/lib/condition"
+	libitr "github.com/kubev2v/forklift/pkg/lib/itinerary"
 	"github.com/kubev2v/forklift/pkg/lib/logging"
 	"github.com/kubev2v/forklift/pkg/settings"
 	ginkgo "github.com/onsi/ginkgo/v2"
@@ -1183,4 +1186,237 @@ func TestPlanFailedMessage(t *testing.T) {
 	idOnly.AddError("the VMI does not exist")
 	g.Expect(planFailedMessage([]*plan.VMStatus{idOnly})).To(gomega.Equal(
 		"The plan execution has FAILED. vm-uuid-1 (Synchronization): the VMI does not exist"))
+}
+
+// Stub provider that only answers the snapshot removal checks.
+type stubSnapshotRemovalProvider struct {
+	base.Client
+	ready       bool
+	err         error
+	removeCalls int
+}
+
+func (s *stubSnapshotRemovalProvider) CheckSnapshotRemove(_ ref.Ref, _ plan.Precopy, _ util.HostsFunc) (bool, error) {
+	return s.ready, s.err
+}
+
+func (s *stubSnapshotRemovalProvider) RemoveSnapshot(_ ref.Ref, _ string, _ util.HostsFunc) (string, error) {
+	s.removeCalls++
+	return "", nil
+}
+
+// Stub migrator for the warm tail phases.
+type stubSnapshotRemovalMigrator struct {
+	*plancontext.Context
+}
+
+func (m *stubSnapshotRemovalMigrator) Init() error                                 { return nil }
+func (m *stubSnapshotRemovalMigrator) Begin() error                                { return nil }
+func (m *stubSnapshotRemovalMigrator) Complete(vm *plan.VMStatus)                  {}
+func (m *stubSnapshotRemovalMigrator) Status(vm plan.VM) *plan.VMStatus            { return &plan.VMStatus{} }
+func (m *stubSnapshotRemovalMigrator) Reset(vm *plan.VMStatus, steps []*plan.Step) {}
+func (m *stubSnapshotRemovalMigrator) Pipeline(vm plan.VM) ([]*plan.Step, error)   { return nil, nil }
+func (m *stubSnapshotRemovalMigrator) ExecutePhase(vm *plan.VMStatus) (bool, error) {
+	return false, nil
+}
+func (m *stubSnapshotRemovalMigrator) Logger() logging.LevelLogger { return m.Log }
+
+func (m *stubSnapshotRemovalMigrator) Itinerary(vm plan.VM) *libitr.Itinerary {
+	return &libitr.Itinerary{
+		Pipeline: libitr.Pipeline{
+			{Name: api.PhaseWaitForPreviousSnapshotRemoval},
+			{Name: api.PhaseWaitForFinalSnapshotRemoval},
+			{Name: api.PhaseTeardownCopyAppliance},
+		},
+	}
+}
+
+func (m *stubSnapshotRemovalMigrator) Step(vm *plan.VMStatus) string {
+	switch vm.Phase {
+	case api.PhaseWaitForFinalSnapshotRemoval:
+		return "WaitForFinalSnapshotConsolidation"
+	case api.PhaseWaitForPreviousSnapshotRemoval:
+		return "DiskTransfer"
+	default:
+		return "ApplianceTeardown"
+	}
+}
+
+func withSnapshotRemovalTimeout(t *testing.T, minutes int) {
+	previous := settings.Settings.SnapshotRemovalTimeout
+	settings.Settings.SnapshotRemovalTimeout = minutes
+	t.Cleanup(func() { settings.Settings.SnapshotRemovalTimeout = previous })
+}
+
+func newSnapshotRemovalMigration(t *testing.T, provider *stubSnapshotRemovalProvider, phase string) (*Migration, *plan.VMStatus) {
+	t.Helper()
+	ctx := &plancontext.Context{
+		Plan:      &api.Plan{Spec: api.PlanSpec{Type: api.MigrationWarm}},
+		Migration: &api.Migration{},
+		Log:       logging.WithName("snapshot-removal-test"),
+	}
+	m := &Migration{
+		Context:  ctx,
+		provider: provider,
+		migrator: &stubSnapshotRemovalMigrator{Context: ctx},
+	}
+	vm := &plan.VMStatus{
+		VM:    plan.VM{Ref: ref.Ref{ID: "vm-1", Name: "test-vm"}},
+		Phase: phase,
+		Warm: &plan.Warm{Precopies: []plan.Precopy{
+			{Snapshot: "snap-1", RemoveTaskId: "task-1"},
+		}},
+		Pipeline: []*plan.Step{
+			{Task: plan.Task{Name: "DiskTransfer"}},
+			{Task: plan.Task{Name: "WaitForFinalSnapshotConsolidation", Phase: api.StepRunning}},
+			{Task: plan.Task{Name: "ApplianceTeardown"}},
+		},
+	}
+	return m, vm
+}
+
+func TestFinalSnapshotRemovalReadyAdvances(t *testing.T) {
+	g := gomega.NewGomegaWithT(t)
+	withSnapshotRemovalTimeout(t, 1)
+	provider := &stubSnapshotRemovalProvider{ready: true}
+	m, vm := newSnapshotRemovalMigration(t, provider, api.PhaseWaitForFinalSnapshotRemoval)
+	step := vm.Pipeline[1]
+
+	err := m.execute(vm)
+
+	g.Expect(err).NotTo(gomega.HaveOccurred())
+	g.Expect(vm.Phase).To(gomega.Equal(api.PhaseTeardownCopyAppliance))
+	g.Expect(step.MarkedCompleted()).To(gomega.BeTrue())
+	g.Expect(step.Reason).To(gomega.BeEmpty())
+}
+
+func TestFinalSnapshotRemovalTimeoutGivesUp(t *testing.T) {
+	g := gomega.NewGomegaWithT(t)
+	withSnapshotRemovalTimeout(t, 1)
+	provider := &stubSnapshotRemovalProvider{ready: false}
+	m, vm := newSnapshotRemovalMigration(t, provider, api.PhaseWaitForFinalSnapshotRemoval)
+	step := vm.Pipeline[1]
+	started := meta.NewTime(time.Now().Add(-2 * time.Minute))
+	step.Started = &started
+
+	err := m.execute(vm)
+
+	g.Expect(err).NotTo(gomega.HaveOccurred())
+	g.Expect(vm.Phase).To(gomega.Equal(api.PhaseTeardownCopyAppliance))
+	g.Expect(step.MarkedCompleted()).To(gomega.BeTrue())
+	g.Expect(step.Reason).To(gomega.Equal(StepReasonSnapshotRemovalTimeout))
+	g.Expect(step.HasWarning()).To(gomega.BeTrue())
+	g.Expect(step.Warning.Reasons[0]).To(gomega.ContainSubstring("Final snapshot removal not confirmed"))
+	g.Expect(step.Error).To(gomega.BeNil())
+	g.Expect(vm.Error).To(gomega.BeNil())
+}
+
+func TestFinalSnapshotRemovalWithinTimeoutKeepsWaiting(t *testing.T) {
+	g := gomega.NewGomegaWithT(t)
+	withSnapshotRemovalTimeout(t, 120)
+	provider := &stubSnapshotRemovalProvider{ready: false}
+	m, vm := newSnapshotRemovalMigration(t, provider, api.PhaseWaitForFinalSnapshotRemoval)
+	step := vm.Pipeline[1]
+
+	err := m.execute(vm)
+
+	g.Expect(err).NotTo(gomega.HaveOccurred())
+	g.Expect(vm.Phase).To(gomega.Equal(api.PhaseWaitForFinalSnapshotRemoval))
+	g.Expect(step.MarkedStarted()).To(gomega.BeTrue())
+	g.Expect(step.MarkedCompleted()).To(gomega.BeFalse())
+	g.Expect(step.HasWarning()).To(gomega.BeFalse())
+}
+
+func TestFinalSnapshotRemovalCheckErrorWarnsAndTimesOut(t *testing.T) {
+	g := gomega.NewGomegaWithT(t)
+	withSnapshotRemovalTimeout(t, 1)
+	provider := &stubSnapshotRemovalProvider{ready: false, err: errors.New("vcenter unreachable")}
+	m, vm := newSnapshotRemovalMigration(t, provider, api.PhaseWaitForFinalSnapshotRemoval)
+	step := vm.Pipeline[1]
+	started := meta.NewTime(time.Now().Add(-2 * time.Minute))
+	step.Started = &started
+
+	err := m.execute(vm)
+
+	g.Expect(err).NotTo(gomega.HaveOccurred())
+	g.Expect(vm.Phase).To(gomega.Equal(api.PhaseTeardownCopyAppliance))
+	g.Expect(step.HasWarning()).To(gomega.BeTrue())
+	g.Expect(step.Warning.Reasons).To(gomega.ContainElement("vcenter unreachable"))
+	g.Expect(step.Warning.Reasons[1]).To(gomega.ContainSubstring("Final snapshot removal not confirmed"))
+	g.Expect(step.Error).To(gomega.BeNil())
+	g.Expect(vm.Error).To(gomega.BeNil())
+}
+
+func TestFinalSnapshotRemovalReadyAfterErrorWarns(t *testing.T) {
+	g := gomega.NewGomegaWithT(t)
+	withSnapshotRemovalTimeout(t, 120)
+	provider := &stubSnapshotRemovalProvider{ready: true, err: errors.New("removal task errored")}
+	m, vm := newSnapshotRemovalMigration(t, provider, api.PhaseWaitForFinalSnapshotRemoval)
+	step := vm.Pipeline[1]
+
+	err := m.execute(vm)
+
+	g.Expect(err).NotTo(gomega.HaveOccurred())
+	g.Expect(vm.Phase).To(gomega.Equal(api.PhaseTeardownCopyAppliance))
+	g.Expect(step.HasWarning()).To(gomega.BeTrue())
+	g.Expect(step.Warning.Reasons).To(gomega.ContainElement("removal task errored"))
+	g.Expect(vm.Error).To(gomega.BeNil())
+}
+
+func TestPreviousSnapshotRemovalErrorFails(t *testing.T) {
+	g := gomega.NewGomegaWithT(t)
+	withSnapshotRemovalTimeout(t, 1)
+	provider := &stubSnapshotRemovalProvider{ready: false, err: errors.New("removal failed")}
+	m, vm := newSnapshotRemovalMigration(t, provider, api.PhaseWaitForPreviousSnapshotRemoval)
+	step := vm.Pipeline[0]
+
+	err := m.execute(vm)
+
+	g.Expect(err).NotTo(gomega.HaveOccurred())
+	g.Expect(vm.Phase).To(gomega.Equal(api.PhaseCompleted))
+	g.Expect(step.Error).NotTo(gomega.BeNil())
+	g.Expect(step.Error.Reasons).To(gomega.ContainElement("removal failed"))
+	g.Expect(vm.Error).NotTo(gomega.BeNil())
+	g.Expect(vm.HasCondition(api.ConditionFailed)).To(gomega.BeTrue())
+}
+
+func TestPreviousSnapshotRemovalReadyAfterErrorWarnsAndAdvances(t *testing.T) {
+	g := gomega.NewGomegaWithT(t)
+	withSnapshotRemovalTimeout(t, 1)
+	// Task failed but the snapshot is gone: advance with a warning.
+	provider := &stubSnapshotRemovalProvider{ready: true, err: errors.New("removal task errored")}
+	m, vm := newSnapshotRemovalMigration(t, provider, api.PhaseWaitForPreviousSnapshotRemoval)
+	step := vm.Pipeline[0]
+
+	err := m.execute(vm)
+
+	g.Expect(err).NotTo(gomega.HaveOccurred())
+	g.Expect(vm.Phase).To(gomega.Equal(api.PhaseWaitForFinalSnapshotRemoval))
+	g.Expect(step.MarkedCompleted()).To(gomega.BeTrue())
+	g.Expect(step.HasWarning()).To(gomega.BeTrue())
+	g.Expect(step.Warning.Reasons).To(gomega.ContainElement("removal task errored"))
+	g.Expect(step.Error).To(gomega.BeNil())
+	g.Expect(vm.Error).To(gomega.BeNil())
+	g.Expect(vm.HasCondition(api.ConditionFailed)).To(gomega.BeFalse())
+}
+
+func TestRemoveLastWarmSnapshotSkippedAfterTimeoutGiveUp(t *testing.T) {
+	g := gomega.NewGomegaWithT(t)
+	provider := &stubSnapshotRemovalProvider{}
+	m, vm := newSnapshotRemovalMigration(t, provider, api.PhaseWaitForFinalSnapshotRemoval)
+	vm.Pipeline[1].Reason = StepReasonSnapshotRemovalTimeout
+
+	m.removeLastWarmSnapshot(vm)
+
+	g.Expect(provider.removeCalls).To(gomega.Equal(0))
+}
+
+func TestRemoveLastWarmSnapshotRunsWithoutTimeoutReason(t *testing.T) {
+	g := gomega.NewGomegaWithT(t)
+	provider := &stubSnapshotRemovalProvider{}
+	m, vm := newSnapshotRemovalMigration(t, provider, api.PhaseWaitForFinalSnapshotRemoval)
+
+	m.removeLastWarmSnapshot(vm)
+
+	g.Expect(provider.removeCalls).To(gomega.Equal(1))
 }
