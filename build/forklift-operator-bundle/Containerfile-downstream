@@ -47,7 +47,7 @@ ARG UI_PLUGIN_IMAGE="registry.redhat.io/mtv-candidate/mtv-console-plugin-rhel9@s
 
 ARG VALIDATION_IMAGE="registry.redhat.io/mtv-candidate/mtv-validation-rhel9@sha256:db8646523543bc9b4d25dd8692878dab0882adea471d078670d54b7bfa7fbf4d"
 
-ARG VIRT_V2V_IMAGE="registry.redhat.io/mtv-candidate/mtv-virt-v2v-rhel10@sha256:d14ccfa24c95aa3d2c2aa558ce51ceb67c09e5668fba12decf5d797ce56c3fe9"
+ARG VIRT_V2V_IMAGE="registry.redhat.io/mtv-candidate/mtv-virt-v2v-rhel10@sha256:c4f4cccb7625921e217e33a7eb305479a65b02a992262472688a8cd6eb7b6dc9"
 
 ARG VIRT_V2V_IMAGE_RHEL9="registry.redhat.io/mtv-candidate/mtv-virt-v2v-rhel9kernel@sha256:c056605d3af37e6d3c4cfaca73a2f98bc7796285b6594ccc12f53073d450ea90"
 
