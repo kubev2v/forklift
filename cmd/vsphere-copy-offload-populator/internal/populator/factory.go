@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strconv"
 
 	"github.com/kubev2v/forklift/cmd/vsphere-copy-offload-populator/internal/vmware"
 	"github.com/kubev2v/forklift/pkg/storage/resolver"
@@ -11,8 +12,13 @@ import (
 )
 
 var settings = populatorSettings{
-	VVolDisabled: os.Getenv("DISABLE_VVOL_METHOD") == "true",
-	RDMDisabled:  os.Getenv("DISABLE_RDM_METHOD") == "true",
+	VVolDisabled: envBool("DISABLE_VVOL_METHOD"),
+	RDMDisabled:  envBool("DISABLE_RDM_METHOD"),
+}
+
+func envBool(name string) bool {
+	v, err := strconv.ParseBool(os.Getenv(name))
+	return err == nil && v
 }
 
 // SSHConfig holds SSH configuration for VMDK/Xcopy populator
