@@ -47,7 +47,7 @@ func (p *NFSPopulator) Populate(ctx context.Context, vmId string, migrationHostI
 	// NFS copy does not use xcopy
 	xcopyUsed <- 0
 
-	err := p.storageApi.NFSCopy(p.vSphereClient, vmId, sourceVMDKFile, pv, progress)
+	err := p.storageApi.NFSCopy(ctx, p.vSphereClient, vmId, sourceVMDKFile, pv, progress)
 	if err != nil {
 		log.Error(err, "NFS copy failed")
 		return fmt.Errorf("failed to copy VMDK using NFS storage API: %w", err)

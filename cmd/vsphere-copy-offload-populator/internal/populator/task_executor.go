@@ -14,6 +14,11 @@ import (
 // Unified progress pattern that handles both VIB and SSH output formats
 var progressPattern = regexp.MustCompile(`(\d+)\%`)
 
+const (
+	maxStatusPollAttempts = 3
+	taskCleanupTimeout    = 30 * time.Second
+)
+
 // TaskExecutor abstracts the transport-specific operations for task execution
 type TaskExecutor interface {
 	// StartClone initiates the clone operation and returns task information
@@ -72,6 +77,22 @@ func updateTaskStatus(ctx context.Context, task *vmkfstoolsTask, executor TaskEx
 	return taskStatus, nil
 }
 
+// pollTaskStatus tolerates transient failures: giving up tears down the target under a running copy.
+func pollTaskStatus(ctx context.Context, task *vmkfstoolsTask, executor TaskExecutor, host *object.HostSystem, datastore string, progress chan<- uint64, xcopyUsed chan<- int) (*vmkfstoolsTask, error) {
+	for attempt := 1; ; attempt++ {
+		taskStatus, err := updateTaskStatus(ctx, task, executor, host, datastore, progress, xcopyUsed)
+		if err == nil || attempt == maxStatusPollAttempts {
+			return taskStatus, err
+		}
+		klog.FromContext(ctx).Info("task status poll failed, retrying", "attempt", attempt, "err", err)
+		select {
+		case <-time.After(taskPollingInterval):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
 // ExecuteCloneTask handles the unified task execution logic
 func ExecuteCloneTask(ctx context.Context, executor TaskExecutor, host *object.HostSystem, datastore, sourcePath, targetLUN string, progress chan<- uint64, xcopyUsed chan<- int) error {
 	log := klog.FromContext(ctx)
@@ -86,7 +107,9 @@ func ExecuteCloneTask(ctx context.Context, executor TaskExecutor, host *object.H
 
 	if task.TaskId != "" {
 		defer func() {
-			err := executor.CleanupTask(ctx, host, datastore, task.TaskId)
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), taskCleanupTimeout)
+			defer cancel()
+			err := executor.CleanupTask(cleanupCtx, host, datastore, task.TaskId)
 			if err != nil {
 				log.Info("cleanup task artifacts failed", "err", err)
 			}
@@ -98,7 +121,7 @@ func ExecuteCloneTask(ctx context.Context, executor TaskExecutor, host *object.H
 			return fmt.Errorf("clone task cancelled: %w", err)
 		}
 
-		taskStatus, err := updateTaskStatus(ctx, task, executor, host, datastore, progress, xcopyUsed)
+		taskStatus, err := pollTaskStatus(ctx, task, executor, host, datastore, progress, xcopyUsed)
 		if err != nil {
 			return fmt.Errorf("failed to update task status: %w", err)
 		}
@@ -109,7 +132,7 @@ func ExecuteCloneTask(ctx context.Context, executor TaskExecutor, host *object.H
 			case <-ctx.Done():
 				return fmt.Errorf("clone task cancelled: %w", ctx.Err())
 			}
-			taskStatus, err := updateTaskStatus(ctx, task, executor, host, datastore, progress, xcopyUsed)
+			taskStatus, err := pollTaskStatus(ctx, task, executor, host, datastore, progress, xcopyUsed)
 			if err != nil {
 				return fmt.Errorf("failed to update task status: %w", err)
 			}

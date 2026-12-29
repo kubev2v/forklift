@@ -227,10 +227,10 @@ func fcUIDToWWPN(fcUid string) (string, error) {
 }
 
 // VvolCopy performs a direct copy operation using vSphere API to discover source volume
-func (f *FlashArrayClonner) VvolCopy(vsphereClient vmware.Client, vmId string, sourceVMDKFile string, persistentVolume populator.PersistentVolume, progress chan<- uint64) error {
+func (f *FlashArrayClonner) VvolCopy(ctx context.Context, vsphereClient vmware.Client, vmId string, sourceVMDKFile string, persistentVolume populator.PersistentVolume, progress chan<- uint64) error {
 	f.log.Info("VVol copy started", "vm", vmId, "source", sourceVMDKFile)
 
-	backing, err := vsphereClient.GetVMDiskBacking(context.Background(), vmId, sourceVMDKFile)
+	backing, err := vsphereClient.GetVMDiskBacking(ctx, vmId, sourceVMDKFile)
 	if err != nil {
 		return fmt.Errorf("failed to get VVol disk backing info: %w", err)
 	}
@@ -254,7 +254,7 @@ func (f *FlashArrayClonner) VvolCopy(vsphereClient vmware.Client, vmId string, s
 
 	f.log.Info("copying volume", "source", sourceVolume, "target", targetLUN.Name)
 
-	err = f.performVolumeCopy(sourceVolume, targetLUN.Name, progress)
+	err = f.performVolumeCopy(ctx, sourceVolume, targetLUN.Name, progress)
 	if err != nil {
 		return fmt.Errorf("copy operation failed: %w", err)
 	}
@@ -264,10 +264,10 @@ func (f *FlashArrayClonner) VvolCopy(vsphereClient vmware.Client, vmId string, s
 }
 
 // RDMCopy performs a copy operation for RDM-backed disks using Pure FlashArray APIs
-func (f *FlashArrayClonner) RDMCopy(vsphereClient vmware.Client, vmId string, sourceVMDKFile string, persistentVolume populator.PersistentVolume, progress chan<- uint64) error {
+func (f *FlashArrayClonner) RDMCopy(ctx context.Context, vsphereClient vmware.Client, vmId string, sourceVMDKFile string, persistentVolume populator.PersistentVolume, progress chan<- uint64) error {
 	f.log.Info("RDM copy started", "vm", vmId)
 
-	backing, err := vsphereClient.GetVMDiskBacking(context.Background(), vmId, sourceVMDKFile)
+	backing, err := vsphereClient.GetVMDiskBacking(ctx, vmId, sourceVMDKFile)
 	if err != nil {
 		return fmt.Errorf("failed to get RDM disk backing info: %w", err)
 	}
@@ -293,7 +293,7 @@ func (f *FlashArrayClonner) RDMCopy(vsphereClient vmware.Client, vmId string, so
 
 	progress <- 10
 
-	err = f.restClient.CopyVolume(sourceLUN.Name, targetLUN.Name)
+	err = f.restClient.CopyVolume(ctx, sourceLUN.Name, targetLUN.Name)
 	if err != nil {
 		return fmt.Errorf("Pure FlashArray CopyVolume failed: %w", err)
 	}
@@ -311,10 +311,10 @@ const nfsTargetPath = "/disk.img"
 const nfsBackend = "pure_fa_file"
 
 // NFSCopy performs a copy operation for NFS-backed disks using Pure FlashArray APIs ("purefile copy").
-func (f *FlashArrayClonner) NFSCopy(vsphereClient vmware.Client, vmId string, sourceVMDKFile string, persistentVolume populator.PersistentVolume, progress chan<- uint64) error {
+func (f *FlashArrayClonner) NFSCopy(ctx context.Context, vsphereClient vmware.Client, vmId string, sourceVMDKFile string, persistentVolume populator.PersistentVolume, progress chan<- uint64) error {
 	f.log.Info("NFS copy started", "vm", vmId, "source", sourceVMDKFile)
 
-	backing, err := vsphereClient.GetVMDiskBacking(context.Background(), vmId, sourceVMDKFile)
+	backing, err := vsphereClient.GetVMDiskBacking(ctx, vmId, sourceVMDKFile)
 	if err != nil {
 		return fmt.Errorf("failed to get NFS disk backing info: %w", err)
 	}
@@ -360,7 +360,7 @@ func (f *FlashArrayClonner) NFSCopy(vsphereClient vmware.Client, vmId string, so
 
 	// Copy the flat extent straight to disk.img, the raw image KubeVirt expects at
 	// the root of a Filesystem volume
-	err = f.restClient.CopyFile(sourceDirectory, sourcePath, targetDirectory, nfsTargetPath)
+	err = f.restClient.CopyFile(ctx, sourceDirectory, sourcePath, targetDirectory, nfsTargetPath)
 	if err != nil {
 		return fmt.Errorf("Pure FlashArray CopyFile failed: %w", err)
 	}
@@ -545,10 +545,10 @@ func (f *FlashArrayClonner) findVolumeByDeviceName(deviceName string) (populator
 }
 
 // performVolumeCopy executes the volume copy operation on Pure FlashArray
-func (f *FlashArrayClonner) performVolumeCopy(sourceVolumeName, targetVolumeName string, progress chan<- uint64) error {
+func (f *FlashArrayClonner) performVolumeCopy(ctx context.Context, sourceVolumeName, targetVolumeName string, progress chan<- uint64) error {
 	f.log.V(2).Info("performing FlashArray copy", "source", sourceVolumeName, "target", targetVolumeName)
 	// Perform the copy operation using Pure FlashArray API
-	err := f.restClient.CopyVolume(sourceVolumeName, targetVolumeName)
+	err := f.restClient.CopyVolume(ctx, sourceVolumeName, targetVolumeName)
 	if err != nil {
 		return fmt.Errorf("Pure FlashArray CopyVolume failed: %w", err)
 	}

@@ -1,1 +1,1 @@
-VIB_VERSION := 0.3.3
+VIB_VERSION := 0.3.5

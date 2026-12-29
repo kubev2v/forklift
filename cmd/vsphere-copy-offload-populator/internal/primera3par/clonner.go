@@ -174,10 +174,10 @@ func (c *Primera3ParClonner) ResolvePVToLUN(pv populator.PersistentVolume) (popu
 }
 
 // VvolCopy performs a direct copy operation using vSphere API to discover source volume
-func (c *Primera3ParClonner) VvolCopy(vsphereClient vmware.Client, vmId string, sourceVMDKFile string, persistentVolume populator.PersistentVolume, progress chan<- uint64) error {
+func (c *Primera3ParClonner) VvolCopy(ctx context.Context, vsphereClient vmware.Client, vmId string, sourceVMDKFile string, persistentVolume populator.PersistentVolume, progress chan<- uint64) error {
 	c.log.Info("VVol copy started", "vm", vmId, "source", sourceVMDKFile)
 
-	backing, err := vsphereClient.GetVMDiskBacking(context.Background(), vmId, sourceVMDKFile)
+	backing, err := vsphereClient.GetVMDiskBacking(ctx, vmId, sourceVMDKFile)
 	if err != nil {
 		return fmt.Errorf("failed to get VVol disk backing info: %w", err)
 	}
@@ -200,6 +200,11 @@ func (c *Primera3ParClonner) VvolCopy(vsphereClient vmware.Client, vmId string, 
 	}
 
 	c.log.Info("copying volume", "source", sourceVolumeName, "target", targetLUN.Name)
+
+	// The array copy is a multi step sequence, so cancellation is only honored before it.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	err = c.client.CopyVolume(sourceVolumeName, targetLUN.Name, progress)
 	if err != nil {
@@ -230,10 +235,10 @@ func (c *Primera3ParClonner) findVolumeByVVolID(vvolID string) (string, error) {
 	return "", fmt.Errorf("could not find volume matching VVol ID %s", vvolID)
 }
 
-func (c *Primera3ParClonner) RDMCopy(vsphereClient vmware.Client, vmId string, sourceVMDKFile string, persistentVolume populator.PersistentVolume, progress chan<- uint64) error {
+func (c *Primera3ParClonner) RDMCopy(ctx context.Context, vsphereClient vmware.Client, vmId string, sourceVMDKFile string, persistentVolume populator.PersistentVolume, progress chan<- uint64) error {
 	c.log.Info("RDM copy started", "vm", vmId)
 
-	backing, err := vsphereClient.GetVMDiskBacking(context.Background(), vmId, sourceVMDKFile)
+	backing, err := vsphereClient.GetVMDiskBacking(ctx, vmId, sourceVMDKFile)
 	if err != nil {
 		return fmt.Errorf("failed to get RDM disk backing info: %w", err)
 	}
@@ -256,6 +261,11 @@ func (c *Primera3ParClonner) RDMCopy(vsphereClient vmware.Client, vmId string, s
 	}
 
 	c.log.Info("copying volume", "source", sourceLUN.Name, "target", targetLUN.Name)
+
+	// The array copy is a multi step sequence, so cancellation is only honored before it.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	err = c.client.CopyVolume(sourceLUN.Name, targetLUN.Name, progress)
 	if err != nil {

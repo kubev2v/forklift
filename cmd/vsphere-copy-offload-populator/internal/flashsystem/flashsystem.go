@@ -1051,10 +1051,10 @@ func (c *FlashSystemClonner) getVDiskByUID(uid string) (*FlashSystemVolume, erro
 }
 
 // RDMCopy performs a copy from an RDM-backed disk to the target PVC volume using FlashCopy.
-func (c *FlashSystemClonner) RDMCopy(vsphereClient vmware.Client, vmId string, sourceVMDKFile string, persistentVolume populator.PersistentVolume, progress chan<- uint64) error {
+func (c *FlashSystemClonner) RDMCopy(ctx context.Context, vsphereClient vmware.Client, vmId string, sourceVMDKFile string, persistentVolume populator.PersistentVolume, progress chan<- uint64) error {
 	c.log.Info("RDM copy started", "vm", vmId)
 
-	backing, err := vsphereClient.GetVMDiskBacking(context.Background(), vmId, sourceVMDKFile)
+	backing, err := vsphereClient.GetVMDiskBacking(ctx, vmId, sourceVMDKFile)
 	if err != nil {
 		return fmt.Errorf("failed to get RDM disk backing: %w", err)
 	}
@@ -1080,6 +1080,9 @@ func (c *FlashSystemClonner) RDMCopy(vsphereClient vmware.Client, vmId string, s
 
 	c.log.Info("copying volume", "source", sourceLUN.Name, "target", targetLUN.Name)
 	progress <- 10
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := c.performFlashCopy(sourceLUN, targetLUN, progress); err != nil {
 		return err
 	}
