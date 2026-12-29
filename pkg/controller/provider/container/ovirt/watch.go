@@ -701,6 +701,9 @@ func (r *StorageDomainHandler) validate(sd *model.StorageDomain) {
 				r.log.Error(err, "VM (update) failed.")
 				return
 			}
+			// One update per VM is enough. Multiple disks on the same
+			// domain would otherwise repeat Update in this transaction.
+			break
 		}
 	}
 	err = tx.Commit()

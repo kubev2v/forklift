@@ -1,6 +1,7 @@
 package ovirt
 
 import (
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -101,5 +102,34 @@ func TestXDiskExpandProfileMissingFails(t *testing.T) {
 	}
 	if disk.StorageDomainRef.ID != "" {
 		t.Fatalf("StorageDomainRef should stay empty when profile lookup fails, got %q", disk.StorageDomainRef.ID)
+	}
+}
+
+func TestXDiskExpandStorageDomainLookupError(t *testing.T) {
+	db := libmodel.New(filepath.Join(t.TempDir(), "test.db"), model.All()...)
+	if err := db.Open(true); err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	if err := db.Close(false); err != nil {
+		t.Fatalf("close db: %v", err)
+	}
+
+	disk := XDisk{}
+	disk.ID = "disk-1"
+	disk.StorageDomain = "sd-1"
+	disk.StorageType = "image"
+
+	err := disk.Expand(db)
+	if err == nil {
+		t.Fatal("Expand expected non-NotFound error after DB close")
+	}
+	if errors.Is(err, model.NotFound) {
+		t.Fatalf("Expand error should not be NotFound, got %v", err)
+	}
+	if disk.StorageDomain != "sd-1" {
+		t.Fatalf("raw StorageDomain ID = %q, want sd-1", disk.StorageDomain)
+	}
+	if disk.StorageDomainRef.ID != "" {
+		t.Fatalf("StorageDomainRef.ID = %q, want empty on lookup error", disk.StorageDomainRef.ID)
 	}
 }

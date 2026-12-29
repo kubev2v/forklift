@@ -54,3 +54,36 @@ func TestStorageDomainHandlerInvalidatesReferencingVMs(t *testing.T) {
 		t.Fatalf("unaffected RevisionValidated = %d, want 9", gotUnaffected.RevisionValidated)
 	}
 }
+
+func TestStorageDomainHandlerInvalidatesOnceForMultiDiskVM(t *testing.T) {
+	db := libmodel.New(filepath.Join(t.TempDir(), "test.db"), model.All()...)
+	if err := db.Open(true); err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer func() { _ = db.Close(true) }()
+
+	sd := &model.StorageDomain{Base: model.Base{ID: "sd-1"}}
+	d1 := &model.Disk{Base: model.Base{ID: "disk-1"}, StorageDomain: "sd-1"}
+	d2 := &model.Disk{Base: model.Base{ID: "disk-2"}, StorageDomain: "sd-1"}
+	vm := &model.VM{
+		Base:              model.Base{ID: "vm-1"},
+		RevisionValidated: 7,
+		DiskAttachments:   []model.DiskAttachment{{Disk: "disk-1"}, {Disk: "disk-2"}},
+	}
+	for _, m := range []libmodel.Model{sd, d1, d2, vm} {
+		if err := db.Insert(m); err != nil {
+			t.Fatalf("insert %T: %v", m, err)
+		}
+	}
+
+	handler := &StorageDomainHandler{DB: db, log: logging.WithName("test")}
+	handler.validate(sd)
+
+	got := &model.VM{Base: model.Base{ID: "vm-1"}}
+	if err := db.Get(got); err != nil {
+		t.Fatalf("get vm: %v", err)
+	}
+	if got.RevisionValidated != 0 {
+		t.Fatalf("RevisionValidated = %d, want 0", got.RevisionValidated)
+	}
+}
