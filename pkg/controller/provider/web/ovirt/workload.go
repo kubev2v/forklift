@@ -80,21 +80,36 @@ func (h WorkloadHandler) Get(ctx *gin.Context) {
 type XDisk struct {
 	Disk
 	Profile DiskProfile `json:"profile"`
+	// Expanded storage domain for Disk.StorageDomain, used by validation
+	// to detect inactive domains (0 capacity / 0 free).
+	StorageDomainRef StorageDomain `json:"storageDomainRef"`
 }
 
 // Expand references.
 func (r *XDisk) Expand(db libmodel.DB) (err error) {
-	if r.Disk.Profile == "" {
-		return
+	if r.Disk.Profile != "" {
+		p := &model.DiskProfile{
+			Base: model.Base{ID: r.Disk.Profile},
+		}
+		err = db.Get(p)
+		if err != nil {
+			return
+		}
+		r.Profile.With(p)
 	}
-	p := &model.DiskProfile{
-		Base: model.Base{ID: r.Disk.Profile},
+	if r.StorageDomain != "" {
+		sd := &model.StorageDomain{
+			Base: model.Base{ID: r.StorageDomain},
+		}
+		err = db.Get(sd)
+		if errors.Is(err, model.NotFound) {
+			err = nil
+		} else if err != nil {
+			return
+		} else {
+			r.StorageDomainRef.With(sd)
+		}
 	}
-	err = db.Get(p)
-	if err != nil {
-		return
-	}
-	r.Profile.With(p)
 	return
 }
 
@@ -102,6 +117,9 @@ func (r *XDisk) Expand(db libmodel.DB) (err error) {
 func (r *XDisk) Link(p *api.Provider) {
 	r.Disk.Link(p)
 	r.Profile.Link(p)
+	if r.StorageDomainRef.ID != "" {
+		r.StorageDomainRef.Link(p)
+	}
 }
 
 // Expanded: DiskAttachment.
