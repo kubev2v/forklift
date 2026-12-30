@@ -29,6 +29,21 @@ fi
 
 echo ""
 
+CRD_NAME="forkliftcontrollers.forklift.konveyor.io"
+echo "Waiting for CRD ${CRD_NAME} to be established (timeout: ${TIMEOUT}s)..."
+ELAPSED=0
+until $KUBECTL wait --for=condition=Established "crd/${CRD_NAME}" --timeout=5s >/dev/null 2>&1; do
+    if [[ $ELAPSED -ge $TIMEOUT ]]; then
+        echo "" >&2
+        echo "Error: CRD ${CRD_NAME} was not established within ${TIMEOUT}s" >&2
+        exit 1
+    fi
+    printf "."
+    sleep 5
+    ELAPSED=$((ELAPSED + 5))
+done
+echo "CRD ${CRD_NAME} is established."
+
 if cat <<EOF | $KUBECTL apply -f -
 apiVersion: forklift.konveyor.io/v1beta1
 kind: ForkliftController
