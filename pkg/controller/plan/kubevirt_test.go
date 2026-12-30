@@ -1514,7 +1514,11 @@ var _ = ginkgo.Describe("kubevirt tests", func() {
 					"full|/hyperv/base.vhdx||/dev/block1"))
 		})
 
-		ginkgo.It("sets restricted PSA SecurityContext without a hardcoded UID", func() {
+		ginkgo.It("sets restricted PSA SecurityContext without a hardcoded UID on OpenShift", func() {
+			saved := Settings.OpenShift
+			defer func() { Settings.OpenShift = saved }()
+			Settings.OpenShift = true
+
 			disks := []hvmodel.Disk{
 				{Base: hvmodel.Base{ID: "disk-0"}},
 				{Base: hvmodel.Base{ID: "disk-1"}},
@@ -1541,6 +1545,22 @@ var _ = ginkgo.Describe("kubevirt tests", func() {
 			Expect(sc.Capabilities).ToNot(BeNil())
 			Expect(sc.Capabilities.Drop).To(Equal([]v1.Capability{"ALL"}))
 			Expect(sc.RunAsUser).To(BeNil())
+		})
+
+		ginkgo.It("sets RunAsUser on non-OpenShift so runAsNonRoot can start", func() {
+			saved := Settings.OpenShift
+			defer func() { Settings.OpenShift = saved }()
+			Settings.OpenShift = false
+
+			disks := []hvmodel.Disk{{Base: hvmodel.Base{ID: "disk-0"}}}
+			kv := newWarmCopyKubevirt(disks, []string{"disk-0"})
+			vm := newWarmVM(0, []plan.DiskDelta{parentDelta})
+
+			pod, err := kv.buildHyperVWarmCopyPod(vm)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(pod.Spec.SecurityContext.RunAsNonRoot).To(Equal(ptr.To(true)))
+			Expect(pod.Spec.SecurityContext.RunAsUser).To(Equal(ptr.To(qemuUser)))
+			Expect(pod.Spec.SecurityContext.FSGroup).To(Equal(ptr.To(qemuGroup)))
 		})
 
 		ginkgo.It("runs the warm copy pod on the operator service account, never the plan's", func() {
@@ -1686,6 +1706,44 @@ var _ = ginkgo.Describe("kubevirt tests", func() {
 			Expect(step.HasError()).To(BeTrue())
 			Expect(step.MarkedCompleted()).To(BeTrue())
 			Expect(step.Error.Reasons[0]).To(ContainSubstring("restricted:latest"))
+		})
+
+		ginkgo.It("keeps quota Forbidden create errors retryable", func() {
+			disks := []hvmodel.Disk{{Base: hvmodel.Base{ID: "disk-0"}}}
+			kv := newWarmCopyKubevirt(disks, []string{"disk-0"})
+			vm := newWarmVM(0, []plan.DiskDelta{parentDelta})
+			step := &plan.Step{}
+			step.Name = "DiskTransfer"
+
+			base := kv.Destination.Client
+			kv.Destination.Client = fake.NewClientBuilder().
+				WithScheme(base.Scheme()).
+				WithInterceptorFuncs(interceptor.Funcs{
+					Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+						return base.Get(ctx, key, obj, opts...)
+					},
+					List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+						return base.List(ctx, list, opts...)
+					},
+					Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+						if _, ok := obj.(*v1.Pod); ok {
+							return k8serr.NewForbidden(
+								v1.Resource("pods"),
+								obj.GetName(),
+								fmt.Errorf("exceeded quota: compute-resources"),
+							)
+						}
+						return base.Create(ctx, obj, opts...)
+					},
+				}).
+				Build()
+
+			ready, err := kv.EnsureHyperVWarmCopyPod(vm, step)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("exceeded quota"))
+			Expect(ready).To(BeFalse())
+			Expect(step.HasError()).To(BeFalse())
+			Expect(step.MarkedCompleted()).To(BeFalse())
 		})
 	})
 

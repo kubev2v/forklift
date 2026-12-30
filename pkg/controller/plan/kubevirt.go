@@ -148,8 +148,8 @@ const (
 	ResourceWaitForReboot = "wait-for-reboot"
 )
 
-// User / group for volume ownership. FSGroup makes block device nodes
-// writable without hardcoding RunAsUser (OpenShift assigns the UID).
+// qemuUser/qemuGroup: FSGroup owns block devices. On OpenShift the SCC
+// sets the UID. Elsewhere RunAsUser uses qemuUser with runAsNonRoot.
 const (
 	qemuUser  = int64(107)
 	qemuGroup = int64(107)
@@ -5309,8 +5309,9 @@ func (r *KubeVirt) EnsureHyperVWarmCopyPod(vm *plan.VMStatus, step *plan.Step) (
 	}
 	err = r.Destination.Create(context.TODO(), newPod)
 	if err != nil {
-		// PSA / admission rejections will not become creatable on retry.
-		if k8serr.IsForbidden(err) || k8serr.IsInvalid(err) {
+		// Permanent: Invalid or PSA Forbidden. Retry: quota Forbidden.
+		if k8serr.IsInvalid(err) ||
+			(k8serr.IsForbidden(err) && !strings.Contains(strings.ToLower(err.Error()), "exceeded quota")) {
 			step.AddError(err.Error())
 			step.MarkCompleted()
 			return false, nil
@@ -5470,12 +5471,17 @@ func (r *KubeVirt) buildHyperVWarmCopyPod(vm *plan.VMStatus) (*core.Pod, error) 
 		})
 	}
 
-	// Restricted PSA fields. FSGroup matches the
-	// conversion pod so kubelet owns /dev/blockN for the non-root UID.
+	// Restricted PSA. OpenShift SCC picks the UID. Elsewhere set qemuUser.
+	var runAsUser *int64
+	if !Settings.OpenShift {
+		user := qemuUser
+		runAsUser = &user
+	}
 	podSpec := core.PodSpec{
 		RestartPolicy: core.RestartPolicyNever,
 		SecurityContext: &core.PodSecurityContext{
 			RunAsNonRoot:   &nonRoot,
+			RunAsUser:      runAsUser,
 			FSGroup:        &fsGroup,
 			SeccompProfile: &core.SeccompProfile{Type: core.SeccompProfileTypeRuntimeDefault},
 		},
