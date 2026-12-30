@@ -34,6 +34,7 @@ import (
 	cdi "kubevirt.io/containerized-data-importer-api/pkg/apis/core/v1beta1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 var KubeVirtLog = logging.WithName("kubevirt-test")
@@ -1513,6 +1514,35 @@ var _ = ginkgo.Describe("kubevirt tests", func() {
 					"full|/hyperv/base.vhdx||/dev/block1"))
 		})
 
+		ginkgo.It("sets restricted PSA SecurityContext without a hardcoded UID", func() {
+			disks := []hvmodel.Disk{
+				{Base: hvmodel.Base{ID: "disk-0"}},
+				{Base: hvmodel.Base{ID: "disk-1"}},
+			}
+			kv := newWarmCopyKubevirt(disks, []string{"disk-1", "disk-0"})
+			vm := newWarmVM(0, []plan.DiskDelta{
+				parentDelta,
+				{Disk: "disk-1", DeltaID: `{"diskPaths":{"Parent":"\\\\hyperv.example\\share\\data.vhdx"}}`},
+			})
+
+			pod, err := kv.buildHyperVWarmCopyPod(vm)
+			Expect(err).ToNot(HaveOccurred())
+
+			Expect(pod.Spec.SecurityContext).ToNot(BeNil())
+			Expect(pod.Spec.SecurityContext.RunAsNonRoot).To(Equal(ptr.To(true)))
+			Expect(pod.Spec.SecurityContext.RunAsUser).To(BeNil())
+			Expect(pod.Spec.SecurityContext.FSGroup).To(Equal(ptr.To(qemuGroup)))
+			Expect(pod.Spec.SecurityContext.SeccompProfile).ToNot(BeNil())
+			Expect(pod.Spec.SecurityContext.SeccompProfile.Type).To(Equal(v1.SeccompProfileTypeRuntimeDefault))
+
+			sc := pod.Spec.Containers[0].SecurityContext
+			Expect(sc).ToNot(BeNil())
+			Expect(sc.AllowPrivilegeEscalation).To(Equal(ptr.To(false)))
+			Expect(sc.Capabilities).ToNot(BeNil())
+			Expect(sc.Capabilities.Drop).To(Equal([]v1.Capability{"ALL"}))
+			Expect(sc.RunAsUser).To(BeNil())
+		})
+
 		ginkgo.It("runs the warm copy pod on the operator service account, never the plan's", func() {
 			disks := []hvmodel.Disk{
 				{Base: hvmodel.Base{ID: "disk-0"}},
@@ -1618,6 +1648,44 @@ var _ = ginkgo.Describe("kubevirt tests", func() {
 			Expect(step.HasError()).To(BeTrue())
 			Expect(step.MarkedCompleted()).To(BeTrue())
 			Expect(step.Error.Reasons[0]).To(ContainSubstring("no AVHDX delta recorded"))
+		})
+
+		ginkgo.It("records Forbidden create errors on the step instead of retrying", func() {
+			disks := []hvmodel.Disk{{Base: hvmodel.Base{ID: "disk-0"}}}
+			kv := newWarmCopyKubevirt(disks, []string{"disk-0"})
+			vm := newWarmVM(0, []plan.DiskDelta{parentDelta})
+			step := &plan.Step{}
+			step.Name = "DiskTransfer"
+
+			base := kv.Destination.Client
+			kv.Destination.Client = fake.NewClientBuilder().
+				WithScheme(base.Scheme()).
+				WithInterceptorFuncs(interceptor.Funcs{
+					Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+						return base.Get(ctx, key, obj, opts...)
+					},
+					List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+						return base.List(ctx, list, opts...)
+					},
+					Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+						if _, ok := obj.(*v1.Pod); ok {
+							return k8serr.NewForbidden(
+								v1.Resource("pods"),
+								obj.GetName(),
+								fmt.Errorf("violates PodSecurity \"restricted:latest\""),
+							)
+						}
+						return base.Create(ctx, obj, opts...)
+					},
+				}).
+				Build()
+
+			ready, err := kv.EnsureHyperVWarmCopyPod(vm, step)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(ready).To(BeFalse())
+			Expect(step.HasError()).To(BeTrue())
+			Expect(step.MarkedCompleted()).To(BeTrue())
+			Expect(step.Error.Reasons[0]).To(ContainSubstring("restricted:latest"))
 		})
 	})
 

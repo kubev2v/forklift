@@ -148,10 +148,11 @@ const (
 	ResourceWaitForReboot = "wait-for-reboot"
 )
 
-// User
+// User / group for volume ownership. FSGroup makes block device nodes
+// writable without hardcoding RunAsUser (OpenShift assigns the UID).
 const (
-	// Qemu user
-	qemuUser = int64(107)
+	qemuUser  = int64(107)
+	qemuGroup = int64(107)
 )
 
 // Labels
@@ -5308,6 +5309,12 @@ func (r *KubeVirt) EnsureHyperVWarmCopyPod(vm *plan.VMStatus, step *plan.Step) (
 	}
 	err = r.Destination.Create(context.TODO(), newPod)
 	if err != nil {
+		// PSA / admission rejections will not become creatable on retry.
+		if k8serr.IsForbidden(err) || k8serr.IsInvalid(err) {
+			step.AddError(err.Error())
+			step.MarkCompleted()
+			return false, nil
+		}
 		return false, liberr.Wrap(err)
 	}
 	r.Log.Info("Created HyperV warm copy pod",
@@ -5414,6 +5421,8 @@ func (r *KubeVirt) buildHyperVWarmCopyPod(vm *plan.VMStatus) (*core.Pod, error) 
 	}
 
 	allowEsc := false
+	nonRoot := true
+	fsGroup := qemuGroup
 	labels := r.hyperVWarmCopyLabels(vm.ID)
 	labels["iteration"] = strconv.Itoa(vm.Warm.Successes)
 
@@ -5461,8 +5470,15 @@ func (r *KubeVirt) buildHyperVWarmCopyPod(vm *plan.VMStatus) (*core.Pod, error) 
 		})
 	}
 
+	// Restricted PSA fields. FSGroup matches the
+	// conversion pod so kubelet owns /dev/blockN for the non-root UID.
 	podSpec := core.PodSpec{
 		RestartPolicy: core.RestartPolicyNever,
+		SecurityContext: &core.PodSecurityContext{
+			RunAsNonRoot:   &nonRoot,
+			FSGroup:        &fsGroup,
+			SeccompProfile: &core.SeccompProfile{Type: core.SeccompProfileTypeRuntimeDefault},
+		},
 		Containers: []core.Container{{
 			Name:            "copy",
 			Image:           getVirtV2vImage(r.Plan),
@@ -5489,6 +5505,7 @@ func (r *KubeVirt) buildHyperVWarmCopyPod(vm *plan.VMStatus) (*core.Pod, error) 
 			},
 			SecurityContext: &core.SecurityContext{
 				AllowPrivilegeEscalation: &allowEsc,
+				Capabilities:             &core.Capabilities{Drop: []core.Capability{"ALL"}},
 			},
 		}},
 		Volumes: volumes,
