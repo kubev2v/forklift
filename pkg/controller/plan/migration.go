@@ -67,6 +67,10 @@ const (
 // Minimum time between download-cookie refreshes for the same DataVolume.
 const cookieRefreshCooldown = time.Minute
 
+// StepReasonSnapshotRemovalTimeout is the step Reason when the final
+// snapshot removal wait times out. The step completes with a warning.
+const StepReasonSnapshotRemovalTimeout = "SnapshotRemovalTimeout"
+
 // Migration.
 type Migration struct {
 	*plancontext.Context
@@ -686,6 +690,15 @@ func (r *Migration) removeLastWarmSnapshot(vm *plan.VMStatus) {
 	n := len(vm.Warm.Precopies)
 	if n < 1 {
 		return
+	}
+	for _, step := range vm.Pipeline {
+		// The final wait gave up on removal. The timeout warning told the
+		// operator to remove the snapshot manually. Do not remove it again.
+		if step.Name == planmigrbase.WaitForSnapshotConsolidation && step.Reason == StepReasonSnapshotRemovalTimeout {
+			r.Log.Info("Skipping warm snapshot cleanup, the final removal wait timed out.",
+				"vm", vm.String())
+			return
+		}
 	}
 	snapshot := vm.Warm.Precopies[n-1].Snapshot
 	r.Log.Info("Removing warm migration snapshot.", "vm", vm.String(), "snapshot", snapshot)
@@ -1629,17 +1642,52 @@ func (r *Migration) execute(vm *plan.VMStatus) (err error) {
 				break
 			}
 			precopy := vm.Warm.Precopies[len(vm.Warm.Precopies)-1]
-			ready, err := r.provider.CheckSnapshotRemove(vm.Ref, precopy, r.kubevirt.loadHosts)
-			if err != nil {
-				if vm.Phase == api.PhaseWaitForFinalSnapshotRemoval {
-					step.AddWarning(err.Error())
-				} else {
-					step.AddError(err.Error())
+			ready, checkErr := r.provider.CheckSnapshotRemove(vm.Ref, precopy, r.kubevirt.loadHosts)
+			if vm.Phase != api.PhaseWaitForFinalSnapshotRemoval {
+				// Fail only when the snapshot is still present.
+				// A task error with the snapshot gone is a warning.
+				if ready {
+					if checkErr != nil {
+						step.AddWarning(checkErr.Error())
+					}
+					r.NextPhase(vm)
+					break
 				}
-				err = nil
+				if checkErr != nil {
+					step.AddError(checkErr.Error())
+					break
+				}
 				break
 			}
+			if checkErr != nil {
+				// The migration is already complete. Record the error as a
+				// warning only.
+				step.AddWarning(checkErr.Error())
+			}
 			if ready {
+				r.NextPhase(vm)
+				break
+			}
+			// The step Started time is the clock. It lives in the plan status so
+			// requeues and restarts do not reset it. The timeout bounds healthy
+			// waits and unconfirmable checks alike.
+			step.MarkStarted()
+			elapsed := time.Since(step.Started.Time)
+			if elapsed >= time.Duration(Settings.SnapshotRemovalTimeout)*time.Minute {
+				// The migrated VM is already running. Do not block the plan on
+				// source cleanup.
+				step.AddWarning(fmt.Sprintf(
+					"Final snapshot removal not confirmed within %d minutes (elapsed %s). Snapshot: %q, removal task: %q. Inspect the source VM's snapshot tree and runtime.consolidationNeeded, and remove the leftover snapshot manually if present.",
+					Settings.SnapshotRemovalTimeout,
+					elapsed.Round(time.Second),
+					precopy.Snapshot,
+					precopy.RemoveTaskId))
+				step.Reason = StepReasonSnapshotRemovalTimeout
+				r.Log.Info("Giving up on the final snapshot removal after the bounded wait.",
+					"vm", vm.String(),
+					"snapshot", precopy.Snapshot,
+					"taskId", precopy.RemoveTaskId,
+					"elapsed", elapsed.Round(time.Second))
 				r.NextPhase(vm)
 			}
 		case api.PhaseCreateInitialSnapshot, api.PhaseCreateSnapshot, api.PhaseCreateFinalSnapshot:

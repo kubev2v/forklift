@@ -280,3 +280,41 @@ func TestInventory_ServiceSchemeOverride(t *testing.T) {
 		t.Fatalf("Scheme = %q, want http", inv.Scheme)
 	}
 }
+
+// TestMigration_SnapshotRemovalSettings pins the env names of the
+// snapshot removal knobs.
+func TestMigration_SnapshotRemovalSettings(t *testing.T) {
+	tests := []struct {
+		name string
+		env  string
+		get  func(*Migration) int
+		def  int
+		over int
+	}{
+		{"removal timeout", "SNAPSHOT_REMOVAL_TIMEOUT_MINUTES", func(m *Migration) int { return m.SnapshotRemovalTimeout }, 120, 45},
+		{"status check rate", "SNAPSHOT_STATUS_CHECK_RATE_SECONDS", func(m *Migration) int { return m.SnapshotStatusCheckRate }, 10, 15},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name+" default", func(t *testing.T) {
+			unsetenv(t, tt.env)
+			m, err := loadMigration(t)
+			if err != nil {
+				t.Fatalf("Load() error = %v", err)
+			}
+			if got := tt.get(m); got != tt.def {
+				t.Fatalf("%s = %d, want default %d", tt.env, got, tt.def)
+			}
+		})
+		t.Run(tt.name+" override", func(t *testing.T) {
+			t.Setenv(tt.env, strconv.Itoa(tt.over))
+			m, err := loadMigration(t)
+			if err != nil {
+				t.Fatalf("Load() error = %v", err)
+			}
+			if got := tt.get(m); got != tt.over {
+				t.Fatalf("%s = %d, want %d", tt.env, got, tt.over)
+			}
+		})
+	}
+}
