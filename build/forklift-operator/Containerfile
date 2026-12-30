@@ -12,7 +12,14 @@ WORKDIR /app
 COPY operator/requirements.yml requirements.yml
 COPY operator/watches.yaml watches.yaml
 COPY operator/roles roles
-RUN ansible-galaxy collection install -r /app/requirements.yml
+# Install collections from the local prefetch cache when populated
+# (make fetch-operator-collections); otherwise fall back to galaxy.ansible.com.
+COPY build/forklift-operator/prefetch/ collections-prefetch/
+RUN if ls collections-prefetch/*.tar.gz >/dev/null 2>&1; then \
+        ansible-galaxy collection install collections-prefetch/*.tar.gz ; \
+    else \
+        ansible-galaxy collection install -r /app/requirements.yml ; \
+    fi
 
 ARG GIT_COMMIT=unknown
 ARG BUILD_DATE=unknown
