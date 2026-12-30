@@ -205,6 +205,7 @@ var _ = Describe("apply", func() {
 
 		vm := applyUpdate(types.ObjectUpdateKindEnter,
 			types.PropertyChange{Op: Assign, Name: fUUID, Val: "uuid-1"},
+			types.PropertyChange{Op: Assign, Name: fHardwareVersion, Val: "vmx-13"},
 			types.PropertyChange{Op: Assign, Name: fAnnotation, Val: "First line\nSecond line"},
 			types.PropertyChange{Op: Assign, Name: fCustomValue, Val: types.ArrayOfCustomFieldValue{
 				CustomFieldValue: []types.BaseCustomFieldValue{
@@ -216,6 +217,7 @@ var _ = Describe("apply", func() {
 			}},
 		)
 		Expect(vm.Annotation).To(Equal("First line\nSecond line"))
+		Expect(vm.HardwareVersion).To(Equal("vmx-13"))
 		Expect(vm.CustomValues).To(Equal(customValues))
 
 		vm = applyUpdate(types.ObjectUpdateKindModify,

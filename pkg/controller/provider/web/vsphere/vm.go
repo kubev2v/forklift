@@ -284,6 +284,7 @@ type VM struct {
 	VM1
 	PolicyVersion            int                    `json:"policyVersion"`
 	UUID                     string                 `json:"uuid"`
+	HardwareVersion          string                 `json:"hardwareVersion,omitempty"`
 	InstanceUUID             string                 `json:"instanceUuid"`
 	Firmware                 string                 `json:"firmware"`
 	Annotations              string                 `json:"annotations,omitempty"`
@@ -341,6 +342,7 @@ func (r *VM) With(m *model.VM) {
 	r.VM1.With(m)
 	r.PolicyVersion = m.PolicyVersion
 	r.UUID = m.UUID
+	r.HardwareVersion = m.HardwareVersion
 	r.InstanceUUID = m.InstanceUUID
 	r.Firmware = m.Firmware
 	r.Annotations = m.Annotation

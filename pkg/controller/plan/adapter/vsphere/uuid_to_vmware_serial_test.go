@@ -5,6 +5,24 @@ import (
 	. "github.com/onsi/gomega"
 )
 
+var _ = Describe("firmwareUUID", func() {
+	It("reverses the first three fields on hardware version 13 and later", func() {
+		uuid := "42060c01-54d6-02cc-a466-1c6f2018d2db"
+		Expect(firmwareUUID(uuid, "vmx-13")).To(Equal("010c0642-d654-cc02-a466-1c6f2018d2db"))
+		Expect(firmwareUUID(uuid, "vmx-21")).To(Equal("010c0642-d654-cc02-a466-1c6f2018d2db"))
+	})
+
+	It("keeps config.uuid on hardware versions older than 13", func() {
+		uuid := "42060c01-54d6-02cc-a466-1c6f2018d2db"
+		Expect(firmwareUUID(uuid, "vmx-11")).To(Equal(uuid))
+		Expect(firmwareUUID(uuid, "")).To(Equal(uuid))
+	})
+
+	It("returns a non-UUID unchanged", func() {
+		Expect(firmwareUUID("not-a-uuid", "vmx-13")).To(Equal("not-a-uuid"))
+	})
+})
+
 var _ = Describe("UUIDToVMwareSerial", func() {
 	DescribeTable("should convert valid UUIDs to VMware serial format",
 		func(input string, expected string) {

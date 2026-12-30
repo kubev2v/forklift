@@ -1178,6 +1178,10 @@ func (v *VmAdapter) Apply(u types.ObjectUpdate) {
 				if s, cast := p.Val.(string); cast {
 					v.model.UUID = s
 				}
+			case fHardwareVersion:
+				if s, cast := p.Val.(string); cast {
+					v.model.HardwareVersion = s
+				}
 			case fInstanceUUID:
 				if s, cast := p.Val.(string); cast {
 					v.model.InstanceUUID = s
