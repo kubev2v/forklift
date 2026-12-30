@@ -338,7 +338,17 @@ build-validation-image: check_container_runtime
 push-validation-image: build-validation-image
 	$(CONTAINER_CMD) push $(VALIDATION_IMAGE)$(PLATFORM_SUFFIX)
 
-build-operator-image: check_container_runtime
+FORKLIFT_COLLECTIONS_PREFETCH := build/forklift-operator/prefetch
+
+fetch-operator-collections:
+	bash build/forklift-operator/scripts/fetch-collections.sh
+
+ensure-operator-collections:
+	@if ls $(FORKLIFT_COLLECTIONS_PREFETCH)/*.tar.gz >/dev/null 2>&1; then :; \
+	else bash build/forklift-operator/scripts/fetch-collections.sh || \
+		echo "Note: collections not prefetched; the image build will install them from galaxy.ansible.com."; fi
+
+build-operator-image: check_container_runtime ensure-operator-collections
 	$(CONTAINER_CMD) build $(PLATFORM_FLAG) $(BUILD_LABEL_ARGS) -t $(OPERATOR_IMAGE)$(PLATFORM_SUFFIX) -f build/forklift-operator/Containerfile .
 
 push-operator-image: build-operator-image
