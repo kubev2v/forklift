@@ -5309,9 +5309,13 @@ func (r *KubeVirt) EnsureHyperVWarmCopyPod(vm *plan.VMStatus, step *plan.Step) (
 	}
 	err = r.Destination.Create(context.TODO(), newPod)
 	if err != nil {
-		// Permanent: Invalid or PSA Forbidden. Retry: quota Forbidden.
-		if k8serr.IsInvalid(err) ||
-			(k8serr.IsForbidden(err) && !strings.Contains(strings.ToLower(err.Error()), "exceeded quota")) {
+
+		if k8serr.IsForbidden(err) && strings.Contains(strings.ToLower(err.Error()), "exceeded quota") {
+			r.Log.Info("Waiting for quota before warm copy", "vm", vm.String())
+			return false, nil
+		}
+		// Permanent: Invalid or PSA Forbidden.
+		if k8serr.IsInvalid(err) || k8serr.IsForbidden(err) {
 			step.AddError(err.Error())
 			step.MarkCompleted()
 			return false, nil

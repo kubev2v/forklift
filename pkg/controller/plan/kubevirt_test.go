@@ -1708,7 +1708,7 @@ var _ = ginkgo.Describe("kubevirt tests", func() {
 			Expect(step.Error.Reasons[0]).To(ContainSubstring("restricted:latest"))
 		})
 
-		ginkgo.It("keeps quota Forbidden create errors retryable", func() {
+		ginkgo.It("waits on quota Forbidden without failing the step or returning an error", func() {
 			disks := []hvmodel.Disk{{Base: hvmodel.Base{ID: "disk-0"}}}
 			kv := newWarmCopyKubevirt(disks, []string{"disk-0"})
 			vm := newWarmVM(0, []plan.DiskDelta{parentDelta})
@@ -1738,9 +1738,9 @@ var _ = ginkgo.Describe("kubevirt tests", func() {
 				}).
 				Build()
 
+			// false, nil keeps Migration.Run moving to later VMs.
 			ready, err := kv.EnsureHyperVWarmCopyPod(vm, step)
-			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(ContainSubstring("exceeded quota"))
+			Expect(err).ToNot(HaveOccurred())
 			Expect(ready).To(BeFalse())
 			Expect(step.HasError()).To(BeFalse())
 			Expect(step.MarkedCompleted()).To(BeFalse())
