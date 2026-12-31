@@ -471,6 +471,11 @@ func (r *Reconciler) execute(plan *api.Plan) (reQ time.Duration, err error) {
 	// No active migration.
 	// Select the next pending migration as the (active) migration.
 	if migration == nil && len(pending) > 0 {
+		// A previous migration may have reached a terminal snapshot without its
+		// CR being reflected yet (e.g. blocker-failed while the plan was not
+		// Ready). Reflect it now, while the shared VM status still belongs to
+		// it, before the new migration resets that status (MTV-7968).
+		r.reflectTerminalSnapshots(plan)
 		migration = pending[0]
 		ctx.SetMigration(migration)
 		snapshot = r.newSnapshot(ctx)
@@ -624,6 +629,56 @@ func criticalOrErrorCondition(plan *api.Plan, gracePeriod time.Duration) string 
 	return strings.Join(messages, "; ")
 }
 
+// reflectTerminalSnapshots writes the result of migrations whose snapshots
+// already reached a terminal state onto their Migration CRs. The plan VM status
+// is shared and is reset for the next migration, so a terminal migration that
+// has not been reflected yet (for example one failed by
+// failExecutingMigrationOnBlocker while the plan was not Ready) must receive its
+// own VM results before that reset, or it would later be reflected together with
+// a newer migration's VMs (MTV-7968). Snapshots older than the active one get
+// conditions only so they never claim VM results that are no longer theirs.
+func (r *Reconciler) reflectTerminalSnapshots(plan *api.Plan) {
+	active := plan.Status.Migration.ActiveSnapshot()
+	for i := range plan.Status.Migration.History {
+		snapshot := &plan.Status.Migration.History[i]
+		if !snapshot.HasAnyCondition(Canceled, Failed, Succeeded) {
+			continue
+		}
+		if snapshot.Migration.Name == "" || snapshot.Migration.Namespace == "" {
+			continue
+		}
+		migration := &api.Migration{}
+		key := client.ObjectKey{
+			Namespace: snapshot.Migration.Namespace,
+			Name:      snapshot.Migration.Name,
+		}
+		if err := r.Get(context.TODO(), key, migration); err != nil {
+			continue
+		}
+		if migration.Status.HasAnyCondition(Canceled, Failed, Succeeded) {
+			continue
+		}
+		migration.Status.MarkCompleted()
+		for _, t := range []string{Failed, Canceled, Succeeded} {
+			if cnd := snapshot.FindCondition(t); cnd != nil {
+				migration.Status.SetCondition(*cnd)
+			}
+		}
+		if snapshot == active {
+			migration.Status.VMs = plan.Status.Migration.VMs
+		}
+		if err := r.Status().Update(context.TODO(), migration); err != nil {
+			r.Log.Error(
+				err,
+				"Couldn't reflect terminal migration snapshot.",
+				"migration",
+				path.Join(
+					migration.GetNamespace(),
+					migration.GetName()))
+		}
+	}
+}
+
 // Create a new snapshot.
 // Return: The new active snapshot.
 func (r *Reconciler) newSnapshot(ctx *plancontext.Context) *planapi.Snapshot {
@@ -758,7 +813,18 @@ func (r *Reconciler) pendingMigrations(plan *api.Plan) (list []*api.Migration, e
 			continue
 		}
 		if found, snapshot := plan.Status.Migration.SnapshotWithMigration(migration.UID); found {
-			if snapshot.HasCondition(Canceled) {
+			// A snapshot that reached a terminal state must not be re-selected
+			// as a pending migration. This matters for snapshots failed by
+			// failExecutingMigrationOnBlocker(): the source provider outage
+			// that triggered the blocker also gives the Migration CR a
+			// PlanNotReady blocker condition, which suppresses reflectPlan()
+			// from mirroring the snapshot's Failed condition onto the
+			// Migration CR. Without this check, once the provider recovers,
+			// the same (still non-terminal) Migration CR is re-selected,
+			// its Failed snapshot replaced with a fresh one, and the plan's
+			// Failed condition deleted — silently re-running a migration
+			// the user was told had failed (MTV-7968).
+			if snapshot.HasAnyCondition(Canceled, Failed, Succeeded) {
 				r.Log.Info(
 					"Migration ignored.",
 					"migration",
