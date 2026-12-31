@@ -132,6 +132,7 @@ const (
 	fIormConfiguration                = "iormConfiguration"
 	// VM
 	fUUID                     = "config.uuid"
+	fHardwareVersion          = "config.version"
 	fInstanceUUID             = "config.instanceUuid"
 	fFirmware                 = "config.firmware"
 	fAnnotation               = "config.annotation"
@@ -1182,6 +1183,7 @@ func (r *Collector) vmPathSet() []string {
 		fName,
 		fParent,
 		fUUID,
+		fHardwareVersion,
 		fInstanceUUID,
 		fFirmware,
 		fAnnotation,

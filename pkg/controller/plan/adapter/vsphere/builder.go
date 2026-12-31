@@ -46,6 +46,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
+	k8stypes "k8s.io/apimachinery/pkg/types"
 	k8svalidation "k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/util/version"
 	"k8s.io/utils/ptr"
@@ -1273,6 +1274,7 @@ func (r *Builder) getSystemSerial(vm *model.VM) string {
 func (r *Builder) mapFirmware(vm *model.VM, object *cnv.VirtualMachineSpec) {
 	firmware := &cnv.Firmware{
 		Serial: r.getSystemSerial(vm),
+		UUID:   k8stypes.UID(firmwareUUID(vm.UUID, vm.HardwareVersion)),
 	}
 	switch vm.Firmware {
 	case Efi:

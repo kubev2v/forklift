@@ -3,6 +3,7 @@ package vsphere
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -39,4 +40,37 @@ func UUIDToVMwareSerial(uuid string) string {
 
 	// Combine with VMware prefix and separator
 	return fmt.Sprintf("VMware-%s-%s", firstPart, secondPart)
+}
+
+// firmwareUUID reverses the first three fields of a VMware config.uuid when
+// the VM hardware version is 13 or later. Older versions present config.uuid unchanged.
+// Input:  "42060c01-54d6-02cc-a466-1c6f2018d2db", "vmx-13"
+// Output: "010c0642-d654-cc02-a466-1c6f2018d2db"
+func firmwareUUID(uuid, hardwareVersion string) string {
+	if !smbiosUUIDSwapped(hardwareVersion) {
+		return uuid
+	}
+	uuidRegex := regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+	if !uuidRegex.MatchString(uuid) {
+		return uuid
+	}
+	h := strings.ToLower(strings.ReplaceAll(uuid, "-", ""))
+	rev := func(s string) string {
+		out := make([]byte, len(s))
+		for i := 0; i < len(s); i += 2 {
+			out[len(s)-2-i] = s[i]
+			out[len(s)-1-i] = s[i+1]
+		}
+		return string(out)
+	}
+	return fmt.Sprintf("%s-%s-%s-%s-%s", rev(h[0:8]), rev(h[8:12]), rev(h[12:16]), h[16:20], h[20:32])
+}
+
+// smbiosUUIDSwapped reports whether this hardware version presents the
+// SMBIOS UUID with the first three fields reversed. vSphere reports the
+// version as "vmx-13".
+func smbiosUUIDSwapped(hardwareVersion string) bool {
+	v := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(hardwareVersion)), "vmx-")
+	n, err := strconv.Atoi(v)
+	return err == nil && n >= 13
 }
