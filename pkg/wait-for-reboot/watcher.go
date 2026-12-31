@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/serializer"
@@ -47,6 +48,13 @@ const (
 	defaultRebootSec     = 300
 	phasePollInterval    = 5 * time.Second
 	vmiNotRunningSnippet = "VMI is not running"
+	// vmiStartCheckGrace is how long the console connection is retried
+	// while the VMI has never been Running before the VMI object itself
+	// is inspected for a state it cannot recover from (MTV-5742).
+	vmiStartCheckGrace = 5 * time.Minute
+	// podScheduledCondition is the virt-launcher pod's PodScheduled
+	// condition, which Kubevirt propagates onto the VMI status.
+	podScheduledCondition cnv.VirtualMachineInstanceConditionType = "PodScheduled"
 )
 
 // Config holds watcher settings loaded from environment variables.
@@ -126,7 +134,7 @@ func Watch(ctx context.Context, restCfg *rest.Config, lg *log.Logger, cfg *Confi
 	lg.Printf("waiting for signal %q on VMI %s/%s serial console (overall TIMEOUT=%s)",
 		cfg.Signal, cfg.VMINamespace, cfg.VMIName, cfg.OverallTimeout)
 
-	conn, err := connectSerialConsoleUntil(overallCtx, restCfg, cfg, lg)
+	conn, err := connectSerialConsoleUntil(overallCtx, restCfg, kvREST, cfg, lg)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 			lg.Printf("overall timeout exceeded before observing serial signal %q", cfg.Signal)
@@ -184,7 +192,8 @@ func kubevirtRESTClient(cfg *rest.Config) (*rest.RESTClient, error) {
 	return rest.RESTClientFor(copyCfg)
 }
 
-func connectSerialConsoleUntil(ctx context.Context, restCfg *rest.Config, cfg *Config, lg *log.Logger) (*websocket.Conn, error) {
+func connectSerialConsoleUntil(ctx context.Context, restCfg *rest.Config, kvREST *rest.RESTClient, cfg *Config, lg *log.Logger) (*websocket.Conn, error) {
+	notRunningSince := time.Time{}
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -208,6 +217,22 @@ func connectSerialConsoleUntil(ctx context.Context, restCfg *rest.Config, cfg *C
 		if !isVMINotRunningDialErr(err) {
 			return nil, err
 		}
+		if notRunningSince.IsZero() {
+			notRunningSince = time.Now()
+		} else if time.Since(notRunningSince) >= vmiStartCheckGrace {
+			// The VMI has never been Running for an extended period:
+			// check whether it is stuck in a state it cannot recover
+			// from (unschedulable, failed) and fail fast instead of
+			// silently burning the overall timeout (MTV-5742).
+			vmi, getErr := fetchVMI(ctx, kvREST, cfg.VMINamespace, cfg.VMIName)
+			if getErr != nil {
+				lg.Printf("checking VMI for unrecoverable start failure: %v", getErr)
+			} else if reason := vmiStartFailureReason(vmi); reason != "" {
+				return nil, fmt.Errorf(
+					"VMI is not running: %s. Failing fast after %s of unsuccessful console connection attempts",
+					reason, time.Since(notRunningSince).Round(time.Second))
+			}
+		}
 		lg.Printf("VMI is not running yet; retrying console connection in %s (%v)", phasePollInterval, err)
 		select {
 		case <-ctx.Done():
@@ -215,6 +240,33 @@ func connectSerialConsoleUntil(ctx context.Context, restCfg *rest.Config, cfg *C
 		case <-time.After(phasePollInterval):
 		}
 	}
+}
+
+// vmiStartFailureReason returns a human-readable reason when the VMI can
+// never reach the Running phase, or "" when it still may. Kubevirt
+// propagates the virt-launcher pod's conditions onto the VMI status: a
+// PodScheduled=False condition (for example reason Unschedulable from the
+// scheduler) or a Failed phase means the VMI will not start.
+func vmiStartFailureReason(vmi *cnv.VirtualMachineInstance) string {
+	if vmi == nil {
+		return ""
+	}
+	if vmi.Status.Phase == cnv.Failed {
+		return fmt.Sprintf("phase is %s", vmi.Status.Phase)
+	}
+	for _, c := range vmi.Status.Conditions {
+		if c.Type == podScheduledCondition && c.Status == core.ConditionFalse {
+			reason := c.Reason
+			if reason == "" {
+				reason = "unknown reason"
+			}
+			if c.Message != "" {
+				return fmt.Sprintf("%s (%s)", reason, c.Message)
+			}
+			return reason
+		}
+	}
+	return ""
 }
 
 func isVMINotRunningDialErr(err error) bool {
@@ -272,7 +324,7 @@ func waitForSignalOnConn(ctx context.Context, conn *websocket.Conn, signal strin
 	}
 }
 
-func fetchVMIPhase(ctx context.Context, c *rest.RESTClient, namespace, name string) (cnv.VirtualMachineInstancePhase, error) {
+func fetchVMI(ctx context.Context, c *rest.RESTClient, namespace, name string) (*cnv.VirtualMachineInstance, error) {
 	vmi := &cnv.VirtualMachineInstance{}
 	err := c.Get().
 		Namespace(namespace).
@@ -280,6 +332,14 @@ func fetchVMIPhase(ctx context.Context, c *rest.RESTClient, namespace, name stri
 		Name(name).
 		Do(ctx).
 		Into(vmi)
+	if err != nil {
+		return nil, err
+	}
+	return vmi, nil
+}
+
+func fetchVMIPhase(ctx context.Context, c *rest.RESTClient, namespace, name string) (cnv.VirtualMachineInstancePhase, error) {
+	vmi, err := fetchVMI(ctx, c, namespace, name)
 	if err != nil {
 		return "", err
 	}
