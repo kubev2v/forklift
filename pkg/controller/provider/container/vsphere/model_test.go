@@ -1933,3 +1933,566 @@ func storageCheckAPI(t *testing.T, server http.Handler, collection, id string, c
 		})
 	}
 }
+
+func TestUpdateDisks_preservesChangeTrackingEnabled(t *testing.T) {
+	unit := int32(1)
+	v := &VmAdapter{
+		model: model.VM{
+			Controllers: []model.Controller{{Key: 1000, BusNumber: 0, Bus: SCSI}},
+			Disks: []model.Disk{
+				{
+					Key:                   2000,
+					ControllerKey:         1000,
+					BusNumber:             0,
+					UnitNumber:            0,
+					Bus:                   SCSI,
+					BusAddress:            "scsi0:0",
+					Capacity:              18253611008,
+					ChangeTrackingEnabled: true,
+				},
+			},
+		},
+	}
+
+	// Device-only update (snapshot or disk resize): no ExtraConfig, so CBT
+	// was not collected and must keep the stored value. The disk also moved
+	// to another unit (scsi0:1) — the device key is the identity, the bus
+	// address is only an attachment slot.
+	v.updateDisks(&types.ArrayOfVirtualDevice{VirtualDevice: []types.BaseVirtualDevice{
+		&types.VirtualDisk{
+			VirtualDevice: types.VirtualDevice{
+				Key:           2000,
+				ControllerKey: 1000,
+				UnitNumber:    &unit,
+				Backing: &types.VirtualDiskFlatVer2BackingInfo{
+					VirtualDeviceFileBackingInfo: types.VirtualDeviceFileBackingInfo{
+						FileName: "[ds] vm/disk.vmdk",
+					},
+				},
+			},
+			CapacityInBytes: 19327352832,
+		},
+	}})
+
+	if len(v.model.Disks) != 1 {
+		t.Fatalf("got %d disks, want 1", len(v.model.Disks))
+	}
+	if v.model.Disks[0].Capacity != 19327352832 {
+		t.Errorf("Capacity = %d, want updated capacity", v.model.Disks[0].Capacity)
+	}
+	if v.model.Disks[0].BusAddress != "scsi0:1" {
+		t.Errorf("BusAddress = %q, want scsi0:1 (disk moved)", v.model.Disks[0].BusAddress)
+	}
+	if !v.model.Disks[0].ChangeTrackingEnabled {
+		t.Errorf("ChangeTrackingEnabled = false, want true preserved across device-only update")
+	}
+}
+
+// A new disk at a slot previously held by a CBT-enabled disk must not
+// inherit the old occupant's flag: the device key is the identity.
+func TestUpdateDisks_newDiskAtOccupiedSlotKeepsCollectedCBT(t *testing.T) {
+	unit := int32(0)
+	v := &VmAdapter{
+		model: model.VM{
+			Controllers: []model.Controller{{Key: 1000, BusNumber: 0, Bus: SCSI}},
+			Disks: []model.Disk{
+				{
+					Key:                   2000,
+					ControllerKey:         1000,
+					BusNumber:             0,
+					UnitNumber:            0,
+					Bus:                   SCSI,
+					BusAddress:            "scsi0:0",
+					ChangeTrackingEnabled: true,
+				},
+			},
+		},
+	}
+
+	v.updateDisks(&types.ArrayOfVirtualDevice{VirtualDevice: []types.BaseVirtualDevice{
+		&types.VirtualDisk{
+			VirtualDevice: types.VirtualDevice{
+				Key:           2500,
+				ControllerKey: 1000,
+				UnitNumber:    &unit,
+				Backing: &types.VirtualDiskFlatVer2BackingInfo{
+					VirtualDeviceFileBackingInfo: types.VirtualDeviceFileBackingInfo{
+						FileName: "[ds] vm/disk2.vmdk",
+					},
+				},
+			},
+		},
+	}})
+
+	if len(v.model.Disks) != 1 {
+		t.Fatalf("got %d disks, want 1", len(v.model.Disks))
+	}
+	if v.model.Disks[0].ChangeTrackingEnabled {
+		t.Errorf("ChangeTrackingEnabled = true, want false: new disk must not inherit the previous slot occupant's CBT")
+	}
+}
+
+func TestApply_deviceOnlyUpdatePreservesDiskCBT(t *testing.T) {
+	unit := int32(0)
+	v := &VmAdapter{
+		model: model.VM{
+			Controllers: []model.Controller{{Key: 1000, BusNumber: 0, Bus: SCSI}},
+		},
+	}
+
+	// Initial inventory sync: ExtraConfig enables CBT, then devices arrive.
+	v.Apply(types.ObjectUpdate{
+		ChangeSet: []types.PropertyChange{
+			{
+				Name: fExtraConfig,
+				Op:   Assign,
+				Val: types.ArrayOfOptionValue{
+					OptionValue: []types.BaseOptionValue{
+						&types.OptionValue{Key: "ctkEnabled", Value: "true"},
+						&types.OptionValue{Key: "scsi0:0.ctkEnabled", Value: "true"},
+					},
+				},
+			},
+			{
+				Name: fDevices,
+				Op:   Assign,
+				Val: types.ArrayOfVirtualDevice{
+					VirtualDevice: []types.BaseVirtualDevice{
+						&types.ParaVirtualSCSIController{
+							VirtualSCSIController: types.VirtualSCSIController{
+								VirtualController: types.VirtualController{
+									VirtualDevice: types.VirtualDevice{Key: 1000},
+									BusNumber:     0,
+									Device:        []int32{2000},
+								},
+							},
+						},
+						&types.VirtualDisk{
+							VirtualDevice: types.VirtualDevice{
+								Key:           2000,
+								ControllerKey: 1000,
+								UnitNumber:    &unit,
+								Backing: &types.VirtualDiskFlatVer2BackingInfo{
+									VirtualDeviceFileBackingInfo: types.VirtualDeviceFileBackingInfo{
+										FileName: "[ds] vm/disk.vmdk",
+									},
+								},
+							},
+							CapacityInBytes: 18253611008,
+						},
+					},
+				},
+			},
+		},
+	})
+
+	if !v.model.ChangeTrackingEnabled {
+		t.Fatalf("VM ChangeTrackingEnabled = false after ExtraConfig, want true")
+	}
+	if len(v.model.Disks) != 1 || !v.model.Disks[0].ChangeTrackingEnabled {
+		t.Fatalf("disk CBT = %#v, want enabled", v.model.Disks)
+	}
+
+	// Device-only modify (snapshot / disk extend): ExtraConfig is not resent.
+	v.Apply(types.ObjectUpdate{
+		ChangeSet: []types.PropertyChange{
+			{
+				Name: fDevices,
+				Op:   Assign,
+				Val: types.ArrayOfVirtualDevice{
+					VirtualDevice: []types.BaseVirtualDevice{
+						&types.ParaVirtualSCSIController{
+							VirtualSCSIController: types.VirtualSCSIController{
+								VirtualController: types.VirtualController{
+									VirtualDevice: types.VirtualDevice{Key: 1000},
+									BusNumber:     0,
+									Device:        []int32{2000},
+								},
+							},
+						},
+						&types.VirtualDisk{
+							VirtualDevice: types.VirtualDevice{
+								Key:           2000,
+								ControllerKey: 1000,
+								UnitNumber:    &unit,
+								Backing: &types.VirtualDiskFlatVer2BackingInfo{
+									VirtualDeviceFileBackingInfo: types.VirtualDeviceFileBackingInfo{
+										FileName: "[ds] vm/disk.vmdk",
+									},
+								},
+							},
+							CapacityInBytes: 19327352832,
+						},
+					},
+				},
+			},
+		},
+	})
+
+	if len(v.model.Disks) != 1 {
+		t.Fatalf("got %d disks after device-only update, want 1", len(v.model.Disks))
+	}
+	if v.model.Disks[0].Capacity != 19327352832 {
+		t.Errorf("Capacity = %d, want resized capacity", v.model.Disks[0].Capacity)
+	}
+	if !v.model.Disks[0].ChangeTrackingEnabled {
+		t.Errorf("disk ChangeTrackingEnabled cleared on device-only update (MTV-6825)")
+	}
+	if !v.model.ChangeTrackingEnabled {
+		t.Errorf("VM ChangeTrackingEnabled cleared unexpectedly")
+	}
+
+	// Fresh ExtraConfig overrides the preserved value.
+	v.Apply(types.ObjectUpdate{
+		ChangeSet: []types.PropertyChange{
+			{
+				Name: fExtraConfig,
+				Op:   Assign,
+				Val: types.ArrayOfOptionValue{
+					OptionValue: []types.BaseOptionValue{
+						&types.OptionValue{Key: "scsi0:0.ctkEnabled", Value: "false"},
+					},
+				},
+			},
+		},
+	})
+
+	if v.model.Disks[0].ChangeTrackingEnabled {
+		t.Errorf("disk ChangeTrackingEnabled = true after ExtraConfig disable, want false")
+	}
+}
+
+// Guest data is only reported while the VM runs: an empty report on
+// power-off must keep the stored values.
+// Power-off re-sync: the tools stop and vCenter clears guest.net IpConfig
+// and ipAddress, but retains other tools-reported values. Retained values
+// must not count as collected — the stored guest data is kept.
+func TestApply_guestDataEmptyReportKeepsStoredValues(t *testing.T) {
+	reported := func(value int64) *int64 { return &value }
+	v := &VmAdapter{
+		model: model.VM{
+			ToolsRunningStatus:       "guestToolsRunning",
+			GuestDisks:               []model.DiskMountPoint{{DiskPath: "C:", Capacity: reported(100), FreeSpace: reported(50), Key: 2000}},
+			GuestNetworks:            []model.GuestNetwork{{IP: "192.168.0.1", MAC: "aa:bb:cc:dd:ee:ff"}},
+			GuestIpStacks:            []model.GuestIpStack{{Gateway: "192.168.0.254", Network: "192.168.0.0"}},
+			GuestApps:                []model.GuestApp{{Name: "app", Version: "1.0"}},
+			GuestID:                  "rhel9_64Guest",
+			IpAddress:                "192.168.0.1",
+			HostName:                 "my-host",
+			GuestNameFromVmwareTools: "Red Hat Enterprise Linux 9",
+		},
+	}
+
+	v.Apply(types.ObjectUpdate{
+		ChangeSet: []types.PropertyChange{
+			{Name: fToolsRunningStatus, Op: Assign, Val: "guestToolsNotRunning"},
+			// Retained by vCenter after the tools stop; resent on re-sync.
+			{Name: fHostName, Op: Assign, Val: "retained-host"},
+			{Name: fGuestNameFromVmwareTools, Op: Assign, Val: "Retained Enterprise Linux 9"},
+			{Name: fGuestID, Op: Assign, Val: "retainedGuest"},
+			{Name: fGuestDisk, Op: Assign, Val: types.ArrayOfGuestDiskInfo{
+				GuestDiskInfo: []types.GuestDiskInfo{{
+					DiskPath: "D:", Capacity: 1, FreeSpace: 1,
+					Mappings: []types.GuestInfoVirtualDiskMapping{{Key: 2000}},
+				}},
+			}},
+			// Cleared by vCenter when the tools stop.
+			{Name: fGuestNet, Op: Assign, Val: types.ArrayOfGuestNicInfo{
+				GuestNicInfo: []types.GuestNicInfo{{MacAddress: "aa:bb:cc:dd:ee:ff"}},
+			}},
+			{Name: fGuestIpStack, Op: Assign, Val: types.ArrayOfGuestStackInfo{}},
+			{Name: fVmIpAddress, Op: Assign, Val: ""},
+			{
+				Name: fExtraConfig,
+				Op:   Assign,
+				Val: types.ArrayOfOptionValue{
+					OptionValue: []types.BaseOptionValue{
+						&types.OptionValue{Key: "guestinfo.appInfo", Value: ""},
+					},
+				},
+			},
+		},
+	})
+
+	if len(v.model.GuestDisks) != 1 || v.model.GuestDisks[0].DiskPath != "C:" {
+		t.Errorf("GuestDisks = %#v, want stored value kept on power off", v.model.GuestDisks)
+	}
+	if len(v.model.GuestNetworks) != 1 {
+		t.Errorf("GuestNetworks = %#v, want stored value kept on power off", v.model.GuestNetworks)
+	}
+	if len(v.model.GuestIpStacks) != 1 {
+		t.Errorf("GuestIpStacks = %#v, want stored value kept on power off", v.model.GuestIpStacks)
+	}
+	if len(v.model.GuestApps) != 1 {
+		t.Errorf("GuestApps = %#v, want stored value kept on power off", v.model.GuestApps)
+	}
+	if v.model.GuestID != "rhel9_64Guest" {
+		t.Errorf("GuestID = %q, want stored value kept on power off", v.model.GuestID)
+	}
+	if v.model.IpAddress != "192.168.0.1" {
+		t.Errorf("IpAddress = %q, want stored value kept on power off", v.model.IpAddress)
+	}
+	if v.model.HostName != "my-host" {
+		t.Errorf("HostName = %q, want stored value kept on power off", v.model.HostName)
+	}
+	if v.model.GuestNameFromVmwareTools != "Red Hat Enterprise Linux 9" {
+		t.Errorf("GuestNameFromVmwareTools = %q, want stored value kept on power off", v.model.GuestNameFromVmwareTools)
+	}
+}
+
+// Guest data collected (tools running): empty guest fields are then
+// authoritative and cleared.
+func TestApply_guestDataMixedReportClearsEmptyFields(t *testing.T) {
+	reported := func(value int64) *int64 { return &value }
+	v := &VmAdapter{
+		model: model.VM{
+			GuestNetworks:            []model.GuestNetwork{{IP: "192.168.0.1", MAC: "aa:bb:cc:dd:ee:ff"}},
+			GuestIpStacks:            []model.GuestIpStack{{Gateway: "192.168.0.254", Network: "192.168.0.0"}},
+			GuestDisks:               []model.DiskMountPoint{{DiskPath: "C:", Capacity: reported(100), Key: 2000}},
+			GuestApps:                []model.GuestApp{{Name: "app", Version: "1.0"}},
+			GuestID:                  "rhel9_64Guest",
+			IpAddress:                "192.168.0.1",
+			GuestNameFromVmwareTools: "Red Hat Enterprise Linux 9",
+		},
+	}
+
+	v.Apply(types.ObjectUpdate{
+		ChangeSet: []types.PropertyChange{
+			{Name: fToolsRunningStatus, Op: Assign, Val: "guestToolsRunning"},
+			{Name: fHostName, Op: Assign, Val: "reported-host"},
+			{Name: fGuestNet, Op: Assign, Val: types.ArrayOfGuestNicInfo{}},
+			{Name: fGuestIpStack, Op: Assign, Val: types.ArrayOfGuestStackInfo{}},
+			{Name: fGuestDisk, Op: Assign, Val: types.ArrayOfGuestDiskInfo{}},
+			{Name: fGuestID, Op: Assign, Val: ""},
+			{Name: fVmIpAddress, Op: Assign, Val: ""},
+			{Name: fGuestNameFromVmwareTools, Op: Assign, Val: ""},
+			{
+				Name: fExtraConfig,
+				Op:   Assign,
+				Val: types.ArrayOfOptionValue{
+					OptionValue: []types.BaseOptionValue{
+						&types.OptionValue{Key: "guestinfo.appInfo", Value: ""},
+					},
+				},
+			},
+		},
+	})
+
+	if v.model.HostName != "reported-host" {
+		t.Errorf("HostName = %q, want reported value applied", v.model.HostName)
+	}
+	if len(v.model.GuestNetworks) != 0 {
+		t.Errorf("GuestNetworks = %#v, want cleared: guest data was collected", v.model.GuestNetworks)
+	}
+	if len(v.model.GuestIpStacks) != 0 {
+		t.Errorf("GuestIpStacks = %#v, want cleared: guest data was collected", v.model.GuestIpStacks)
+	}
+	if len(v.model.GuestDisks) != 0 {
+		t.Errorf("GuestDisks = %#v, want cleared: guest data was collected", v.model.GuestDisks)
+	}
+	if len(v.model.GuestApps) != 0 {
+		t.Errorf("GuestApps = %#v, want cleared: guest data was collected", v.model.GuestApps)
+	}
+	if v.model.GuestID != "" {
+		t.Errorf("GuestID = %q, want cleared: guest data was collected", v.model.GuestID)
+	}
+	if v.model.IpAddress != "" {
+		t.Errorf("IpAddress = %q, want cleared: guest data was collected", v.model.IpAddress)
+	}
+	if v.model.GuestNameFromVmwareTools != "" {
+		t.Errorf("GuestNameFromVmwareTools = %q, want cleared: guest data was collected", v.model.GuestNameFromVmwareTools)
+	}
+}
+
+// An assignment without a value carries no status signal: it must neither
+// store a bogus status ("<nil>") nor close the guest gate.
+func TestApply_toolsStatusNilAssignmentCarriesNoSignal(t *testing.T) {
+	v := &VmAdapter{}
+	v.Apply(storageUpdate(fToolsRunningStatus, "guestToolsRunning"))
+	if v.model.ToolsRunningStatus != "guestToolsRunning" {
+		t.Fatalf("priming failed: status = %q", v.model.ToolsRunningStatus)
+	}
+	v.Apply(types.ObjectUpdate{ChangeSet: []types.PropertyChange{
+		{Name: fToolsRunningStatus, Op: types.PropertyChangeOpAssign, Val: nil},
+		{Name: fHostName, Op: types.PropertyChangeOpAssign, Val: "host-1"},
+	}})
+	if v.model.ToolsRunningStatus != "guestToolsRunning" {
+		t.Errorf("nil assignment corrupted the stored status: %q", v.model.ToolsRunningStatus)
+	}
+	if v.model.HostName != "host-1" {
+		t.Error("guest gate must stay open on a nil status assignment")
+	}
+}
+
+// A collected empty guest.disk report clears the stored drive letters,
+// regardless of whether devices arrive before or after it.
+func TestApply_collectedEmptyGuestDisksClearsDriveLetters(t *testing.T) {
+	unit := int32(0)
+	devices := types.ArrayOfVirtualDevice{VirtualDevice: []types.BaseVirtualDevice{
+		&types.VirtualDisk{
+			VirtualDevice: types.VirtualDevice{
+				Key:           2000,
+				ControllerKey: 1000,
+				UnitNumber:    &unit,
+				Backing: &types.VirtualDiskFlatVer2BackingInfo{
+					VirtualDeviceFileBackingInfo: types.VirtualDeviceFileBackingInfo{
+						FileName: "[ds] vm/disk.vmdk",
+					},
+				},
+			},
+		},
+	}}
+	guestProps := []types.PropertyChange{
+		{Name: fToolsRunningStatus, Op: Assign, Val: "guestToolsRunning"},
+		{Name: fGuestDisk, Op: Assign, Val: types.ArrayOfGuestDiskInfo{}},
+	}
+
+	stored := func() *VmAdapter {
+		return &VmAdapter{
+			model: model.VM{
+				Controllers: []model.Controller{{Key: 1000, BusNumber: 0, Bus: SCSI}},
+				Disks: []model.Disk{{
+					Key: 2000, ControllerKey: 1000, BusNumber: 0, UnitNumber: 0,
+					Bus: SCSI, WinDriveLetter: "c",
+				}},
+				GuestDisks: []model.DiskMountPoint{{DiskPath: `C:\`, Key: 2000}},
+			},
+		}
+	}
+
+	for _, order := range []string{"guest-then-devices", "devices-then-guest"} {
+		t.Run(order, func(t *testing.T) {
+			v := stored()
+			deviceChange := types.PropertyChange{Name: fDevices, Op: Assign, Val: devices}
+			changes := append(guestProps, deviceChange)
+			if order == "devices-then-guest" {
+				changes = append([]types.PropertyChange{deviceChange}, guestProps...)
+			}
+			v.Apply(types.ObjectUpdate{ChangeSet: changes})
+
+			if len(v.model.GuestDisks) != 0 {
+				t.Errorf("GuestDisks = %#v, want cleared: guest data was collected", v.model.GuestDisks)
+			}
+			if v.model.Disks[0].WinDriveLetter != "" {
+				t.Errorf("%s: WinDriveLetter = %q, want cleared: guest data was collected", order, v.model.Disks[0].WinDriveLetter)
+			}
+		})
+	}
+}
+
+// Guest data reported while the tools execute their startup scripts —
+// before the status reaches guestToolsRunning — is live data and applies.
+func TestApply_guestDataDuringToolsStartupApplies(t *testing.T) {
+	v := &VmAdapter{
+		model: model.VM{
+			HostName: "old-host",
+		},
+	}
+
+	v.Apply(types.ObjectUpdate{
+		ChangeSet: []types.PropertyChange{
+			{Name: fToolsRunningStatus, Op: Assign, Val: "guestToolsExecutingScripts"},
+			{Name: fHostName, Op: Assign, Val: "startup-host"},
+		},
+	})
+
+	if v.model.HostName != "startup-host" {
+		t.Errorf("HostName = %q, want reported value applied during tools startup", v.model.HostName)
+	}
+}
+
+// Incremental update to a VM whose tools are stopped (no status carried):
+// the stored not-running status keeps the guest gate closed even when
+// vCenter resends retained values.
+func TestApply_incrementalUpdateWhileToolsStoppedKeepsStoredValues(t *testing.T) {
+	v := &VmAdapter{
+		model: model.VM{
+			ToolsRunningStatus: "guestToolsNotRunning",
+			GuestDisks:         []model.DiskMountPoint{{DiskPath: "C:", Key: 2000}},
+			GuestNetworks:      []model.GuestNetwork{{IP: "192.168.0.1", MAC: "aa:bb:cc:dd:ee:ff"}},
+		},
+	}
+
+	v.Apply(types.ObjectUpdate{
+		ChangeSet: []types.PropertyChange{
+			{Name: fHostName, Op: Assign, Val: "retained-host"},
+			{Name: fGuestDisk, Op: Assign, Val: types.ArrayOfGuestDiskInfo{
+				GuestDiskInfo: []types.GuestDiskInfo{{
+					DiskPath: "D:", Capacity: 1, FreeSpace: 1,
+					Mappings: []types.GuestInfoVirtualDiskMapping{{Key: 2000}},
+				}},
+			}},
+		},
+	})
+
+	if v.model.HostName != "" {
+		t.Errorf("HostName = %q, want retained value not applied while tools are stopped", v.model.HostName)
+	}
+	if len(v.model.GuestDisks) != 1 || v.model.GuestDisks[0].DiskPath != "C:" {
+		t.Errorf("GuestDisks = %#v, want stored value kept while tools are stopped", v.model.GuestDisks)
+	}
+	if len(v.model.GuestNetworks) != 1 {
+		t.Errorf("GuestNetworks = %#v, want stored value kept while tools are stopped", v.model.GuestNetworks)
+	}
+}
+
+func TestApply_guestDataReportedOverwritesStoredValues(t *testing.T) {
+	v := &VmAdapter{
+		model: model.VM{
+			// Tools running was reported by an earlier update; this one
+			// doesn't carry the status, so the stored signal applies.
+			ToolsRunningStatus: "guestToolsRunning",
+			HostName:           "old-host",
+		},
+	}
+
+	v.Apply(types.ObjectUpdate{
+		ChangeSet: []types.PropertyChange{
+			{Name: fHostName, Op: Assign, Val: "new-host"},
+		},
+	})
+
+	if v.model.HostName != "new-host" {
+		t.Errorf("HostName = %q, want reported value applied", v.model.HostName)
+	}
+}
+
+// A device-only update keeps the stored Windows drive letter when guest
+// disk info (a different property) has no data for the disk.
+func TestUpdateDisks_preservesWinDriveLetterWithoutGuestInfo(t *testing.T) {
+	unit := int32(0)
+	v := &VmAdapter{
+		model: model.VM{
+			Controllers: []model.Controller{{Key: 1000, BusNumber: 0, Bus: SCSI}},
+			Disks: []model.Disk{
+				{
+					Key:            2000,
+					ControllerKey:  1000,
+					BusNumber:      0,
+					UnitNumber:     0,
+					Bus:            SCSI,
+					WinDriveLetter: "c",
+				},
+			},
+		},
+	}
+
+	v.updateDisks(&types.ArrayOfVirtualDevice{VirtualDevice: []types.BaseVirtualDevice{
+		&types.VirtualDisk{
+			VirtualDevice: types.VirtualDevice{
+				Key:           2000,
+				ControllerKey: 1000,
+				UnitNumber:    &unit,
+				Backing: &types.VirtualDiskFlatVer2BackingInfo{
+					VirtualDeviceFileBackingInfo: types.VirtualDeviceFileBackingInfo{
+						FileName: "[ds] vm/disk.vmdk",
+					},
+				},
+			},
+		},
+	}})
+
+	if v.model.Disks[0].WinDriveLetter != "c" {
+		t.Errorf("WinDriveLetter = %q, want stored value kept without guest info", v.model.Disks[0].WinDriveLetter)
+	}
+}

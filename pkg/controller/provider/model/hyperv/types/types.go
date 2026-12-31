@@ -36,6 +36,12 @@ type VM struct {
 	NICs          []NIC          `json:"nics"`
 	GuestNetworks []GuestNetwork `json:"guestNetworks,omitempty"`
 	Concerns      []Concern      `json:"concerns,omitempty"`
+	// Per-aspect signals of what this cycle actually collected; a VM absent
+	// from a batch reports nothing collected and keeps its stored details.
+	DisksCollected      bool `json:"-"`
+	NICsCollected       bool `json:"-"`
+	CheckpointCollected bool `json:"-"`
+	SecurityCollected   bool `json:"-"`
 }
 
 // Disk represents a Hyper-V virtual disk.
@@ -46,6 +52,8 @@ type Disk struct {
 	Capacity    int64  `json:"capacity"`
 	Format      string `json:"format"`
 	RCTEnabled  bool   `json:"rctEnabled"`
+	// VHDCollected reports that this cycle read this disk's capacity/RCT.
+	VHDCollected bool `json:"-"`
 }
 
 // NIC represents a Hyper-V virtual network interface.
