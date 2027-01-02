@@ -1,22 +1,24 @@
 ---
 - block:
 
-  - name: "Get {{ resource_kind }} resources labeled {{ feature_label }}"
+  - name: "Get {{ cleanup_resource.kind }} resources labeled {{ feature_label }}"
     k8s_info:
       namespace: "{{ app_namespace }}"
-      kind: "{{ resource_kind }}"
+      api_version: "{{ cleanup_resource.api_version }}"
+      kind: "{{ cleanup_resource.kind }}"
       label_selectors:
         - "service = {{ feature_label }}"
     register: results
 
-  - name: "Clean up {{ resource_kind }} resources labeled {{ feature_label }}"
+  - name: "Clean up {{ cleanup_resource.kind }} resources labeled {{ feature_label }}"
     k8s:
       namespace: "{{ app_namespace }}"
-      kind: "{{ results.resources[0].kind }}"
+      api_version: "{{ cleanup_resource.api_version }}"
+      kind: "{{ cleanup_resource.kind }}"
       name: "{{ results.resources[0].metadata.name }}"
       state: absent
     when: (results.resources|length) > 0
 
   rescue:
   - debug:
-      msg: "Something went wrong, ignoring empty or missing resources for {{ resource_kind }} label {{ feature_label }}"
+      msg: "Something went wrong, ignoring empty or missing resources for {{ cleanup_resource.kind }} label {{ feature_label }}"
